@@ -1,0 +1,341 @@
+import { File } from 'expo-file-system';
+import { Platform } from 'react-native';
+
+import { API_URL } from '@/config/api';
+import {
+  AssistantResponse,
+  CategoryPrediction,
+  Garment,
+  OutfitRecommendation,
+  SavedOutfit,
+  StyleCheckEvaluation,
+  UserProfile,
+  WardrobeStats,
+  WearHistoryEntry,
+} from '@/types/vybe';
+
+const DEFAULT_TIMEOUT_MS = 15000;
+
+async function requestJson<T>(
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: externalSignal, ...fetchOptions } =
+    options;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  if (externalSignal) {
+    externalSignal.addEventListener('abort', () => controller.abort());
+  }
+
+  try {
+    const response = await fetch(`${API_URL}${path}`, {
+      ...fetchOptions,
+      signal: controller.signal,
+    });
+
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      const errorMessage =
+        data?.message || data?.detail || `Request failed (${response.status})`;
+      throw new Error(errorMessage);
+    }
+
+    return data as T;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(
+        'Request timed out. Check that the VYBE backend is running on your Wi-Fi network.'
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function appendImageToFormData(
+  formData: FormData,
+  fieldName: string,
+  imageUri: string
+) {
+  if (Platform.OS === 'web') {
+    const blob = await fetch(imageUri).then((r) => r.blob());
+    formData.append(fieldName, blob, 'garment.jpg');
+  } else {
+    // Native Expo Go path verified on physical Android device
+    const imageFile = new File(imageUri);
+    formData.append(fieldName, imageFile as unknown as Blob);
+  }
+}
+
+export const vybeApi = {
+  // Garments
+  getGarments: (params?: { category?: string; search?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.category && params.category !== 'All') {
+      query.set('category', params.category);
+    }
+    if (params?.search?.trim()) {
+      query.set('search', params.search.trim());
+    }
+    const qs = query.toString();
+    return requestJson<{ success: boolean; count: number; garments: Garment[] }>(
+      `/api/garments${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  getGarmentById: (id: string) =>
+    requestJson<{ success: boolean; garment: Garment }>(`/api/garments/${id}`),
+
+  createGarment: (payload: {
+    name: string;
+    category: string;
+    color: string;
+    brand?: string;
+    style?: string;
+    season?: string;
+    notes?: string;
+    imageUrl: string;
+  }) =>
+    requestJson<{ success: boolean; message: string; garment: Garment }>(
+      '/api/garments',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  updateGarment: (
+    id: string,
+    payload: Partial<
+      Pick<
+        Garment,
+        'name' | 'category' | 'color' | 'brand' | 'style' | 'season' | 'notes'
+      >
+    >
+  ) =>
+    requestJson<{ success: boolean; message: string; garment: Garment }>(
+      `/api/garments/${id}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  markGarmentWorn: (id: string) =>
+    requestJson<{ success: boolean; message: string; garment: Garment }>(
+      `/api/garments/${id}/wear`,
+      { method: 'PATCH' }
+    ),
+
+  deleteGarment: (id: string) =>
+    requestJson<{ success: boolean; message: string }>(`/api/garments/${id}`, {
+      method: 'DELETE',
+    }),
+
+  // Uploads & AI prediction
+  uploadImage: async (imageUri: string): Promise<string> => {
+    const formData = new FormData();
+    await appendImageToFormData(formData, 'image', imageUri);
+
+    const data = await requestJson<{
+      success: boolean;
+      imageUrl: string;
+      message?: string;
+    }>('/api/upload', {
+      method: 'POST',
+      body: formData,
+      timeoutMs: 30000,
+    });
+
+    if (!data.success || !data.imageUrl) {
+      throw new Error(data.message || 'Image upload failed');
+    }
+
+    return data.imageUrl;
+  },
+
+  predictCategory: async (
+    imageUri: string,
+    signal?: AbortSignal,
+    timeoutMs = 20000
+  ) => {
+    const formData = new FormData();
+    await appendImageToFormData(formData, 'file', imageUri);
+
+    return requestJson<CategoryPrediction>('/api/ai/predict', {
+      method: 'POST',
+      body: formData,
+      signal,
+      timeoutMs,
+    });
+  },
+
+  // Outfits & Recommendations
+  recommendOutfits: (occasion = 'Casual', limit = 5) =>
+    requestJson<{
+      success: boolean;
+      occasion: string;
+      engineMode: string;
+      message?: string;
+      missingCategories?: string[];
+      count: number;
+      outfits: OutfitRecommendation[];
+    }>(
+      `/api/outfits/recommend?occasion=${encodeURIComponent(
+        occasion
+      )}&limit=${limit}`
+    ),
+
+  getSavedOutfits: () =>
+    requestJson<{ success: boolean; count: number; outfits: SavedOutfit[] }>(
+      '/api/outfits'
+    ),
+
+  saveOutfit: (outfit: OutfitRecommendation) =>
+    requestJson<{ success: boolean; message: string; outfit: SavedOutfit }>(
+      '/api/outfits',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: outfit.title,
+          occasion: outfit.occasion,
+          items: outfit.items.map((item) => ({
+            slot: item.slot,
+            garment: item.garment._id,
+          })),
+          garmentIds: outfit.items.map((item) => item.garment._id),
+          missingItems: outfit.missingItems,
+          explanation: outfit.explanation,
+          score: outfit.score,
+          source:
+            outfit.source === 'personalized-engine'
+              ? 'personalized-engine'
+              : 'rule-engine',
+        }),
+      }
+    ),
+
+  deleteSavedOutfit: (id: string) =>
+    requestJson<{ success: boolean; message: string }>(`/api/outfits/${id}`, {
+      method: 'DELETE',
+    }),
+
+  submitOutfitFeedback: (payload: {
+    outfitId?: string | null;
+    garmentIds: string[];
+    occasion: string;
+    action: 'accepted' | 'rejected' | 'saved' | 'worn' | 'rated';
+    rating?: number;
+    reason?: string;
+  }) =>
+    requestJson<{ success: boolean; message: string }>('/api/outfits/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  checkOutfitStyling: async (payload: {
+    occasion: string;
+    garmentIds: string[];
+    notes?: string;
+    imageUri?: string | null;
+  }) => {
+    if (payload.imageUri) {
+      const formData = new FormData();
+      await appendImageToFormData(formData, 'image', payload.imageUri);
+      formData.append('occasion', payload.occasion);
+      formData.append('garmentIds', JSON.stringify(payload.garmentIds));
+      if (payload.notes) {
+        formData.append('notes', payload.notes);
+      }
+
+      return requestJson<{ success: boolean; evaluation: StyleCheckEvaluation }>(
+        '/api/outfits/style-check',
+        {
+          method: 'POST',
+          body: formData,
+          timeoutMs: 25000,
+        }
+      );
+    }
+
+    return requestJson<{ success: boolean; evaluation: StyleCheckEvaluation }>(
+      '/api/outfits/style-check',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          occasion: payload.occasion,
+          garmentIds: payload.garmentIds,
+          notes: payload.notes || '',
+        }),
+      }
+    );
+  },
+
+  // Assistant
+  askAssistant: (payload: { prompt: string; occasion?: string | null }) =>
+    requestJson<AssistantResponse>('/api/assistant/recommend', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  // History & Insights
+  markOutfitWorn: (payload: {
+    outfitId?: string | null;
+    outfitTitle: string;
+    occasion: string;
+    garmentIds: string[];
+    notes?: string;
+  }) =>
+    requestJson<{
+      success: boolean;
+      message: string;
+      historyEntry: WearHistoryEntry;
+    }>('/api/history/wear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getWearHistory: () =>
+    requestJson<{
+      success: boolean;
+      count: number;
+      history: WearHistoryEntry[];
+    }>('/api/history'),
+
+  getWardrobeStats: () =>
+    requestJson<{ success: boolean; stats: WardrobeStats }>(
+      '/api/history/stats'
+    ),
+
+  // Profile & Preferences
+  getProfile: () =>
+    requestJson<{ success: boolean; profile: UserProfile }>('/api/profile'),
+
+  updateProfile: (payload: Partial<UserProfile>) =>
+    requestJson<{ success: boolean; message: string; profile: UserProfile }>(
+      '/api/profile',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  resetLearning: () =>
+    requestJson<{ success: boolean; message: string; profile: UserProfile }>(
+      '/api/profile/reset-learning',
+      { method: 'POST' }
+    ),
+};
+
