@@ -7,26 +7,43 @@ import {
   generateRuleBasedCandidates,
 } from '../services/recommendationEngine.js';
 import {
+  getOrCreateUserProfile,
+  normalizeFeedbackReasons,
+  parseAndValidateRating,
   personalizeOutfitCandidates,
   recordFeedbackAndUpdateProfile,
+  resolvePreferredDefaultOccasion,
 } from '../services/personalizationService.js';
 import { enrichMissingItemsWithShoppingGuidance } from '../services/shoppingService.js';
 import { evaluateOutfitStyling } from '../services/outfitFeedbackService.js';
 
 export const recommendOutfits = async (req, res) => {
   try {
-    const occasion = req.query.occasion
+    const rawOccasion = req.query.occasion
       ? String(req.query.occasion).trim()
-      : 'Casual';
+      : null;
     const colorHint = req.query.color ? String(req.query.color).trim() : null;
+    const seasonHint = req.query.season ? String(req.query.season).trim() : null;
     const limit = Math.min(Math.max(Number(req.query.limit) || 5, 1), 10);
 
     const garments = await Garment.find(buildUserFilter(req.userId)).lean();
+    const profile = await getOrCreateUserProfile(req.userId);
+
+    const isAutoOccasion =
+      !rawOccasion || rawOccasion.toLowerCase() === 'auto';
+    const occasion = isAutoOccasion
+      ? resolvePreferredDefaultOccasion({
+          garments,
+          profile,
+          seasonHint,
+        })
+      : rawOccasion;
 
     const ruleResult = generateRuleBasedCandidates(garments, {
       occasion,
       colorHint,
-      limit: limit * 2,
+      seasonHint,
+      limit: Math.max(limit * 3, 12),
     });
 
     if (ruleResult.outfits.length === 0) {
@@ -44,7 +61,8 @@ export const recommendOutfits = async (req, res) => {
 
     const personalizedResult = await personalizeOutfitCandidates(
       req.userId,
-      ruleResult.outfits
+      ruleResult.outfits,
+      { preloadedProfile: profile }
     );
 
     const topOutfits = personalizedResult.outfits.slice(0, limit);
@@ -56,6 +74,12 @@ export const recommendOutfits = async (req, res) => {
           {
             occasion: outfit.occasion,
             budgetPreference: personalizedResult.profile.budgetPreference,
+            overallBudgetInr: personalizedResult.profile.overallBudgetInr ?? null,
+            categoryBudgetsInr:
+              personalizedResult.profile.categoryBudgetsInr ?? null,
+            pairedColors: (outfit.items || [])
+              .map((i) => i?.garment?.color)
+              .filter(Boolean),
           }
         ),
       }))
@@ -66,6 +90,9 @@ export const recommendOutfits = async (req, res) => {
       occasion,
       supportedOccasions: SUPPORTED_OCCASIONS,
       engineMode: personalizedResult.engineMode,
+      allCandidatesRejectedFallback: Boolean(
+        personalizedResult.allCandidatesRejectedFallback
+      ),
       count: enrichedOutfits.length,
       outfits: enrichedOutfits,
     });
@@ -223,7 +250,9 @@ export const submitOutfitFeedback = async (req, res) => {
       occasion = 'Casual',
       action,
       rating = null,
+      reasons = undefined,
       reason = '',
+      worn = false,
     } = req.body;
 
     if (!['accepted', 'rejected', 'saved', 'worn', 'rated'].includes(action)) {
@@ -233,19 +262,81 @@ export const submitOutfitFeedback = async (req, res) => {
       });
     }
 
+    const ratingCheck = parseAndValidateRating(rating, {
+      required: action === 'rated',
+    });
+    if (!ratingCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        message: ratingCheck.message,
+      });
+    }
+
+    const reasonsCheck = normalizeFeedbackReasons(reasons);
+    if (!reasonsCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        message: reasonsCheck.message,
+      });
+    }
+
+    let verifiedOutfitId = null;
+    let candidateGarmentIds = Array.isArray(garmentIds)
+      ? garmentIds.filter((id) => mongoose.Types.ObjectId.isValid(id))
+      : [];
+
+    if (outfitId !== null && outfitId !== undefined) {
+      if (!mongoose.Types.ObjectId.isValid(outfitId)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid outfit ID.',
+        });
+      }
+      const ownedOutfit = await Outfit.findOne({
+        _id: outfitId,
+        userId: req.userId,
+      }).lean();
+      if (!ownedOutfit) {
+        return res.status(404).json({
+          success: false,
+          message: 'Outfit not found for this user.',
+        });
+      }
+      verifiedOutfitId = ownedOutfit._id;
+      if (candidateGarmentIds.length === 0) {
+        candidateGarmentIds = (ownedOutfit.garmentIds || [])
+          .map(String)
+          .filter((id) => mongoose.Types.ObjectId.isValid(id));
+      }
+    }
+
     const garments =
-      garmentIds.length > 0
-        ? await Garment.find({ _id: { $in: garmentIds } }).lean()
+      candidateGarmentIds.length > 0
+        ? await Garment.find({
+            _id: { $in: candidateGarmentIds },
+            ...buildUserFilter(req.userId),
+          }).lean()
         : [];
+
+    const verifiedGarmentIds = garments.map((g) => g._id);
+    if (verifiedGarmentIds.length === 0 && !verifiedOutfitId) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'At least one verified garment ID or outfit ID is required to record feedback.',
+      });
+    }
 
     const result = await recordFeedbackAndUpdateProfile({
       userId: req.userId,
-      outfitId,
-      garmentIds,
+      outfitId: verifiedOutfitId,
+      garmentIds: verifiedGarmentIds,
       occasion,
       action,
-      rating,
+      rating: ratingCheck.rating,
+      reasons: reasonsCheck.reasons,
       reason,
+      worn: Boolean(worn || action === 'worn'),
       colors: garments.map((g) => g.color),
       styles: garments.map((g) => g.style),
     });
@@ -255,8 +346,11 @@ export const submitOutfitFeedback = async (req, res) => {
       message:
         action === 'rejected'
           ? 'Feedback recorded. Future recommendations will adjust accordingly.'
-          : 'Thanks! Your styling preference has been saved.',
+          : action === 'rated'
+            ? `Thanks! Your ${ratingCheck.rating}/5 rating has been saved.`
+            : 'Thanks! Your styling preference has been saved.',
       feedback: result.feedback,
+      signalUpdated: result.signalUpdated,
     });
   } catch (error) {
     console.error('Submit outfit feedback error:', error);
@@ -293,7 +387,10 @@ export const checkOutfitStyling = async (req, res) => {
     );
     const garments =
       validIds.length > 0
-        ? await Garment.find({ _id: { $in: validIds } }).lean()
+        ? await Garment.find({
+            _id: { $in: validIds },
+            ...buildUserFilter(req.userId),
+          }).lean()
         : [];
 
     const evaluation = evaluateOutfitStyling({

@@ -1,6 +1,5 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import 'dotenv/config';
 import dns from 'node:dns';
 
 import { validateCloudinaryConfig } from './config/cloudinary.js';

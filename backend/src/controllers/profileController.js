@@ -34,6 +34,7 @@ export const updateProfile = async (req, res) => {
       'dislikedColors',
       'favoriteCategories',
       'preferredOccasions',
+      'preferredSeason',
       'budgetPreference',
       'personalizationEnabled',
     ];
@@ -41,6 +42,68 @@ export const updateProfile = async (req, res) => {
     for (const field of updatableFields) {
       if (req.body[field] !== undefined) {
         profile[field] = req.body[field];
+      }
+    }
+
+    if (req.body.overallBudgetInr !== undefined) {
+      const rawOverall = req.body.overallBudgetInr;
+      if (rawOverall === null || rawOverall === '') {
+        profile.overallBudgetInr = null;
+      } else if (
+        typeof rawOverall !== 'number' ||
+        !Number.isFinite(rawOverall) ||
+        rawOverall < 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'overallBudgetInr must be a non-negative INR amount or null.',
+        });
+      } else {
+        profile.overallBudgetInr = Math.round(rawOverall);
+      }
+    }
+
+    if (req.body.categoryBudgetsInr !== undefined) {
+      const rawCatMap = req.body.categoryBudgetsInr;
+      if (rawCatMap === null) {
+        profile.categoryBudgetsInr = new Map();
+      } else if (typeof rawCatMap !== 'object' || Array.isArray(rawCatMap)) {
+        return res.status(400).json({
+          success: false,
+          message: 'categoryBudgetsInr must be an object mapping category slots to INR amounts.',
+        });
+      } else {
+        const nextMap = new Map();
+        const allowedSlots = new Set([
+          'top',
+          'bottom',
+          'outerwear',
+          'shoes',
+          'traditional',
+          'accessory',
+        ]);
+        for (const [slotKey, rawVal] of Object.entries(rawCatMap)) {
+          const cleanSlot = String(slotKey).trim().toLowerCase();
+          if (!allowedSlots.has(cleanSlot)) {
+            return res.status(400).json({
+              success: false,
+              message: `Unsupported budget category: ${slotKey}`,
+            });
+          }
+          if (rawVal === null || rawVal === '') continue;
+          if (
+            typeof rawVal !== 'number' ||
+            !Number.isFinite(rawVal) ||
+            rawVal < 0
+          ) {
+            return res.status(400).json({
+              success: false,
+              message: `Budget for ${slotKey} must be a non-negative INR amount.`,
+            });
+          }
+          nextMap.set(cleanSlot, Math.round(rawVal));
+        }
+        profile.categoryBudgetsInr = nextMap;
       }
     }
 

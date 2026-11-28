@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  CLARIFICATION_OCCASIONS,
+  handleStylingAssistantRequest,
+  parseStylingPrompt,
+} from '../src/services/assistantService.js';
+
+const TEST_PROFILE = {
+  personalizationEnabled: true,
+  favoriteColors: ['White', 'Olive', 'Navy'],
+  dislikedColors: [],
+  stylePreferences: ['Smart Casual', 'Minimal'],
+  preferredOccasions: ['Casual', 'Office'],
+  budgetPreference: '2000-5000',
+  learnedSignals: {},
+};
+
+const SAMPLE_WARDROBE = [
+  {
+    _id: '6b0a81819ae135ee51993432',
+    name: 'Orange Blue Jacket',
+    category: 'Jacket',
+    color: 'Orange Blue',
+    style: 'Casual',
+    season: 'Winter',
+    wearCount: 0,
+  },
+  {
+    _id: '6b0a86c99ae135ee51993433',
+    name: 'White check Shirt',
+    category: 'Shirt',
+    color: 'White',
+    style: 'Casual',
+    season: 'All-Season',
+    wearCount: 0,
+  },
+  {
+    _id: '6b0a883a9ae135ee51993434',
+    name: 'Grey baggy trackpant',
+    category: 'Trackpants',
+    color: 'Grey',
+    style: 'Streetwear',
+    season: 'All-Season',
+    wearCount: 0,
+  },
+  {
+    _id: '6b0a88e39ae135ee51993435',
+    name: 'Black Jeans',
+    category: 'Jeans',
+    color: 'Black',
+    style: 'Casual',
+    season: 'All-Season',
+    wearCount: 0,
+  },
+];
+
+test('Overlapping office-party and concert/date/travel/outdoor contexts resolve accurately', () => {
+  const officeParty = parseStylingPrompt('I have an office party');
+  assert.equal(officeParty.occasion, 'Party');
+  assert.equal(officeParty.recognizedContext, 'office-party');
+  assert.equal(officeParty.occasionSupported, true);
+
+  const partyAtOffice = parseStylingPrompt('I have a party at my office');
+  assert.equal(partyAtOffice.occasion, 'Party');
+  assert.equal(partyAtOffice.recognizedContext, 'office-party');
+
+  const officeMeeting = parseStylingPrompt('I need clothes for an office meeting');
+  assert.equal(officeMeeting.occasion, 'Office');
+
+  const formalMeeting = parseStylingPrompt('I need formal clothes for an office meeting');
+  assert.ok(['Formal', 'Office'].includes(formalMeeting.occasion));
+  assert.notEqual(formalMeeting.occasion, 'Party');
+
+  const concert = parseStylingPrompt('Going to a concert tonight');
+  assert.equal(concert.occasion, 'Party');
+  assert.equal(concert.recognizedContext, 'concert');
+  assert.equal(concert.timeContext, 'today');
+
+  const liveMusic = parseStylingPrompt('Live music gig this weekend');
+  assert.equal(liveMusic.occasion, 'Party');
+  assert.equal(liveMusic.recognizedContext, 'concert');
+
+  const dateNight = parseStylingPrompt('Date night tomorrow');
+  assert.equal(dateNight.occasion, 'Party');
+  assert.equal(dateNight.recognizedContext, 'date-night');
+
+  const travel = parseStylingPrompt('Need a travel outfit for vacation');
+  assert.equal(travel.occasion, 'Casual');
+  assert.equal(travel.recognizedContext, 'travel');
+
+  const outdoor = parseStylingPrompt('Outdoor picnic event');
+  assert.equal(outdoor.occasion, 'Casual');
+  assert.equal(outdoor.recognizedContext, 'outdoor');
+
+  const daily = parseStylingPrompt('Everyday daily wear');
+  assert.equal(daily.occasion, 'Casual');
+  assert.equal(daily.recognizedContext, 'daily-wear');
+
+  assert.equal(parseStylingPrompt('I need to work out').occasion, 'Gym');
+  assert.equal(parseStylingPrompt('I have a wedding tomorrow').occasion, 'Wedding');
+});
+
+test('Hiking and trekking are recognized honestly as unsupported specialized rules', async () => {
+  const hiking = parseStylingPrompt('I want to go hiking');
+  assert.equal(hiking.recognizedContext, 'hiking');
+  assert.equal(hiking.occasionSupported, false);
+
+  const trekking = parseStylingPrompt('Going trekking this weekend');
+  assert.equal(trekking.recognizedContext, 'trekking');
+  assert.equal(trekking.occasionSupported, false);
+  assert.equal(trekking.timeContext, 'this weekend');
+
+  const resp = await handleStylingAssistantRequest({
+    userId: 'test-user-no-db-write',
+    garments: SAMPLE_WARDROBE,
+    prompt: 'I want to go hiking',
+    profile: TEST_PROFILE,
+  });
+  assert.equal(resp.intent.recognizedContext, 'hiking');
+  assert.equal(resp.intent.occasionSupported, false);
+  assert.match(resp.reply, /not yet supported/i);
+  assert.ok(resp.recommendedOutfit);
+});
+
+test('Ambiguous and unsupported requests ask for clarification instead of guessing silently', async () => {
+  const ambiguousPrompts = [
+    'What should I wear today?',
+    'Suggest something nice.',
+    'I have an event.',
+    'I am going outside.',
+  ];
+
+  for (const prompt of ambiguousPrompts) {
+    const intent = parseStylingPrompt(prompt);
+    assert.equal(intent.isAmbiguous, true, `Expected ambiguity for: ${prompt}`);
+    assert.equal(intent.clarificationRequired, true);
+
+    const resp = await handleStylingAssistantRequest({
+      userId: 'test-user-no-db-write',
+      garments: SAMPLE_WARDROBE,
+      prompt,
+      profile: TEST_PROFILE,
+    });
+    assert.equal(resp.clarificationRequired, true);
+    assert.deepEqual(resp.clarificationOptions, CLARIFICATION_OCCASIONS);
+    assert.equal(resp.recommendedOutfit, null);
+  }
+
+  // Unsupported activity triggers clarification cleanly
+  const scubaIntent = parseStylingPrompt('I am going scuba diving');
+  assert.equal(scubaIntent.recognizedContext, 'scuba');
+  assert.equal(scubaIntent.occasionSupported, false);
+  assert.equal(scubaIntent.clarificationRequired, true);
+
+  const scubaResp = await handleStylingAssistantRequest({
+    userId: 'test-user-no-db-write',
+    garments: SAMPLE_WARDROBE,
+    prompt: 'I am going scuba diving',
+    profile: TEST_PROFILE,
+  });
+  assert.equal(scubaResp.clarificationRequired, true);
+  assert.equal(scubaResp.recommendedOutfit, null);
+  assert.match(scubaResp.reply, /scuba/i);
+});
+
+test('Weather and season context uses user-provided context without fabricating live weather', async () => {
+  const rain = parseStylingPrompt("It's raining.");
+  assert.equal(rain.weatherContext, 'rain');
+  assert.equal(rain.seasonHint, 'Monsoon');
+  assert.equal(rain.clarificationRequired, false);
+
+  const rainResp = await handleStylingAssistantRequest({
+    userId: 'test-user-no-db-write',
+    garments: SAMPLE_WARDROBE,
+    prompt: "It's raining.",
+    profile: TEST_PROFILE,
+  });
+  assert.equal(rainResp.clarificationRequired, false);
+  assert.match(rainResp.reply, /Monsoon-tagged/i);
+
+  for (const coldPrompt of ['Something warm.', "It's cold outside.", 'I need clothes for winter.']) {
+    const cold = parseStylingPrompt(coldPrompt);
+    assert.equal(cold.weatherContext, 'cold');
+    assert.equal(cold.seasonHint, 'Winter');
+  }
+
+  // Cold prompt should prioritize Winter jacket layering
+  const coldResp = await handleStylingAssistantRequest({
+    userId: 'test-user-no-db-write',
+    garments: SAMPLE_WARDROBE,
+    prompt: "It's cold outside.",
+    profile: TEST_PROFILE,
+  });
+  assert.ok(
+    coldResp.recommendedOutfit.items.some((i) => i.slot === 'outerwear'),
+    'Cold request should include Winter jacket'
+  );
+
+  for (const hotPrompt of ["It's hot today.", 'I need something for summer.']) {
+    const hot = parseStylingPrompt(hotPrompt);
+    assert.equal(hot.weatherContext, 'hot');
+    assert.equal(hot.seasonHint, 'Summer');
+  }
+
+  // Summer/hot prompt should prefer unlayered All-Season items over Winter jackets
+  const hotResp = await handleStylingAssistantRequest({
+    userId: 'test-user-no-db-write',
+    garments: SAMPLE_WARDROBE,
+    prompt: 'I need something for summer.',
+    profile: TEST_PROFILE,
+  });
+  assert.equal(
+    hotResp.recommendedOutfit.items.some((i) => i.slot === 'outerwear'),
+    false,
+    'Summer request should avoid Winter jackets'
+  );
+  assert.match(hotResp.reply, /Summer-specific/i);
+});

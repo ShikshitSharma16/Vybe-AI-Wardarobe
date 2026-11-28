@@ -1,4 +1,4 @@
-﻿node_modules/
+node_modules/
 .venv/
 venv/
 __pycache__/
@@ -10,3 +10,9 @@ dist/
 build/
 coverage/
 .pytest_cache/
+
+# Model weights and checkpoints
+*.safetensors
+*.bin
+*.pt
+*.pth

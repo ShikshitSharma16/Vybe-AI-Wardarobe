@@ -1,6 +1,40 @@
+import mongoose from 'mongoose';
 import Garment from '../models/Garment.js';
+import StylingConversation, {
+  MAX_CONVERSATION_MESSAGES,
+} from '../models/StylingConversation.js';
 import { buildUserFilter } from '../middleware/userContext.js';
-import { handleStylingAssistantRequest } from '../services/assistantService.js';
+import {
+  handleConversationalStylingTurn,
+  handleStylingAssistantRequest,
+} from '../services/assistantService.js';
+
+const appendTurnMessages = (conversation, userText, turnResult) => {
+  const nextMessages = [
+    ...(conversation.messages || []),
+    {
+      role: 'user',
+      text: userText,
+      occasion: turnResult.intent?.occasion || null,
+      season: turnResult.nextState?.currentSeason || null,
+      createdAt: new Date(),
+    },
+    {
+      role: 'assistant',
+      text: turnResult.reply,
+      occasion: turnResult.intent?.occasion || null,
+      season: turnResult.nextState?.currentSeason || null,
+      combinationKey:
+        turnResult.nextState?.latestRecommendation?.combinationKey || null,
+      garmentIds:
+        turnResult.nextState?.latestRecommendation?.garmentIds || [],
+      createdAt: new Date(),
+    },
+  ];
+
+  // Enforce bounded conversation document growth
+  conversation.messages = nextMessages.slice(-MAX_CONVERSATION_MESSAGES);
+};
 
 export const askStylingAssistant = async (req, res) => {
   try {
@@ -31,6 +65,250 @@ export const askStylingAssistant = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Unable to process styling request',
+    });
+  }
+};
+
+export const createConversation = async (req, res) => {
+  try {
+    const { prompt = '', occasion = null } = req.body || {};
+    const trimmedPrompt = String(prompt).trim();
+
+    if (!trimmedPrompt && !occasion) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please describe your event or select an occasion.',
+      });
+    }
+
+    const garments = await Garment.find(buildUserFilter(req.userId)).lean();
+    const userDisplayText = trimmedPrompt || `${occasion} outfit`;
+
+    const turnResult = await handleConversationalStylingTurn({
+      userId: req.userId,
+      garments,
+      prompt: userDisplayText,
+      explicitOccasion: occasion,
+      previousState: null,
+    });
+
+    const conversation = new StylingConversation({
+      userId: req.userId,
+      title: trimmedPrompt
+        ? trimmedPrompt.slice(0, 60)
+        : `${turnResult.nextState.currentOccasion} Session`,
+      currentOccasion: turnResult.nextState.currentOccasion,
+      currentSeason: turnResult.nextState.currentSeason,
+      constraints: turnResult.nextState.constraints,
+      latestRecommendation: turnResult.nextState.latestRecommendation || {},
+    });
+
+    appendTurnMessages(conversation, userDisplayText, turnResult);
+    await conversation.save();
+
+    res.status(201).json({
+      success: true,
+      conversation,
+      ...turnResult,
+    });
+  } catch (error) {
+    console.error('Create styling conversation error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Unable to start styling conversation',
+    });
+  }
+};
+
+export const listConversations = async (req, res) => {
+  try {
+    const conversations = await StylingConversation.find({
+      userId: req.userId,
+      status: 'active',
+    })
+      .sort({ updatedAt: -1 })
+      .limit(15)
+      .lean();
+
+    res.json({
+      success: true,
+      count: conversations.length,
+      conversations,
+    });
+  } catch (error) {
+    console.error('List styling conversations error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Unable to fetch styling conversations',
+    });
+  }
+};
+
+export const getConversation = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid conversation ID.',
+      });
+    }
+
+    const conversation = await StylingConversation.findOne({
+      _id: id,
+      userId: req.userId,
+    }).lean();
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: 'Conversation not found.',
+      });
+    }
+
+    // Hydrate latest outfit snapshot strictly from existing owned garments
+    let recommendedOutfit = null;
+    const savedRec = conversation.latestRecommendation;
+    if (savedRec?.garmentIds?.length > 0) {
+      const ownedGarments = await Garment.find({
+        _id: { $in: savedRec.garmentIds },
+        ...buildUserFilter(req.userId),
+      }).lean();
+
+      const byId = new Map(ownedGarments.map((g) => [String(g._id), g]));
+      const hydratedItems = savedRec.garmentIds
+        .map((gid) => byId.get(String(gid)))
+        .filter(Boolean)
+        .map((g) => ({ slot: g.category, garment: g }));
+
+      if (hydratedItems.length > 0) {
+        recommendedOutfit = {
+          combinationKey: savedRec.combinationKey || undefined,
+          title: savedRec.title || `${conversation.currentOccasion} Look`,
+          occasion: savedRec.occasion || conversation.currentOccasion,
+          items: hydratedItems,
+          missingItems: savedRec.missingItems || [],
+          explanation:
+            conversation.messages?.slice(-1)[0]?.text || '',
+          score: typeof savedRec.score === 'number' ? savedRec.score : 80,
+          source: 'multi-turn-deterministic-assistant',
+        };
+      }
+    }
+
+    res.json({
+      success: true,
+      conversation,
+      recommendedOutfit,
+    });
+  } catch (error) {
+    console.error('Get styling conversation error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Unable to fetch styling conversation',
+    });
+  }
+};
+
+export const sendConversationMessage = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid conversation ID.',
+      });
+    }
+
+    const { prompt = '', occasion = null } = req.body || {};
+    const trimmedPrompt = String(prompt).trim();
+
+    if (!trimmedPrompt && !occasion) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a follow-up message or choose an occasion.',
+      });
+    }
+
+    const conversation = await StylingConversation.findOne({
+      _id: id,
+      userId: req.userId,
+    });
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: 'Conversation not found.',
+      });
+    }
+
+    const garments = await Garment.find(buildUserFilter(req.userId)).lean();
+    const userDisplayText = trimmedPrompt || `Choose ${occasion}`;
+
+    const turnResult = await handleConversationalStylingTurn({
+      userId: req.userId,
+      garments,
+      prompt: userDisplayText,
+      explicitOccasion: occasion,
+      previousState: conversation,
+    });
+
+    conversation.currentOccasion = turnResult.nextState.currentOccasion;
+    conversation.currentSeason = turnResult.nextState.currentSeason;
+    conversation.constraints = turnResult.nextState.constraints;
+    if (turnResult.nextState.latestRecommendation) {
+      conversation.latestRecommendation =
+        turnResult.nextState.latestRecommendation;
+    }
+
+    appendTurnMessages(conversation, userDisplayText, turnResult);
+    await conversation.save();
+
+    res.json({
+      success: true,
+      conversation,
+      ...turnResult,
+    });
+  } catch (error) {
+    console.error('Continue styling conversation error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Unable to continue styling conversation',
+    });
+  }
+};
+
+export const deleteConversation = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid conversation ID.',
+      });
+    }
+
+    const deleted = await StylingConversation.findOneAndDelete({
+      _id: id,
+      userId: req.userId,
+    });
+
+    if (!deleted) {
+      return res.status(404).json({
+        success: false,
+        message: 'Conversation not found.',
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'Conversation cleared.',
+    });
+  } catch (error) {
+    console.error('Delete styling conversation error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Unable to delete conversation',
     });
   }
 };

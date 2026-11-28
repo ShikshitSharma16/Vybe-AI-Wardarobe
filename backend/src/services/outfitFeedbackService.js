@@ -8,10 +8,8 @@ import {
  * Constructive Outfit Styling Feedback Service
  *
  * Evaluates ONLY the outfit and styling choices (color coordination,
- * occasion suitability, layering balance) — never personal attractiveness.
- *
- * Designed so a multimodal vision model in `ai-service` can be plugged in
- * via `AI_SERVICE_URL` in future phases while keeping a reliable baseline now.
+ * occasion suitability, layering balance) from saved wardrobe garment metadata —
+ * never personal attractiveness, and never fabricating visual image analysis.
  */
 
 export const evaluateOutfitStyling = ({
@@ -20,13 +18,15 @@ export const evaluateOutfitStyling = ({
   hasPhoto = false,
   notes = '',
 }) => {
+  const photoSupplied = Boolean(hasPhoto);
   const roles = garments.map((g) => getGarmentRole(g.category));
   const colors = garments.map((g) => g.color).filter(Boolean);
+  const trimmedNotes = typeof notes === 'string' ? notes.trim() : '';
 
   const feedbackAreas = [];
   let score = 78;
 
-  // 1. Color coordination check
+  // 1. Color coordination check (strictly from saved garment color metadata)
   if (colors.length >= 2) {
     const pairResult = evaluateColorPair(colors[0], colors[1]);
     if (pairResult.score >= 8) {
@@ -54,8 +54,8 @@ export const evaluateOutfitStyling = ({
   } else {
     feedbackAreas.push({
       area: 'Color Coordination',
-      observation: hasPhoto
-        ? 'Outfit photo received for styling review.'
+      observation: photoSupplied
+        ? 'Fewer than two garment color tags were provided in wardrobe metadata; photo colors are not visually inspected yet.'
         : 'Limited garment color metadata provided.',
       suggestion: 'Tagging the items worn lets VYBE check palette harmony in detail.',
     });
@@ -95,22 +95,63 @@ export const evaluateOutfitStyling = ({
     observation: hasOuterwear
       ? 'Layering adds structure and visual dimension to the outfit.'
       : 'Clean two-piece silhouette keeps the look effortless and breathable.',
-    suggestion:
-      notes?.trim()
-        ? `Noted your context ("${notes.trim()}") — adjust accessories or layering to stay comfortable.`
-        : 'A watch or matching belt can subtly elevate proportions without overcomplicating the look.',
+    suggestion: trimmedNotes
+      ? `Noted your context ("${trimmedNotes}") — adjust accessories or layering to stay comfortable.`
+      : 'A watch or matching belt can subtly elevate proportions without overcomplicating the look.',
   });
 
   const clampedScore = Math.max(60, Math.min(96, score));
 
-  const summary =
-    feedbackAreas
-      .map((f) => `${f.observation} ${f.suggestion}`)
-      .slice(0, 2)
-      .join(' ');
+  const summary = feedbackAreas
+    .map((f) => `${f.observation} ${f.suggestion}`)
+    .slice(0, 2)
+    .join(' ');
+
+  const analysisMode = photoSupplied
+    ? 'metadata-fallback-review'
+    : 'metadata-review';
+  const analysisLabel = photoSupplied
+    ? 'Photo Attached — Visual Analysis Unavailable'
+    : 'Metadata Review';
+
+  const analyzedInputs = [];
+  if (garments.length > 0) {
+    analyzedInputs.push('wardrobe_garment_metadata');
+  }
+  analyzedInputs.push('occasion');
+  if (trimmedNotes) {
+    analyzedInputs.push('user_notes');
+  }
+
+  const limitations = [];
+  if (photoSupplied) {
+    limitations.push(
+      'Attached photo pixels were not analyzed; visual fit, fabric drape, lighting, and unseen garments cannot be verified from the photo.'
+    );
+  }
+  if (garments.length === 0) {
+    limitations.push(
+      'No wardrobe garments were linked to this review; feedback reflects baseline occasion rules rather than specific piece metadata.'
+    );
+  } else if (colors.length < 2) {
+    limitations.push(
+      'Fewer than two saved garment color tags were available, limiting color-coordination precision.'
+    );
+  }
+
+  const metadataSourceNotice = photoSupplied
+    ? 'A photo was attached, but visual pixel analysis is currently unavailable. Garment colors, categories, and styling balance come only from your saved wardrobe metadata—not image recognition.'
+    : 'Garment colors, categories, and styling balance come from your saved wardrobe metadata—not image recognition.';
 
   return {
-    mode: hasPhoto ? 'photo-assisted-heuristic-review' : 'structured-styling-review',
+    mode: analysisMode,
+    analysisSource: analysisMode,
+    analysisLabel,
+    photoSupplied,
+    visualAnalysisPerformed: false,
+    analyzedInputs,
+    metadataSourceNotice,
+    limitations,
     responsibleEvaluationNotice:
       'VYBE evaluates garment combinations, color harmony, and occasion balance—never personal appearance.',
     occasion,

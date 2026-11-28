@@ -26,10 +26,17 @@ export const WARDROBE_CATEGORIES = [
   'T-shirt',
   'Trousers',
   'Jeans',
+  'Trackpants',
+  'Joggers',
+  'Sweatpants',
+  'Blazer',
   'Jacket',
   'Coat',
+  'Formal Shoes',
   'Shoes',
   'Traditional',
+  'Tie',
+  'Watch',
   'Accessories',
   'Hoodie',
   'Sweater',
@@ -45,6 +52,7 @@ export const OCCASIONS = [
   'Party',
   'Wedding',
   'Interview',
+  'Gym',
   'Other',
 ] as const;
 
@@ -96,10 +104,29 @@ export const AI_PREDICTION_TIMEOUT_MS = 20000;
 export const SUPPORTED_AI_CATEGORIES = [
   'shirt',
   't-shirt',
-  'hoodie',
-  'sweater',
-  'jeans',
-  'trousers',
+  'shoes',
   'shorts',
+  'sweater',
+  'trousers',
 ];
+
+export const POSITIVE_FEEDBACK_REASONS = [
+  'Great color combination',
+  'Comfortable',
+  'Matches my style',
+  'Suitable for the occasion',
+] as const;
+
+export const NEGATIVE_FEEDBACK_REASONS = [
+  'Poor color combination',
+  "Doesn't match my style",
+  'Uncomfortable',
+  'Not suitable for the occasion',
+  'Repeated outfit',
+] as const;
+
+export const FEEDBACK_REASONS = [
+  ...POSITIVE_FEEDBACK_REASONS,
+  ...NEGATIVE_FEEDBACK_REASONS,
+] as const;
 

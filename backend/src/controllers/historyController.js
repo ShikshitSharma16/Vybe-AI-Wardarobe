@@ -3,7 +3,12 @@ import Garment from '../models/Garment.js';
 import Outfit from '../models/Outfit.js';
 import WearHistory from '../models/WearHistory.js';
 import { buildUserFilter } from '../middleware/userContext.js';
-import { recordFeedbackAndUpdateProfile } from '../services/personalizationService.js';
+import {
+  evaluateFeedbackSignal,
+  normalizeFeedbackReasons,
+  parseAndValidateRating,
+  recordFeedbackAndUpdateProfile,
+} from '../services/personalizationService.js';
 
 export const markOutfitWorn = async (req, res) => {
   try {
@@ -14,11 +19,18 @@ export const markOutfitWorn = async (req, res) => {
       garmentIds = [],
       wornAt = null,
       notes = '',
+      rating = null,
+      reasons = undefined,
+      reason = '',
     } = req.body;
 
-    const validIds = (Array.isArray(garmentIds) ? garmentIds : []).filter((id) =>
-      mongoose.Types.ObjectId.isValid(id)
-    );
+    const validIds = [
+      ...new Set(
+        (Array.isArray(garmentIds) ? garmentIds : [])
+          .filter((id) => mongoose.Types.ObjectId.isValid(id))
+          .map(String)
+      ),
+    ];
 
     if (validIds.length === 0) {
       return res.status(400).json({
@@ -27,20 +39,78 @@ export const markOutfitWorn = async (req, res) => {
       });
     }
 
+    const ratingCheck = parseAndValidateRating(rating, { required: false });
+    if (!ratingCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        message: ratingCheck.message,
+      });
+    }
+
+    const reasonsCheck = normalizeFeedbackReasons(reasons);
+    if (!reasonsCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        message: reasonsCheck.message,
+      });
+    }
+
     const wornDate = wornAt ? new Date(wornAt) : new Date();
     const safeDate = Number.isNaN(wornDate.getTime()) ? new Date() : wornDate;
 
+    // Prevent duplicate wear-history records for repeated submissions on the same calendar day
+    const dayStart = new Date(safeDate);
+    dayStart.setUTCHours(0, 0, 0, 0);
+    const dayEnd = new Date(safeDate);
+    dayEnd.setUTCHours(23, 59, 59, 999);
+
+    const targetCombinationKey = [...validIds].sort().join('-');
+    const sameDayEntries = await WearHistory.find({
+      userId: req.userId,
+      wornAt: { $gte: dayStart, $lte: dayEnd },
+    }).lean();
+
+    const duplicateEntry = sameDayEntries.find(
+      (entry) =>
+        (entry.garments || []).map(String).sort().join('-') ===
+        targetCombinationKey
+    );
+
+    if (duplicateEntry) {
+      const existingPopulated = await WearHistory.findById(
+        duplicateEntry._id
+      ).populate('garments');
+      return res.status(200).json({
+        success: true,
+        duplicatePrevented: true,
+        message: 'This outfit is already logged in your wear history for today.',
+        historyEntry: existingPopulated || duplicateEntry,
+      });
+    }
+
+    const verifiedGarments = await Garment.find({
+      _id: { $in: validIds },
+      ...buildUserFilter(req.userId),
+    }).lean();
+
+    const verifiedIds =
+      verifiedGarments.length > 0
+        ? verifiedGarments.map((g) => g._id)
+        : validIds;
+
     await Garment.updateMany(
-      { _id: { $in: validIds }, ...buildUserFilter(req.userId) },
+      { _id: { $in: verifiedIds }, ...buildUserFilter(req.userId) },
       {
         $inc: { wearCount: 1 },
         $set: { lastWornAt: safeDate, userId: req.userId },
       }
     );
 
-    if (outfitId && mongoose.Types.ObjectId.isValid(outfitId)) {
+    const resolvedOutfitId =
+      outfitId && mongoose.Types.ObjectId.isValid(outfitId) ? outfitId : null;
+    if (resolvedOutfitId) {
       await Outfit.findOneAndUpdate(
-        { _id: outfitId, userId: req.userId },
+        { _id: resolvedOutfitId, userId: req.userId },
         {
           $inc: { wearCount: 1 },
           $set: { lastWornAt: safeDate },
@@ -48,26 +118,48 @@ export const markOutfitWorn = async (req, res) => {
       );
     }
 
-    const historyEntry = await WearHistory.create({
-      userId: req.userId,
-      outfitId:
-        outfitId && mongoose.Types.ObjectId.isValid(outfitId) ? outfitId : null,
-      outfitTitle: outfitTitle.trim() || 'Worn Outfit',
-      occasion,
-      garments: validIds,
-      wornAt: safeDate,
-      notes: notes.trim(),
+    const commentText =
+      reasonsCheck.reasons.length > 0
+        ? reasonsCheck.reasons.join(', ')
+        : String(reason || '').trim();
+    const { sentiment } = evaluateFeedbackSignal({
+      action: 'worn',
+      rating: ratingCheck.rating,
+      reasons: reasonsCheck.reasons,
+      hasVerifiedGarments: verifiedIds.length > 0,
     });
 
-    const garments = await Garment.find({ _id: { $in: validIds } }).lean();
+    const historyEntry = await WearHistory.create({
+      userId: req.userId,
+      outfitId: resolvedOutfitId,
+      outfitTitle: outfitTitle.trim() || 'Worn Outfit',
+      occasion,
+      garments: verifiedIds,
+      wornAt: safeDate,
+      notes: notes.trim(),
+      feedback: {
+        rating: ratingCheck.rating,
+        sentiment:
+          ratingCheck.rating !== null || reasonsCheck.reasons.length > 0
+            ? sentiment
+            : '',
+        reasons: reasonsCheck.reasons,
+        comment: commentText,
+      },
+    });
+
     await recordFeedbackAndUpdateProfile({
       userId: req.userId,
       outfitId: historyEntry.outfitId,
-      garmentIds: validIds,
+      garmentIds: verifiedIds,
       occasion,
       action: 'worn',
-      colors: garments.map((g) => g.color),
-      styles: garments.map((g) => g.style),
+      rating: ratingCheck.rating,
+      reasons: reasonsCheck.reasons,
+      reason: commentText,
+      worn: true,
+      colors: verifiedGarments.map((g) => g.color),
+      styles: verifiedGarments.map((g) => g.style),
     });
 
     const populated = await WearHistory.findById(historyEntry._id).populate(
@@ -76,8 +168,9 @@ export const markOutfitWorn = async (req, res) => {
 
     res.status(201).json({
       success: true,
+      duplicatePrevented: false,
       message: 'Outfit logged to wear history!',
-      historyEntry: populated,
+      historyEntry: populated || historyEntry,
     });
   } catch (error) {
     console.error('Mark outfit worn error:', error);

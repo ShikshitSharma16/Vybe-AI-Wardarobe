@@ -83,26 +83,40 @@ export default function AddClothingScreen() {
 
       if (requestId !== predictionRequestId.current) return;
 
-      const suggested = result.suggested_vybe_category?.toLowerCase();
-      const isSupported = SUPPORTED_AI_CATEGORIES.includes(suggested ?? '');
+      const suggested = result.suggested_vybe_category?.trim().toLowerCase() ?? '';
+      const isSupported =
+        suggested.length > 0 && SUPPORTED_AI_CATEGORIES.includes(suggested);
+      const hasValidConfidence = Number.isFinite(result.confidence);
 
-      if (!isSupported || result.manual_selection_required) {
+      if (!isSupported) {
+        // Case C: Unsupported or unmapped prediction
         setPredictionMessage(
           'No automatic match for this garment type. Choose a category below.'
         );
       } else if (
-        !Number.isFinite(result.confidence) ||
+        !hasValidConfidence ||
         result.confidence < AI_CONFIDENCE_THRESHOLD
       ) {
+        // Case A: Low-confidence prediction on a supported category
         setPredictionMessage(
           'AI suggestion is uncertain. Please select the category manually.'
         );
-      } else if (categoryEditedSincePhoto.current) {
+      } else if (result.manual_selection_required) {
+        // Case B: Supported, confident label that requires manual confirmation (e.g. 'top' -> 't-shirt')
+        const formatted = formatSuggestedCategory(suggested);
         setPredictionMessage(
-          `AI suggests ${formatSuggestedCategory(suggested!)}; your choice was kept.`
+          `AI detected a ${formatted}-style item (${Math.round(
+            result.confidence * 100
+          )}%). Please confirm or choose the category manually.`
+        );
+      } else if (categoryEditedSincePhoto.current) {
+        // Case D: Confident prediction, preserve user's manual edit
+        setPredictionMessage(
+          `AI suggests ${formatSuggestedCategory(suggested)}; your choice was kept.`
         );
       } else {
-        const formatted = formatSuggestedCategory(suggested!);
+        // Case D: Confident, supported prediction without manual confirmation requirement
+        const formatted = formatSuggestedCategory(suggested);
         setCategory(formatted);
         setPredictionMessage(
           `AI suggests ${formatted} (${Math.round(

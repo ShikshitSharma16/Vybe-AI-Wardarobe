@@ -49,6 +49,7 @@ const wearHistorySchema = new mongoose.Schema(
     feedback: {
       rating: { type: Number, min: 1, max: 5, default: null },
       sentiment: { type: String, default: '' },
+      reasons: { type: [String], default: [] },
       comment: { type: String, default: '' },
     },
   },

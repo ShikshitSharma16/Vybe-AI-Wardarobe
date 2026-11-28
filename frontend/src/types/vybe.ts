@@ -4,6 +4,8 @@ export type BudgetPreference =
   | '5000-plus'
   | 'flexible';
 
+export type PreferredSeason = 'All-Season' | 'Summer' | 'Winter' | 'Monsoon';
+
 export interface Garment {
   _id: string;
   userId?: string;
@@ -26,6 +28,57 @@ export interface OutfitItemSlot {
   garment: Garment;
 }
 
+export interface EffectiveBudgetInfo {
+  source: 'category' | 'overall' | 'tier';
+  tier: string;
+  minInr: number | null;
+  maxInr: number | null;
+  label: string;
+}
+
+export interface CatalogProduct {
+  id: string;
+  title: string;
+  brand?: string | null;
+  category?: string;
+  priceInr: number | null;
+  formattedPrice: string;
+  priceAvailable: boolean;
+  currency: string;
+  rating?: number | null;
+  imageUrl?: string | null;
+  retailer: string;
+  productUrl: string;
+  urlType: 'direct_product' | 'search_link' | 'invalid';
+  isDirectProductLink: boolean;
+  budgetMatch: string;
+  exceedsBudgetByInr: number;
+}
+
+export interface ShoppingSearchLink {
+  retailer: string;
+  label: string;
+  query: string;
+  url: string;
+  linkType: 'search_link';
+  isDirectProductLink: false;
+}
+
+export interface CatalogIntegrationResult {
+  integrationStatus: 'configured' | 'not_configured' | 'unavailable';
+  provider: string | null;
+  slot: string;
+  occasion: string;
+  budgetTier: string;
+  effectiveBudget?: EffectiveBudgetInfo;
+  budgetStatus?: string;
+  note: string;
+  products: CatalogProduct[];
+  aboveBudgetAlternatives?: CatalogProduct[];
+  unavailableProducts?: CatalogProduct[];
+  searchLinks?: ShoppingSearchLink[];
+}
+
 export interface MissingLookItem {
   slot: string;
   label: string;
@@ -33,12 +86,9 @@ export interface MissingLookItem {
   priority: string;
   budgetTier?: string;
   budgetLabel?: string;
+  effectiveBudget?: EffectiveBudgetInfo;
   buyingTip?: string;
-  catalogIntegration?: {
-    integrationStatus: string;
-    note: string;
-    products: unknown[];
-  };
+  catalogIntegration?: CatalogIntegrationResult;
 }
 
 export interface OutfitRecommendation {
@@ -53,6 +103,7 @@ export interface OutfitRecommendation {
   explanation: string;
   score: number;
   source: string;
+  rejectedFallback?: boolean;
 }
 
 export interface SavedOutfit {
@@ -80,6 +131,12 @@ export interface WearHistoryEntry {
   garments: Garment[];
   wornAt: string;
   notes?: string;
+  feedback?: {
+    rating?: number | null;
+    sentiment?: string;
+    reasons?: string[];
+    comment?: string;
+  };
 }
 
 export interface WardrobeStats {
@@ -102,7 +159,10 @@ export interface UserProfile {
   dislikedColors: string[];
   favoriteCategories: string[];
   preferredOccasions: string[];
+  preferredSeason?: PreferredSeason;
   budgetPreference: BudgetPreference;
+  overallBudgetInr?: number | null;
+  categoryBudgetsInr?: Record<string, number>;
   personalizationEnabled: boolean;
   learnedSignals?: {
     acceptedColors?: Record<string, number>;
@@ -124,9 +184,17 @@ export interface AssistantResponse {
   success: boolean;
   mode: string;
   engineMode?: string;
+  clarificationRequired?: boolean;
+  clarificationOptions?: string[];
   intent: {
     occasion: string;
+    recognizedContext?: string | null;
+    occasionSupported?: boolean;
+    isAmbiguous?: boolean;
+    clarificationRequired?: boolean;
     colorHint: string | null;
+    weatherContext?: string | null;
+    seasonHint?: string | null;
     timeContext: string | null;
   };
   reply: string;
@@ -134,8 +202,50 @@ export interface AssistantResponse {
   alternatives: OutfitRecommendation[];
 }
 
+export interface StylingConversationMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  occasion?: string | null;
+  season?: string | null;
+  combinationKey?: string | null;
+  garmentIds?: string[];
+  createdAt?: string;
+}
+
+export interface StylingConversationState {
+  _id: string;
+  userId: string;
+  title: string;
+  status: 'active' | 'archived';
+  messages: StylingConversationMessage[];
+  currentOccasion: string;
+  currentSeason?: string | null;
+  constraints?: {
+    preferredColors?: string[];
+    avoidColors?: string[];
+    requiredCategories?: string[];
+    requiredGarmentIds?: string[];
+    excludedCombinationKeys?: string[];
+    formalityShift?: 'up' | 'down' | null;
+  };
+  updatedAt?: string;
+  createdAt?: string;
+}
+
+export interface ConversationTurnResponse extends AssistantResponse {
+  conversation: StylingConversationState;
+  constraintNotices?: string[];
+}
+
 export interface StyleCheckEvaluation {
   mode: string;
+  analysisSource?: string;
+  analysisLabel?: string;
+  photoSupplied?: boolean;
+  visualAnalysisPerformed?: boolean;
+  analyzedInputs?: string[];
+  metadataSourceNotice?: string;
+  limitations?: string[];
   responsibleEvaluationNotice: string;
   occasion: string;
   stylingScore: number;

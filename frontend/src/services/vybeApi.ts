@@ -5,10 +5,12 @@ import { API_URL } from '@/config/api';
 import {
   AssistantResponse,
   CategoryPrediction,
+  ConversationTurnResponse,
   Garment,
   OutfitRecommendation,
   SavedOutfit,
   StyleCheckEvaluation,
+  StylingConversationState,
   UserProfile,
   WardrobeStats,
   WearHistoryEntry,
@@ -177,8 +179,15 @@ export const vybeApi = {
   },
 
   // Outfits & Recommendations
-  recommendOutfits: (occasion = 'Casual', limit = 5) =>
-    requestJson<{
+  recommendOutfits: (occasion = 'Casual', limit = 5, season?: string) => {
+    const query = new URLSearchParams({
+      occasion,
+      limit: String(limit),
+    });
+    if (season?.trim()) {
+      query.set('season', season.trim());
+    }
+    return requestJson<{
       success: boolean;
       occasion: string;
       engineMode: string;
@@ -186,11 +195,8 @@ export const vybeApi = {
       missingCategories?: string[];
       count: number;
       outfits: OutfitRecommendation[];
-    }>(
-      `/api/outfits/recommend?occasion=${encodeURIComponent(
-        occasion
-      )}&limit=${limit}`
-    ),
+    }>(`/api/outfits/recommend?${query.toString()}`);
+  },
 
   getSavedOutfits: () =>
     requestJson<{ success: boolean; count: number; outfits: SavedOutfit[] }>(
@@ -232,10 +238,16 @@ export const vybeApi = {
     garmentIds: string[];
     occasion: string;
     action: 'accepted' | 'rejected' | 'saved' | 'worn' | 'rated';
-    rating?: number;
+    rating?: number | null;
+    reasons?: string[];
     reason?: string;
+    worn?: boolean;
   }) =>
-    requestJson<{ success: boolean; message: string }>('/api/outfits/feedback', {
+    requestJson<{
+      success: boolean;
+      message: string;
+      signalUpdated?: boolean;
+    }>('/api/outfits/feedback', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -280,13 +292,53 @@ export const vybeApi = {
     );
   },
 
-  // Assistant
+  // Assistant (one-shot + persistent multi-turn conversations)
   askAssistant: (payload: { prompt: string; occasion?: string | null }) =>
     requestJson<AssistantResponse>('/api/assistant/recommend', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+
+  getConversations: () =>
+    requestJson<{
+      success: boolean;
+      count: number;
+      conversations: StylingConversationState[];
+    }>('/api/assistant/conversations'),
+
+  createConversation: (payload: { prompt: string; occasion?: string | null }) =>
+    requestJson<ConversationTurnResponse>('/api/assistant/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getConversation: (id: string) =>
+    requestJson<{
+      success: boolean;
+      conversation: StylingConversationState;
+      recommendedOutfit: OutfitRecommendation | null;
+    }>(`/api/assistant/conversations/${id}`),
+
+  sendConversationMessage: (
+    id: string,
+    payload: { prompt: string; occasion?: string | null }
+  ) =>
+    requestJson<ConversationTurnResponse>(
+      `/api/assistant/conversations/${id}/messages`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  deleteConversation: (id: string) =>
+    requestJson<{ success: boolean; message: string }>(
+      `/api/assistant/conversations/${id}`,
+      { method: 'DELETE' }
+    ),
 
   // History & Insights
   markOutfitWorn: (payload: {
@@ -295,9 +347,12 @@ export const vybeApi = {
     occasion: string;
     garmentIds: string[];
     notes?: string;
+    rating?: number | null;
+    reasons?: string[];
   }) =>
     requestJson<{
       success: boolean;
+      duplicatePrevented?: boolean;
       message: string;
       historyEntry: WearHistoryEntry;
     }>('/api/history/wear', {

@@ -41,10 +41,28 @@ const userProfileSchema = new mongoose.Schema(
       default: ['Casual', 'Office'],
     },
 
+    preferredSeason: {
+      type: String,
+      enum: ['All-Season', 'Summer', 'Winter', 'Monsoon'],
+      default: 'All-Season',
+    },
+
     budgetPreference: {
       type: String,
       enum: ['under-2000', '2000-5000', '5000-plus', 'flexible'],
       default: '2000-5000',
+    },
+
+    overallBudgetInr: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+
+    categoryBudgetsInr: {
+      type: Map,
+      of: Number,
+      default: {},
     },
 
     personalizationEnabled: {

@@ -1,9 +1,8 @@
-"""Small FastAPI service for suggesting clothing categories."""
+"""Small FastAPI service for suggesting clothing categories using a local ViT model."""
 
 from __future__ import annotations
 
 import io
-import json
 import logging
 import threading
 from pathlib import Path
@@ -11,28 +10,33 @@ from typing import Any
 
 import torch
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from huggingface_hub import hf_hub_download
 from PIL import Image, UnidentifiedImageError
 from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-
-MODEL_ID = "wargoninnovation/wargon-clothing-classifier"
+# Resolve model path reliably relative to this file
+LOCAL_MODEL_DIR = Path(__file__).resolve().parent / "models" / "clothing-classifier" / "best_model"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_TYPES = {
     "image/jpeg": "JPEG",
     "image/png": "PNG",
     "image/webp": "WEBP",
 }
+CONFIDENCE_THRESHOLD = 0.65
 
-# Only labels that match VYBE categories directly are suggested automatically.
+# Model categories mapped to VYBE wardrobe categories:
+# pants -> trousers, shirt -> shirt, shoes -> shoes, shorts -> shorts, sweater -> sweater, top -> t-shirt
 VYBE_CATEGORY_BY_MODEL_LABEL = {
-    "Shirt": "shirt",
-    "T-shirt": "t-shirt",
-    "Hoodie": "hoodie",
-    "Sweater": "sweater",
-    "Jeans": "jeans",
-    "Trousers": "trousers",
-    "Shorts": "shorts",
+    "pants": "trousers",
+    "shirt": "shirt",
+    "shoes": "shoes",
+    "shorts": "shorts",
+    "sweater": "sweater",
+    "top": "t-shirt",
+}
+
+# The 'top' class combines multiple clothing types (t-shirt, blouse, top), so manual selection is required.
+MANUAL_SELECTION_REQUIRED_LABELS = {
+    "top",
 }
 
 logging.basicConfig(level=logging.INFO)
@@ -47,7 +51,7 @@ model_load_lock = threading.Lock()
 
 
 def _load_classifier() -> None:
-    """Load the model and its authoritative label mapping once per process."""
+    """Load the local model and its label mapping once per process."""
     global processor, model, id_to_class, model_load_error
 
     if model is not None and processor is not None and id_to_class is not None:
@@ -57,50 +61,45 @@ def _load_classifier() -> None:
         if model is not None and processor is not None and id_to_class is not None:
             return
 
-        logger.info("Loading Hugging Face classifier %s", MODEL_ID)
+        if not LOCAL_MODEL_DIR.exists():
+            model_load_error = True
+            logger.error("Local model directory not found: %s", LOCAL_MODEL_DIR)
+            raise FileNotFoundError(f"Model directory not found: {LOCAL_MODEL_DIR}")
+
+        logger.info("Loading local clothing classifier from %s", LOCAL_MODEL_DIR)
         try:
-            mapping_path = hf_hub_download(
-                repo_id=MODEL_ID,
-                filename="class_mappings.json",
+            loaded_processor = AutoImageProcessor.from_pretrained(
+                str(LOCAL_MODEL_DIR),
+                local_files_only=True,
             )
-            with Path(mapping_path).open("r", encoding="utf-8") as mapping_file:
-                mapping_data = json.load(mapping_file)
+            loaded_model = AutoModelForImageClassification.from_pretrained(
+                str(LOCAL_MODEL_DIR),
+                local_files_only=True,
+            )
+            loaded_model.to("cpu")
+            loaded_model.eval()
 
-            raw_mapping = mapping_data.get("id_to_class")
-            raw_class_to_id = mapping_data.get("class_to_id")
-            if not isinstance(raw_mapping, dict) or not isinstance(raw_class_to_id, dict):
-                raise ValueError("class_mappings.json must contain id_to_class and class_to_id maps")
+            raw_id2label = loaded_model.config.id2label
+            if not raw_id2label or not isinstance(raw_id2label, dict):
+                raise ValueError("Model config must contain a valid id2label dictionary")
 
-            loaded_mapping = {int(index): str(label) for index, label in raw_mapping.items()}
+            loaded_mapping = {int(k): str(v).lower() for k, v in raw_id2label.items()}
             expected_indices = set(range(len(loaded_mapping)))
-            if set(loaded_mapping) != expected_indices:
+            if set(loaded_mapping.keys()) != expected_indices:
                 raise ValueError("Class mapping indices must start at zero and be consecutive")
 
-            # Check both directions so a model output index cannot silently get the wrong label.
-            for index, label in loaded_mapping.items():
-                if raw_class_to_id.get(label) != index:
-                    raise ValueError(f"Class mapping does not agree for model index {index}")
-
-            loaded_processor = AutoImageProcessor.from_pretrained(MODEL_ID)
-            loaded_model = AutoModelForImageClassification.from_pretrained(MODEL_ID)
-            if int(loaded_model.config.num_labels) != len(loaded_mapping):
-                raise ValueError(
-                    "Model output count does not match class_mappings.json "
-                    f"({loaded_model.config.num_labels} vs {len(loaded_mapping)})"
-                )
-
-            loaded_model.eval()
             processor = loaded_processor
             model = loaded_model
             id_to_class = loaded_mapping
             model_load_error = False
             logger.info(
-                "Classifier ready; verified %d class indices against class_mappings.json",
+                "Local classifier ready; loaded %d classes: %s",
                 len(loaded_mapping),
+                list(loaded_mapping.values()),
             )
         except Exception:
             model_load_error = True
-            logger.exception("Could not initialize Hugging Face classifier")
+            logger.exception("Could not initialize local clothing classifier")
             raise
 
 
@@ -155,7 +154,8 @@ def predict(file: UploadFile = File(...)) -> dict[str, str | float | bool | None
 
         inputs = processor(images=image, return_tensors="pt")
         with torch.inference_mode():
-            probabilities = torch.softmax(model(**inputs).logits, dim=-1)[0]
+            logits = model(**inputs).logits
+            probabilities = torch.softmax(logits, dim=-1)[0]
 
         class_index = int(torch.argmax(probabilities).item())
         if class_index not in id_to_class:
@@ -163,11 +163,23 @@ def predict(file: UploadFile = File(...)) -> dict[str, str | float | bool | None
 
         model_label = id_to_class[class_index]
         suggested_category = VYBE_CATEGORY_BY_MODEL_LABEL.get(model_label)
+        confidence = float(probabilities[class_index].item())
+
+        # Manual selection is required if:
+        # 1. No valid category mapping exists
+        # 2. The predicted label explicitly requires manual selection (e.g. 'top')
+        # 3. Prediction confidence is below the confidence threshold (0.65)
+        manual_selection_required = (
+            suggested_category is None
+            or model_label in MANUAL_SELECTION_REQUIRED_LABELS
+            or confidence < CONFIDENCE_THRESHOLD
+        )
+
         return {
             "model_label": model_label,
             "suggested_vybe_category": suggested_category,
-            "confidence": float(probabilities[class_index].item()),
-            "manual_selection_required": suggested_category is None,
+            "confidence": confidence,
+            "manual_selection_required": manual_selection_required,
         }
     except Exception as error:
         logger.exception("Prediction failed")

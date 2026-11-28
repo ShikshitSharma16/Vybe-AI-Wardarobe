@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 
 import { AppIcon } from '@/components/vybe/AppIcon';
+import { ChipSelector } from '@/components/vybe/ChipSelector';
 import { EmptyStateCard } from '@/components/vybe/EmptyStateCard';
 import { StatusBanner } from '@/components/vybe/StatusBanner';
 import { VybeTheme } from '@/constants/vybe';
@@ -21,10 +22,20 @@ import {
   WardrobeStats,
   WearHistoryEntry,
 } from '@/types/vybe';
+import {
+  TODAY_SEASONS,
+  TodaySeasonOption,
+  hasExactSeasonMatch,
+  resolveInitialTodaySeason,
+  resolveSeasonQueryParam,
+  selectTodaysPick,
+} from '@/utils/todaysPick';
 
 export default function HomeScreen() {
   const [stats, setStats] = useState<WardrobeStats | null>(null);
   const [recentHistory, setRecentHistory] = useState<WearHistoryEntry[]>([]);
+  const [selectedSeason, setSelectedSeason] =
+    useState<TodaySeasonOption>('All-Season');
   const [featuredOutfit, setFeaturedOutfit] =
     useState<OutfitRecommendation | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -32,22 +43,56 @@ export default function HomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const selectedSeasonRef = useRef<TodaySeasonOption>('All-Season');
+  const hasHydratedProfileSeasonRef = useRef(false);
+  const lastSavedProfileSeasonRef = useRef<TodaySeasonOption>('All-Season');
+  const hasManualSeasonOverrideRef = useRef(false);
+
   const loadDashboard = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
 
     try {
-      const [statsRes, historyRes, recRes, profileRes] = await Promise.all([
+      const [statsRes, historyRes, profileRes] = await Promise.all([
         vybeApi.getWardrobeStats(),
         vybeApi.getWearHistory(),
-        vybeApi.recommendOutfits('Casual', 1),
         vybeApi.getProfile(),
       ]);
 
+      const savedSeason = resolveInitialTodaySeason(
+        profileRes.profile?.preferredSeason
+      );
+      const profileSeasonChanged =
+        hasHydratedProfileSeasonRef.current &&
+        savedSeason !== lastSavedProfileSeasonRef.current;
+
+      let activeSeason = selectedSeasonRef.current;
+      if (!hasHydratedProfileSeasonRef.current) {
+        if (!hasManualSeasonOverrideRef.current) {
+          activeSeason = savedSeason;
+          selectedSeasonRef.current = savedSeason;
+          setSelectedSeason(savedSeason);
+        }
+        hasHydratedProfileSeasonRef.current = true;
+      } else if (profileSeasonChanged) {
+        activeSeason = savedSeason;
+        hasManualSeasonOverrideRef.current = false;
+        selectedSeasonRef.current = savedSeason;
+        setSelectedSeason(savedSeason);
+      }
+
+      lastSavedProfileSeasonRef.current = savedSeason;
+
+      const recRes = await vybeApi.recommendOutfits(
+        'auto',
+        6,
+        resolveSeasonQueryParam(activeSeason)
+      );
+
       setStats(statsRes.stats);
       setRecentHistory(historyRes.history.slice(0, 3));
-      setFeaturedOutfit(recRes.outfits[0] ?? null);
+      setFeaturedOutfit(selectTodaysPick(recRes.outfits, activeSeason));
       setProfile(profileRes.profile);
     } catch (err) {
       setError(
@@ -60,6 +105,23 @@ export default function HomeScreen() {
       setRefreshing(false);
     }
   }, []);
+
+  const handleSeasonSelect = async (seasonValue: string) => {
+    const season = resolveInitialTodaySeason(seasonValue);
+    hasManualSeasonOverrideRef.current = true;
+    selectedSeasonRef.current = season;
+    setSelectedSeason(season);
+    try {
+      const recRes = await vybeApi.recommendOutfits(
+        'auto',
+        6,
+        resolveSeasonQueryParam(season)
+      );
+      setFeaturedOutfit(selectTodaysPick(recRes.outfits, season));
+    } catch {
+      // Keep existing pick if quick season refresh fails transiently
+    }
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -179,6 +241,15 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
+      <View style={{ marginBottom: 12 }}>
+        <ChipSelector
+          options={TODAY_SEASONS}
+          selected={selectedSeason}
+          onSelect={(val) => void handleSeasonSelect(val)}
+          scrollable
+        />
+      </View>
+
       {featuredOutfit ? (
         <Pressable
           style={styles.featuredCard}
@@ -186,9 +257,18 @@ export default function HomeScreen() {
         >
           <View style={styles.featuredTop}>
             <Text style={styles.featuredEyebrow}>
-              {featuredOutfit.occasion.toUpperCase()} RECOMMENDATION
+              {featuredOutfit.title?.includes('Closest Available')
+                ? `CLOSEST AVAILABLE · ${featuredOutfit.occasion.toUpperCase()}`
+                : `${featuredOutfit.occasion.toUpperCase()} RECOMMENDATION · ${selectedSeason.toUpperCase()}`}
             </Text>
             <Text style={styles.featuredTitle}>{featuredOutfit.title}</Text>
+            {selectedSeason !== 'All-Season' &&
+            !hasExactSeasonMatch(featuredOutfit, selectedSeason) ? (
+              <Text style={styles.seasonNote}>
+                No {selectedSeason}-tagged items found yet; showing closest{' '}
+                {selectedSeason} match from your wardrobe.
+              </Text>
+            ) : null}
           </View>
 
           <View style={styles.featuredImages}>
@@ -453,6 +533,11 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     color: VybeTheme.ink,
+  },
+  seasonNote: {
+    fontSize: 11,
+    color: VybeTheme.muted,
+    marginTop: 4,
   },
   featuredImages: {
     flexDirection: 'row',

@@ -48,6 +48,16 @@ const preferenceFeedbackSchema = new mongoose.Schema(
       trim: true,
     },
 
+    reasons: {
+      type: [String],
+      default: [],
+    },
+
+    worn: {
+      type: Boolean,
+      default: false,
+    },
+
     contextColors: {
       type: [String],
       default: [],
@@ -62,6 +72,8 @@ const preferenceFeedbackSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+preferenceFeedbackSchema.index({ userId: 1, createdAt: -1 });
 
 const PreferenceFeedback = mongoose.model(
   'PreferenceFeedback',
