@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import {
   SUPPORTED_OCCASIONS,
   buildOutfitTitle,
+  diversifyRankedCandidates,
   evaluateColorPair,
   extractColorTokens,
   generateRuleBasedCandidates,
+  getCoreCombinationKey,
   getGarmentRole,
   resolveEffectiveCategory,
   scoreOccasionFit,
@@ -548,4 +550,299 @@ test('Seasonal Today Pick avoids Winter jackets in Summer and prefers suitable l
   ];
   assert.equal(selectBestOutfitForContext(mixed)?.combinationKey, 'good');
 });
+
+test('Core combination key ignores shoes, outerwear, and accessories while preserving traditional and synthetic keys', () => {
+  const twoPieceA = {
+    items: [
+      { slot: 'top', garment: { _id: 'top-1', category: 'Shirt' } },
+      { slot: 'bottom', garment: { _id: 'bot-1', category: 'Trousers' } },
+      { slot: 'outerwear', garment: { _id: 'out-1', category: 'Blazer' } },
+      { slot: 'shoes', garment: { _id: 'shoe-1', category: 'Shoes' } },
+      { slot: 'accessory', garment: { _id: 'acc-1', category: 'Watch' } },
+    ],
+  };
+  const twoPieceB = {
+    items: [
+      { slot: 'bottom', garment: { _id: 'bot-1', category: 'Trousers' } },
+      { slot: 'top', garment: { _id: 'top-1', category: 'Shirt' } },
+      { slot: 'shoes', garment: { _id: 'shoe-2', category: 'Loafers' } },
+    ],
+  };
+  const twoPieceC = {
+    items: [
+      { slot: 'top', garment: { _id: 'top-1', category: 'Shirt' } },
+      { slot: 'bottom', garment: { _id: 'bot-2', category: 'Jeans' } },
+    ],
+  };
+
+  assert.equal(getCoreCombinationKey(twoPieceA), 'bot-1-top-1');
+  assert.equal(getCoreCombinationKey(twoPieceA), getCoreCombinationKey(twoPieceB));
+  assert.notEqual(getCoreCombinationKey(twoPieceA), getCoreCombinationKey(twoPieceC));
+
+  const tradKey = getCoreCombinationKey({
+    items: [
+      { slot: 'traditional', garment: { _id: 'kurta-1', category: 'Traditional' } },
+      { slot: 'shoes', garment: { _id: 'shoe-1', category: 'Shoes' } },
+      { slot: 'accessory', garment: { _id: 'acc-2', category: 'Pocket Square' } },
+    ],
+  });
+  assert.equal(tradKey, 'kurta-1');
+
+  assert.equal(getCoreCombinationKey(null), '');
+  assert.equal(getCoreCombinationKey({ combinationKey: 'fallback-synth' }), 'fallback-synth');
+});
+
+test('Diversity selection picks distinct core combinations first, backfills small wardrobes, preserves suitability, and stays deterministic', () => {
+  // Test A: Multiple core combinations (3 tops x 3 bottoms x 3 shoes, limit 6)
+  const richCasualWardrobe = [
+    { _id: 't1', name: 'White Shirt', category: 'Shirt', color: 'White', style: 'Casual', wearCount: 0 },
+    { _id: 't2', name: 'Navy Polo', category: 'Polo', color: 'Navy', style: 'Casual', wearCount: 0 },
+    { _id: 't3', name: 'Olive Tee', category: 'T-shirt', color: 'Olive', style: 'Casual', wearCount: 0 },
+    { _id: 'b1', name: 'Black Jeans', category: 'Jeans', color: 'Black', style: 'Casual', wearCount: 0 },
+    { _id: 'b2', name: 'Blue Jeans', category: 'Jeans', color: 'Blue', style: 'Casual', wearCount: 0 },
+    { _id: 'b3', name: 'Beige Chinos', category: 'Chinos', color: 'Beige', style: 'Casual', wearCount: 0 },
+    { _id: 's1', name: 'White Sneakers', category: 'Sneakers', color: 'White', style: 'Casual', wearCount: 0 },
+    { _id: 's2', name: 'Black Sneakers', category: 'Sneakers', color: 'Black', style: 'Casual', wearCount: 0 },
+    { _id: 's3', name: 'Tan Loafers', category: 'Loafers', color: 'Tan', style: 'Casual', wearCount: 0 },
+  ];
+
+  const firstRun = generateRuleBasedCandidates(richCasualWardrobe, {
+    occasion: 'Casual',
+    limit: 6,
+  });
+  assert.equal(firstRun.outfits.length, 6);
+  const coreKeys = firstRun.outfits.map(getCoreCombinationKey);
+  assert.equal(
+    new Set(coreKeys).size,
+    6,
+    'Top 6 recommendations should represent 6 distinct core top+bottom pairs before repeating shoes'
+  );
+
+  // Test H: Determinism across repeated identical invocations
+  const secondRun = generateRuleBasedCandidates(richCasualWardrobe, {
+    occasion: 'Casual',
+    limit: 6,
+  });
+  assert.deepEqual(
+    secondRun.outfits.map((o) => ({
+      combinationKey: o.combinationKey,
+      coreKey: getCoreCombinationKey(o),
+      baseScore: o.baseScore,
+      title: o.title,
+    })),
+    firstRun.outfits.map((o) => ({
+      combinationKey: o.combinationKey,
+      coreKey: getCoreCombinationKey(o),
+      baseScore: o.baseScore,
+      title: o.title,
+    }))
+  );
+
+  // Test B: Small wardrobe shoe backfill (1 top x 1 bottom x 3 shoes, limit 6)
+  const oneCoreShoeWardrobe = [
+    richCasualWardrobe[0],
+    richCasualWardrobe[3],
+    richCasualWardrobe[6],
+    richCasualWardrobe[7],
+    richCasualWardrobe[8],
+  ];
+  const smallShoeRes = generateRuleBasedCandidates(oneCoreShoeWardrobe, {
+    occasion: 'Casual',
+    limit: 6,
+  });
+  assert.equal(smallShoeRes.outfits.length, 3);
+  assert.equal(new Set(smallShoeRes.outfits.map((o) => o.combinationKey)).size, 3);
+  assert.equal(new Set(smallShoeRes.outfits.map(getCoreCombinationKey)).size, 1);
+
+  // Test C: Outerwear backfill on small wardrobe (1 top x 1 bottom x 2 jackets x 2 shoes, limit 6)
+  const smallOuterWardrobe = [
+    richCasualWardrobe[0],
+    richCasualWardrobe[3],
+    richCasualWardrobe[6],
+    richCasualWardrobe[7],
+    { _id: 'j1', name: 'Olive Jacket', category: 'Jacket', color: 'Olive', style: 'Casual', wearCount: 0 },
+    { _id: 'j2', name: 'Black Jacket', category: 'Jacket', color: 'Black', style: 'Casual', wearCount: 0 },
+  ];
+  const outerBackfillRes = generateRuleBasedCandidates(smallOuterWardrobe, {
+    occasion: 'Casual',
+    limit: 6,
+  });
+  assert.equal(outerBackfillRes.outfits.length, 6);
+  assert.ok(
+    outerBackfillRes.outfits.some((o) => o.items.some((i) => i.slot === 'outerwear')),
+    'Outerwear backfill must preserve compatible jacket variations when core pairs are limited'
+  );
+
+  // Test D: Suitability priority strictly preserved ahead of Closest Available fallbacks
+  const mixedFormalWardrobe = [
+    { _id: 'ft1', name: 'White Formal Shirt', category: 'Shirt', color: 'White', style: 'Formal', wearCount: 0 },
+    { _id: 'fb1', name: 'Charcoal Trousers', category: 'Trousers', color: 'Charcoal', style: 'Formal', wearCount: 0 },
+    { _id: 'fo1', name: 'Navy Blazer', category: 'Blazer', color: 'Navy', style: 'Formal', wearCount: 0 },
+    { _id: 'ct1', name: 'Grey Hoodie', category: 'Hoodie', color: 'Grey', style: 'Casual', wearCount: 0 },
+    { _id: 'cb1', name: 'Blue Jeans', category: 'Jeans', color: 'Blue', style: 'Casual', wearCount: 0 },
+    { _id: 'fs1', name: 'Black Oxfords', category: 'Formal Shoes', color: 'Black', style: 'Formal', wearCount: 0 },
+    { _id: 'fs2', name: 'Brown Derbies', category: 'Formal Shoes', color: 'Brown', style: 'Formal', wearCount: 0 },
+  ];
+  const formalMix = generateRuleBasedCandidates(mixedFormalWardrobe, {
+    occasion: 'Formal',
+    limit: 6,
+  });
+  const firstFallbackIdx = formalMix.outfits.findIndex((o) =>
+    o.title.includes('Closest Available')
+  );
+  const lastSuitableIdx = formalMix.outfits.reduce(
+    (last, o, idx) => (!o.title.includes('Closest Available') ? idx : last),
+    -1
+  );
+  assert.ok(lastSuitableIdx >= 0);
+  if (firstFallbackIdx !== -1) {
+    assert.ok(
+      lastSuitableIdx < firstFallbackIdx,
+      'All suitable backfill outfits must still rank ahead of Closest Available fallbacks'
+    );
+  }
+
+  // Fallback candidates themselves diversify by core combination when multiple fallbacks exist
+  const tiered = diversifyRankedCandidates([
+    { combinationKey: 'fb-1a', title: 'Look · Closest Available', items: [{ slot: 'top', garment: { _id: 'ft1' } }, { slot: 'bottom', garment: { _id: 'cb1' } }, { slot: 'shoes', garment: { _id: 'fs1' } }] },
+    { combinationKey: 'fb-1b', title: 'Look · Closest Available', items: [{ slot: 'top', garment: { _id: 'ft1' } }, { slot: 'bottom', garment: { _id: 'cb1' } }, { slot: 'shoes', garment: { _id: 'fs2' } }] },
+    { combinationKey: 'fb-2a', title: 'Look · Closest Available', items: [{ slot: 'top', garment: { _id: 'ct1' } }, { slot: 'bottom', garment: { _id: 'cb1' } }, { slot: 'shoes', garment: { _id: 'fs1' } }] },
+    { combinationKey: 'ok-1b', title: 'Suitable Backfill', items: [{ slot: 'top', garment: { _id: 'ft1' } }, { slot: 'bottom', garment: { _id: 'fb1' } }, { slot: 'shoes', garment: { _id: 'fs2' } }] },
+  ]);
+  assert.deepEqual(
+    tiered.map((o) => o.combinationKey),
+    ['ok-1b', 'fb-1a', 'fb-2a', 'fb-1b']
+  );
+});
+
+test('Casual, College, and Other detect missing essential top, bottom, and shoe items accurately', () => {
+  const jeans = { _id: 'ess-b1', name: 'Blue Jeans', category: 'Jeans', color: 'Blue', style: 'Casual', wearCount: 0 };
+  const tee = { _id: 'ess-t1', name: 'White Crew Tee', category: 'T-shirt', color: 'White', style: 'Casual', wearCount: 0 };
+  const sneakers = { _id: 'ess-s1', name: 'White Sneakers', category: 'Sneakers', color: 'White', style: 'Casual', wearCount: 0 };
+  const jacket = { _id: 'ess-j1', name: 'Olive Jacket', category: 'Jacket', color: 'Olive', style: 'Casual', wearCount: 0 };
+
+  // 1. Casual missing top (bottom + sneakers)
+  const casualMissingTop = generateRuleBasedCandidates([jeans, sneakers, jacket], {
+    occasion: 'Casual',
+    limit: 4,
+  });
+  assert.ok(casualMissingTop.outfits.length > 0);
+  const topMissingLook = casualMissingTop.outfits[0];
+  assert.ok(topMissingLook.title.includes('Closest Available'));
+  assert.ok(topMissingLook.baseScore <= 72);
+  assert.equal(topMissingLook.top, null);
+  assert.deepEqual(
+    topMissingLook.missingItems.map((m) => m.slot),
+    ['top']
+  );
+  assert.equal(topMissingLook.missingItems[0].priority, 'high');
+
+  // 2. Casual missing bottom (top + sneakers)
+  const casualMissingBottom = generateRuleBasedCandidates([tee, sneakers], {
+    occasion: 'Casual',
+    limit: 4,
+  });
+  assert.ok(casualMissingBottom.outfits.length > 0);
+  const bottomMissingLook = casualMissingBottom.outfits[0];
+  assert.ok(bottomMissingLook.title.includes('Closest Available'));
+  assert.ok(bottomMissingLook.baseScore <= 72);
+  assert.equal(bottomMissingLook.bottom, null);
+  assert.deepEqual(
+    bottomMissingLook.missingItems.map((m) => m.slot),
+    ['bottom']
+  );
+
+  // 3. College missing essential items (top-only without bottom or shoes -> no duplicate slots)
+  const collegeMissing = generateRuleBasedCandidates([tee], {
+    occasion: 'College',
+    limit: 4,
+  });
+  assert.ok(collegeMissing.outfits.length > 0);
+  const collegeSlots = collegeMissing.outfits[0].missingItems.map((m) => m.slot);
+  assert.deepEqual(collegeSlots, ['bottom', 'shoes']);
+  assert.equal(new Set(collegeSlots).size, collegeSlots.length);
+  assert.ok(collegeMissing.outfits[0].title.includes('Closest Available'));
+
+  // 4. Other occasion using standard structure detects missing top/bottom/shoes
+  const otherMissingTop = generateRuleBasedCandidates([jeans], {
+    occasion: 'Other',
+    limit: 4,
+  });
+  assert.ok(otherMissingTop.outfits.length > 0);
+  const otherSlots = otherMissingTop.outfits[0].missingItems.map((m) => m.slot);
+  assert.deepEqual(otherSlots, ['top', 'shoes']);
+  assert.equal(new Set(otherSlots).size, otherSlots.length);
+
+  // 5. Complete Casual outfit produces no false missing essentials
+  const completeCasual = generateRuleBasedCandidates([tee, jeans, sneakers], {
+    occasion: 'Casual',
+    limit: 4,
+  });
+  assert.equal(completeCasual.outfits.length, 1);
+  assert.equal(completeCasual.outfits[0].title.includes('Closest Available'), false);
+  assert.equal(completeCasual.outfits[0].missingItems.length, 0);
+
+  // Empty or coreless wardrobes still preserve readiness prompt cleanly
+  const noCore = generateRuleBasedCandidates([sneakers], { occasion: 'Casual', limit: 4 });
+  assert.equal(noCore.outfits.length, 0);
+  assert.ok(noCore.readinessMessage);
+});
+
+test('Traditional structure, occasion shoe compatibility, outerwear/accessory rules, and deduplication remain intact', () => {
+  const kurta = { _id: 'tr-kurta', name: 'Cream Silk Kurta', category: 'Kurta', color: 'Cream', style: 'Ethnic', wearCount: 0 };
+  const mojaris = { _id: 'tr-shoe', name: 'Tan Mojaris', category: 'Shoes', color: 'Tan', style: 'Ethnic', wearCount: 0 };
+  const sneakers = { _id: 'sh-sneak', name: 'White Sneakers', category: 'Sneakers', color: 'White', style: 'Sporty', wearCount: 0 };
+  const oxfords = { _id: 'sh-oxf', name: 'Black Oxfords', category: 'Oxfords', color: 'Black', style: 'Formal', wearCount: 0 };
+  const shirt = { _id: 'top-sh', name: 'White Dress Shirt', category: 'Shirt', color: 'White', style: 'Formal', wearCount: 0 };
+  const trousers = { _id: 'bot-tr', name: 'Charcoal Trousers', category: 'Trousers', color: 'Charcoal', style: 'Formal', wearCount: 0 };
+  const jeans = { _id: 'bot-jn', name: 'Blue Jeans', category: 'Jeans', color: 'Blue', style: 'Casual', wearCount: 0 };
+  const watch = { _id: 'acc-wt', name: 'Silver Watch', category: 'Watch', color: 'Grey', style: 'Classic', wearCount: 0 };
+  const blazer = { _id: 'out-bl', name: 'Navy Blazer', category: 'Blazer', color: 'Navy', style: 'Formal', wearCount: 0 };
+
+  // 6. Traditional outfits in Other/Wedding/Party do not falsely require separate top/bottom
+  for (const occasion of ['Other', 'Wedding', 'Party']) {
+    const tradRes = generateRuleBasedCandidates([kurta, mojaris, watch], { occasion, limit: 4 });
+    assert.ok(tradRes.outfits.length > 0);
+    const missingSlots = tradRes.outfits[0].missingItems.map((m) => m.slot);
+    assert.equal(missingSlots.includes('top'), false);
+    assert.equal(missingSlots.includes('bottom'), false);
+    assert.equal(tradRes.outfits[0].title.includes('Closest Available'), false);
+  }
+
+  // 7. Shoe compatibility remains occasion-aware (Formal rejects Sneakers, Casual accepts Sneakers)
+  const formalSneakerOnly = generateRuleBasedCandidates([shirt, trousers, blazer, sneakers, watch], {
+    occasion: 'Formal',
+    limit: 4,
+  });
+  assert.ok(formalSneakerOnly.outfits[0].missingItems.some((m) => m.slot === 'shoes'));
+
+  const formalOxford = generateRuleBasedCandidates([shirt, trousers, blazer, oxfords, watch], {
+    occasion: 'Formal',
+    limit: 4,
+  });
+  assert.equal(formalOxford.outfits[0].missingItems.some((m) => m.slot === 'shoes'), false);
+
+  // 8. Casual/College/Other do not mark outerwear/accessories missing; Office flags outerwear without accessory; Formal checks both
+  const casualNoLayer = generateRuleBasedCandidates([shirt, jeans, sneakers], { occasion: 'Casual', limit: 4 });
+  assert.equal(casualNoLayer.outfits[0].missingItems.length, 0);
+
+  const officeNoBlazer = generateRuleBasedCandidates([shirt, trousers, oxfords], { occasion: 'Office', limit: 4 });
+  assert.deepEqual(
+    officeNoBlazer.outfits[0].missingItems.map((m) => m.slot),
+    ['outerwear']
+  );
+
+  // 9 & 10. Formal missing shirt + tie never pairs tie without shirt, keeps Closest Available <= 72, and zero duplicate slots
+  const formalMissingTop = generateRuleBasedCandidates([trousers, oxfords, watch], {
+    occasion: 'Formal',
+    limit: 4,
+  });
+  const fLook = formalMissingTop.outfits[0];
+  assert.ok(fLook.title.includes('Closest Available'));
+  assert.ok(fLook.baseScore <= 72);
+  const fSlots = fLook.missingItems.map((m) => m.slot);
+  assert.deepEqual(fSlots, ['top', 'outerwear']);
+  assert.equal(new Set(fSlots).size, fSlots.length);
+});
+
 

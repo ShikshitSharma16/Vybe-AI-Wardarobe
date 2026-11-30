@@ -384,3 +384,20 @@ test('UserProfile and updateProfile persist valid preferredSeason, preserve pref
   }
 });
 
+test('OutfitsScreen source wires preferredSeason sync, season selector, and assistant alternatives UI cleanly', () => {
+  const outfitsPath = resolve(
+    __dirname,
+    '../../frontend/src/app/(tabs)/outfits.tsx'
+  );
+  const outfitsSource = fs.readFileSync(outfitsPath, 'utf8');
+
+  assert.match(outfitsSource, /TODAY_SEASONS/);
+  assert.match(outfitsSource, /resolveInitialTodaySeason\(/);
+  assert.match(outfitsSource, /resolveSeasonQueryParam\(/);
+  assert.match(outfitsSource, /vybeApi\.recommendOutfits\([\s\S]*resolveSeasonQueryParam\(/);
+  assert.match(outfitsSource, /vybeApi\.getProfile\(\)/);
+  assert.match(outfitsSource, /selectedAlternativeIndex/);
+  assert.match(outfitsSource, /ALTERNATIVE OPTIONS/);
+  assert.match(outfitsSource, /Back to Top Pick/);
+});
+

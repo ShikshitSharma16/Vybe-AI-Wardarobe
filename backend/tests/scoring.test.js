@@ -5,6 +5,7 @@ import {
   BASE_SCORE_MAX,
   SUPPORTED_OCCASIONS,
   generateRuleBasedCandidates,
+  getCoreCombinationKey,
 } from '../src/services/recommendationEngine.js';
 import {
   PERSONALIZATION_BOUNDS,
@@ -363,5 +364,56 @@ test('Accepted occasion personalization affects ranking within bounds and respec
     profile: MAX_POSITIVE_PROFILE,
   });
   assert.equal(partyRanked.outfits[0].combinationKey, goodParty.combinationKey);
+});
+
+test('Personalization reorders core pairs within bounds while maintaining post-personalization diversity', () => {
+  const diverseWardrobe = [
+    { _id: 'pt1', name: 'White Shirt', category: 'Shirt', color: 'White', style: 'Casual', wearCount: 0 },
+    { _id: 'pt2', name: 'Olive Shirt', category: 'Shirt', color: 'Olive', style: 'Minimal', wearCount: 0 },
+    { _id: 'pt3', name: 'Black Tee', category: 'T-shirt', color: 'Black', style: 'Casual', wearCount: 0 },
+    { _id: 'pb1', name: 'Beige Chinos', category: 'Chinos', color: 'Beige', style: 'Minimal', wearCount: 0 },
+    { _id: 'pb2', name: 'Blue Jeans', category: 'Jeans', color: 'Blue', style: 'Casual', wearCount: 0 },
+    { _id: 'ps1', name: 'White Sneakers', category: 'Sneakers', color: 'White', style: 'Casual', wearCount: 0 },
+    { _id: 'ps2', name: 'Tan Loafers', category: 'Loafers', color: 'Tan', style: 'Minimal', wearCount: 0 },
+    { _id: 'ps3', name: 'Black Sneakers', category: 'Sneakers', color: 'Black', style: 'Casual', wearCount: 0 },
+  ];
+
+  const rulePool = generateRuleBasedCandidates(diverseWardrobe, {
+    occasion: 'Casual',
+    limit: 18,
+  });
+
+  const oliveLovingProfile = {
+    personalizationEnabled: true,
+    favoriteColors: ['Olive', 'Beige'],
+    dislikedColors: ['Black'],
+    stylePreferences: ['Minimal'],
+    preferredOccasions: ['Casual'],
+    learnedSignals: {},
+  };
+
+  const personalized = applyPersonalizationToCandidates({
+    candidates: rulePool.outfits,
+    profile: oliveLovingProfile,
+  });
+
+  // Top 6 after personalization must still surface 6 distinct core outfits without shoe crowding
+  const top6 = personalized.outfits.slice(0, 6);
+  assert.equal(new Set(top6.map(getCoreCombinationKey)).size, 6);
+  assert.ok(
+    top6[0].items.some((i) => i.garment.color === 'Olive'),
+    'Personalization should promote Olive core outfit cleanly'
+  );
+
+  // Bound verification for every re-ranked candidate
+  const byKey = new Map(rulePool.outfits.map((c) => [c.combinationKey, c]));
+  for (const ranked of personalized.outfits) {
+    const base = byKey.get(ranked.combinationKey);
+    const diff = ranked.score - Math.round(base.baseScore);
+    assert.ok(
+      diff >= PERSONALIZATION_BOUNDS.minDelta && diff <= PERSONALIZATION_BOUNDS.maxDelta,
+      `Expected score delta within bounds, got ${diff}`
+    );
+  }
 });
 

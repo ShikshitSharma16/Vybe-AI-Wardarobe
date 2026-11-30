@@ -1,25 +1,36 @@
 import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 
 import {
   FEEDBACK_REASONS,
   NEGATIVE_FEEDBACK_REASONS,
   POSITIVE_FEEDBACK_REASONS,
-  VybeTheme,
+  VybeColors,
+  VybeElevation,
+  VybeFonts,
+  VybeRadii,
+  VybeSpacing,
+  VybeTypeScale,
 } from '@/constants/vybe';
-import { CatalogProduct, OutfitRecommendation } from '@/types/vybe';
+import { OutfitRecommendation } from '@/types/vybe';
+import { getShoppingItemLookupKey } from '@/utils/shopping';
 import { AppIcon } from './AppIcon';
 import { ChipSelector } from './ChipSelector';
+import {
+  ShoppingMissingItemRow,
+  ShoppingProductLookupFn,
+} from './ShoppingMissingItemRow';
+import { ToastBanner } from './ToastBanner';
 
 export type OutfitWearFeedbackPayload = {
   rating?: number | null;
@@ -38,6 +49,7 @@ type OutfitRecommendationCardProps = {
     reasons: string[];
   }) => Promise<string | void>;
   onStyleCheck?: () => void;
+  onFindShoppingProducts?: ShoppingProductLookupFn;
 };
 
 const SLOT_LABELS: Record<string, string> = {
@@ -58,6 +70,7 @@ export function OutfitRecommendationCard({
   onFeedback,
   onRateSubmit,
   onStyleCheck,
+  onFindShoppingProducts,
 }: OutfitRecommendationCardProps) {
   const [selectedRating, setSelectedRating] = useState<number | null>(null);
   const [selectedReasons, setSelectedReasons] = useState<string[]>([]);
@@ -65,6 +78,9 @@ export function OutfitRecommendationCard({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [failedGarmentUris, setFailedGarmentUris] = useState<
+    Record<string, boolean>
+  >({});
 
   const isPersonalized = outfit.source === 'personalized-engine';
   const safeMatchScore = Number.isFinite(outfit.score)
@@ -104,138 +120,129 @@ export function OutfitRecommendationCard({
     }
   };
 
-  const handleOpenExternalUrl = async (url: string) => {
-    if (!url || !url.startsWith('https://')) {
-      Alert.alert('Invalid link', 'This product URL is not valid.');
-      return;
-    }
-    try {
-      const supported = await Linking.canOpenURL(url);
-      if (supported) {
-        await Linking.openURL(url);
-      } else {
-        Alert.alert('Unable to open link', 'No browser handler found on this device.');
-      }
-    } catch {
-      Alert.alert('Unable to open link', 'Could not open shopping page.');
-    }
-  };
-
-  const renderProductCard = (product: CatalogProduct, isAboveBudget = false) => (
-    <View key={product.id} style={styles.productCard}>
-      <View style={styles.productTopRow}>
-        {product.imageUrl ? (
-          <Image
-            source={{ uri: product.imageUrl }}
-            style={styles.productThumb}
-            contentFit="cover"
-          />
-        ) : null}
-        <View style={{ flex: 1 }}>
-          <View style={styles.productMetaRow}>
-            <Text style={styles.productRetailer}>{product.retailer}</Text>
-            <View
-              style={[
-                styles.productBudgetTag,
-                isAboveBudget && styles.productAboveBudgetTag,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.productBudgetTagText,
-                  isAboveBudget && styles.productAboveBudgetTagText,
-                ]}
-              >
-                {isAboveBudget && product.exceedsBudgetByInr > 0
-                  ? `Above budget (+₹${product.exceedsBudgetByInr})`
-                  : !product.priceAvailable
-                    ? 'Price Unavailable'
-                    : 'Within Budget'}
-              </Text>
-            </View>
-          </View>
-          <Text style={styles.productTitle} numberOfLines={2}>
-            {product.title}
-          </Text>
-          {product.brand ? (
-            <Text style={styles.productBrand}>{product.brand}</Text>
-          ) : null}
-          <View style={styles.productPriceRow}>
-            <Text style={styles.productPrice}>{product.formattedPrice}</Text>
-            {product.rating !== null && product.rating !== undefined ? (
-              <Text style={styles.productRating}>★ {product.rating}</Text>
-            ) : null}
-          </View>
-        </View>
-      </View>
-      <Pressable
-        style={styles.buyBtn}
-        onPress={() => void handleOpenExternalUrl(product.productUrl)}
-      >
-        <Text style={styles.buyBtnText}>
-          {product.isDirectProductLink
-            ? 'View Product / Buy Now'
-            : 'Open Search Result'}
-        </Text>
-      </Pressable>
-    </View>
-  );
+  const garmentsList = outfit.items || [];
 
   return (
-    <View style={styles.card}>
+    <Animated.View
+      entering={FadeIn.duration(200).reduceMotion(ReduceMotion.System)}
+      style={styles.card}
+    >
+      {/* Editorial Header */}
       <View style={styles.headerRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.eyebrow}>
-            {outfit.occasion.toUpperCase()} ·{' '}
-            {isPersonalized ? 'PERSONALIZED' : 'RULE-BASED'}
-          </Text>
+        <View style={styles.headerCopy}>
+          <View style={styles.eyebrowRow}>
+            <Text style={styles.eyebrow}>
+              {outfit.occasion.toUpperCase()} ·{' '}
+              {isPersonalized ? 'PERSONALIZED' : 'RULE-BASED'}
+            </Text>
+          </View>
           <Text style={styles.title}>
-            {index !== undefined ? `Look ${index + 1}: ` : ''}
+            {index !== undefined ? `Look ${index + 1} · ` : ''}
             {outfit.title}
           </Text>
         </View>
+
         <View style={styles.scoreBadge}>
-          <Text style={styles.scoreText}>Match {safeMatchScore}/100</Text>
+          <Text style={styles.scoreLabel}>MATCH</Text>
+          <Text style={styles.scoreText}>{safeMatchScore}/100</Text>
         </View>
       </View>
 
-      {/* Section 1: Available in Your Wardrobe */}
-      <Text style={styles.subLabel}>AVAILABLE IN YOUR WARDROBE</Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.itemsRow}
-      >
-        {outfit.items.map((item) => (
-          <View key={`${item.slot}-${item.garment._id}`} style={styles.pieceCard}>
-            <Image
-              source={{ uri: item.garment.imageUrl }}
-              style={styles.pieceImage}
-              contentFit="cover"
-            />
-            <Text style={styles.slotLabel}>
-              {['outerwear', 'shoes', 'accessory'].includes(item.slot) &&
+      {/* Wardrobe Ensemble Composition */}
+      <View style={styles.sectionHeaderRow}>
+        <Text style={styles.subLabel}>AVAILABLE IN YOUR WARDROBE</Text>
+        <Text style={styles.pieceCountMeta}>
+          {garmentsList.length} {garmentsList.length === 1 ? 'PIECE' : 'PIECES'}
+        </Text>
+      </View>
+
+      {garmentsList.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.itemsRow}
+        >
+          {garmentsList.map((item) => {
+            const garmentUri =
+              typeof item.garment.imageUrl === 'string'
+                ? item.garment.imageUrl.trim()
+                : '';
+            const trackKey = `${item.slot}-${item.garment._id}-${garmentUri}`;
+            const showFallback =
+              !garmentUri || Boolean(failedGarmentUris[trackKey]);
+            const resolvedSlotLabel =
+              ['outerwear', 'shoes', 'accessory'].includes(item.slot) &&
               item.garment.category &&
               !['accessories', 'accessory', 'shoes'].includes(
                 item.garment.category.trim().toLowerCase()
               )
                 ? item.garment.category
-                : SLOT_LABELS[item.slot] || item.slot}
-            </Text>
-            <Text style={styles.pieceName} numberOfLines={1}>
-              {item.garment.name}
-            </Text>
-            <Text style={styles.pieceColor} numberOfLines={1}>
-              {item.garment.color}
-            </Text>
-          </View>
-        ))}
-      </ScrollView>
+                : SLOT_LABELS[item.slot] || item.slot;
 
-      {/* Explanation */}
+            return (
+              <Pressable
+                key={`${item.slot}-${item.garment._id}`}
+                style={({ pressed }) => [
+                  styles.pieceCard,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => router.push(`/garment/${item.garment._id}`)}
+                accessibilityRole="button"
+                accessibilityLabel={`Inspect ${item.garment.name}, ${resolvedSlotLabel}`}
+              >
+                <View style={styles.pieceImageFrame}>
+                  {showFallback ? (
+                    <View style={styles.pieceImageFallback}>
+                      <AppIcon
+                        name="hanger"
+                        size={22}
+                        color={VybeColors.champagneBronze}
+                      />
+                    </View>
+                  ) : (
+                    <Image
+                      source={{ uri: garmentUri }}
+                      style={StyleSheet.absoluteFill}
+                      contentFit="cover"
+                      transition={180}
+                      cachePolicy="memory-disk"
+                      onError={() =>
+                        setFailedGarmentUris((prev) => ({
+                          ...prev,
+                          [trackKey]: true,
+                        }))
+                      }
+                    />
+                  )}
+                  <View style={styles.slotChip}>
+                    <Text style={styles.slotChipText} numberOfLines={1}>
+                      {resolvedSlotLabel.toUpperCase()}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={styles.pieceName} numberOfLines={1}>
+                  {item.garment.name}
+                </Text>
+                <Text style={styles.pieceColor} numberOfLines={1}>
+                  {item.garment.color}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : (
+        <View style={styles.emptyPiecesBox}>
+          <Text style={styles.emptyPiecesText}>
+            No wardrobe garments linked to this look entry.
+          </Text>
+        </View>
+      )}
+
+      {/* Styling Rationale & Fallback Honesty */}
       {outfit.explanation || outfit.rejectedFallback ? (
         <View style={styles.explanationBox}>
-          <Text style={styles.explanationTitle}>Why this works</Text>
+          <Text style={styles.explanationTitle}>WHY THIS WORKS</Text>
           {outfit.rejectedFallback ? (
             <Text style={styles.fallbackNotice}>
               All available options for this request were previously marked not for me — showing your best available fallback.
@@ -247,191 +254,181 @@ export function OutfitRecommendationCard({
         </View>
       ) : null}
 
-      {/* Section 2: Suggested Missing Items */}
+      {/* Completing Pieces & Shopping Guidance */}
       {outfit.missingItems && outfit.missingItems.length > 0 ? (
         <View style={styles.missingBox}>
-          <Text style={styles.subLabel}>SUGGESTED MISSING ITEMS &amp; SHOPPING</Text>
-          {outfit.missingItems.map((missing, idx) => {
-            const cat = missing.catalogIntegration;
-            const products = cat?.products || [];
-            const aboveBudget = cat?.aboveBudgetAlternatives || [];
-            const searchLinks = cat?.searchLinks || [];
-            const isConfigured = cat?.integrationStatus === 'configured';
-
-            return (
-              <View key={`${missing.slot}-${idx}`} style={styles.missingRow}>
-                <View style={styles.missingHeader}>
-                  <Text style={styles.missingTitle}>{missing.label}</Text>
-                  {missing.budgetLabel ? (
-                    <View style={styles.budgetBadge}>
-                      <Text style={styles.budgetText}>{missing.budgetLabel}</Text>
-                    </View>
-                  ) : null}
-                </View>
-                <Text style={styles.missingReason}>{missing.reason}</Text>
-                {missing.buyingTip ? (
-                  <Text style={styles.buyingTip}>Tip: {missing.buyingTip}</Text>
-                ) : null}
-
-                {/* 1. Verified Real Products */}
-                {products.length > 0 ? (
-                  <View style={styles.productsList}>
-                    <Text style={styles.subSectionTag}>
-                      RECOMMENDED PRODUCTS (WITHIN BUDGET)
-                    </Text>
-                    {products.map((p) => renderProductCard(p, false))}
-                  </View>
-                ) : null}
-
-                {/* 2. Closest Options Above Budget */}
-                {products.length === 0 && aboveBudget.length > 0 ? (
-                  <View style={styles.productsList}>
-                    <Text style={styles.aboveBudgetHeading}>
-                      NO MATCHES WITHIN BUDGET — CLOSEST ALTERNATIVES
-                    </Text>
-                    {aboveBudget.map((p) => renderProductCard(p, true))}
-                  </View>
-                ) : null}
-
-                {/* 3. Catalog Status Notice when unconfigured or unavailable */}
-                {!isConfigured && cat?.note ? (
-                  <Text style={styles.catalogStatusNote}>{cat.note}</Text>
-                ) : null}
-
-                {/* 4. Explicit Search Links (distinct from real product listings) */}
-                {searchLinks.length > 0 ? (
-                  <View style={styles.searchLinksBox}>
-                    <Text style={styles.searchLinksLabel}>
-                      RETAILER SEARCH LINKS (OPEN SEARCH PAGE)
-                    </Text>
-                    <View style={styles.searchLinksWrap}>
-                      {searchLinks.map((link) => (
-                        <Pressable
-                          key={link.retailer}
-                          style={styles.searchLinkPill}
-                          onPress={() => void handleOpenExternalUrl(link.url)}
-                        >
-                          <Text style={styles.searchLinkText}>
-                            {link.label}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-            );
-          })}
+          <Text style={styles.subLabel}>
+            SUGGESTED MISSING ITEMS &amp; SHOPPING
+          </Text>
+          {outfit.missingItems.map((missing, idx) => (
+            <ShoppingMissingItemRow
+              key={getShoppingItemLookupKey({
+                outfitKey: outfit.combinationKey || outfit.title,
+                slot: missing.slot,
+                label: missing.label,
+                occasion: outfit.occasion,
+                index: idx,
+              })}
+              missing={missing}
+              occasion={outfit.occasion}
+              outfitItems={garmentsList}
+              showDivider={idx > 0}
+              onLookupProducts={onFindShoppingProducts}
+            />
+          ))}
         </View>
       ) : null}
 
-      {/* Primary Actions */}
-      <View style={styles.actionsRow}>
-        {onWear ? (
-          <Pressable
-            style={[styles.primaryBtn, busyAction === 'wear' && styles.disabled]}
-            onPress={() =>
-              onWear(
-                selectedRating !== null || selectedReasons.length > 0
-                  ? {
-                      rating: selectedRating,
-                      reasons: selectedReasons,
-                    }
-                  : undefined
-              )
-            }
-            disabled={Boolean(busyAction)}
-          >
-            {busyAction === 'wear' ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <Text style={styles.primaryBtnText}>Mark as Worn</Text>
-            )}
-          </Pressable>
-        ) : null}
-
-        {onSave ? (
-          <Pressable
-            style={[styles.secondaryBtn, busyAction === 'save' && styles.disabled]}
-            onPress={onSave}
-            disabled={Boolean(busyAction)}
-          >
-            {busyAction === 'save' ? (
-              <ActivityIndicator color={VybeTheme.olivePrimary} size="small" />
-            ) : (
-              <Text style={styles.secondaryBtnText}>Save Look</Text>
-            )}
-          </Pressable>
-        ) : null}
-      </View>
-
-      {/* Feedback & Styling Check Row */}
-      <View style={styles.feedbackRow}>
-        {onFeedback ? (
-          <>
+      {/* Primary Editorial Actions */}
+      {onWear || onSave ? (
+        <View style={styles.actionsRow}>
+          {onWear ? (
             <Pressable
-              style={styles.feedbackPill}
-              onPress={() => onFeedback('accepted')}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                busyAction === 'wear' && styles.disabled,
+                pressed && !busyAction && styles.pressed,
+              ]}
+              onPress={() =>
+                onWear(
+                  selectedRating !== null || selectedReasons.length > 0
+                    ? {
+                        rating: selectedRating,
+                        reasons: selectedReasons,
+                      }
+                    : undefined
+                )
+              }
               disabled={Boolean(busyAction)}
+              accessibilityRole="button"
+              accessibilityLabel="Mark outfit as worn"
+            >
+              {busyAction === 'wear' ? (
+                <ActivityIndicator color={VybeColors.white} size="small" />
+              ) : (
+                <View style={styles.btnContentRow}>
+                  <AppIcon
+                    name="checkmark.circle"
+                    size={16}
+                    color={VybeColors.white}
+                  />
+                  <Text style={styles.primaryBtnText}>Mark as Worn</Text>
+                </View>
+              )}
+            </Pressable>
+          ) : null}
+
+          {onSave ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                busyAction === 'save' && styles.disabled,
+                pressed && !busyAction && styles.pressed,
+              ]}
+              onPress={onSave}
+              disabled={Boolean(busyAction)}
+              accessibilityRole="button"
+              accessibilityLabel="Save look to collection"
+            >
+              {busyAction === 'save' ? (
+                <ActivityIndicator
+                  color={VybeColors.obsidian}
+                  size="small"
+                />
+              ) : (
+                <Text style={styles.secondaryBtnText}>Save Look</Text>
+              )}
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* Feedback & Visual Style Check Row */}
+      {onFeedback || onStyleCheck ? (
+        <View style={styles.feedbackRow}>
+          {onFeedback ? (
+            <View style={styles.feedbackLeftGroup}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.feedbackPill,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => onFeedback('accepted')}
+                disabled={Boolean(busyAction)}
+                accessibilityRole="button"
+                accessibilityLabel="Like outfit"
+              >
+                <AppIcon
+                  name="thumb_up"
+                  size={14}
+                  color={VybeColors.atelierOlive}
+                />
+                <Text style={styles.feedbackText}>Like</Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.feedbackPill,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => onFeedback('rejected')}
+                disabled={Boolean(busyAction)}
+                accessibilityRole="button"
+                accessibilityLabel="Mark outfit not for me"
+              >
+                <AppIcon
+                  name="thumb_down"
+                  size={14}
+                  color={VybeColors.mutedStone}
+                />
+                <Text style={styles.feedbackText}>Not for me</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {onStyleCheck ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.styleCheckPill,
+                pressed && styles.pressed,
+              ]}
+              onPress={onStyleCheck}
+              disabled={Boolean(busyAction)}
+              accessibilityRole="button"
+              accessibilityLabel="Run Style Check on this outfit"
             >
               <AppIcon
-                name={{ ios: 'hand.thumbsup', android: 'thumb_up', web: 'thumb_up' }}
+                name="sparkles"
                 size={14}
-                color={VybeTheme.olivePrimary}
-                fallback="👍"
+                color={VybeColors.champagneBronze}
               />
-              <Text style={styles.feedbackText}>Like</Text>
+              <Text style={styles.styleCheckText}>Style Check</Text>
             </Pressable>
+          ) : null}
+        </View>
+      ) : null}
 
-            <Pressable
-              style={styles.feedbackPill}
-              onPress={() => onFeedback('rejected')}
-              disabled={Boolean(busyAction)}
-            >
-              <AppIcon
-                name={{ ios: 'hand.thumbsdown', android: 'thumb_down', web: 'thumb_down' }}
-                size={14}
-                color={VybeTheme.muted}
-                fallback="👎"
-              />
-              <Text style={styles.feedbackText}>Not for me</Text>
-            </Pressable>
-          </>
-        ) : null}
-
-        {onStyleCheck ? (
-          <Pressable
-            style={[styles.feedbackPill, { marginLeft: 'auto' }]}
-            onPress={onStyleCheck}
-            disabled={Boolean(busyAction)}
-          >
-            <AppIcon
-              name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
-              size={14}
-              color={VybeTheme.oliveAccent}
-              fallback="✦"
-            />
-            <Text style={styles.feedbackText}>Style Check</Text>
-          </Pressable>
-        ) : null}
-      </View>
-
+      {/* Granular Star & Reason Rating */}
       {onRateSubmit ? (
         <View style={styles.ratingBox}>
           <View style={styles.starHeader}>
-            <Text style={styles.starLabel}>Rate look</Text>
+            <Text style={styles.starLabel}>RATE THIS LOOK</Text>
             <View style={styles.starsRow}>
               {[1, 2, 3, 4, 5].map((star) => {
                 const active = selectedRating !== null && star <= selectedRating;
                 return (
                   <Pressable
                     key={star}
+                    hitSlop={4}
                     style={[styles.starBtn, active && styles.starBtnActive]}
                     onPress={() => {
                       setRatingStatus(null);
                       setSelectedRating(star);
                     }}
                     disabled={Boolean(busyAction)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Rate ${star} out of 5`}
+                    accessibilityState={{ selected: active }}
                   >
                     <Text
                       style={[
@@ -468,9 +465,11 @@ export function OutfitRecommendationCard({
                   ]}
                   onPress={() => void handleSubmitRating()}
                   disabled={Boolean(busyAction)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save star rating and feedback"
                 >
                   {busyAction === 'rate' ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
+                    <ActivityIndicator color={VybeColors.white} size="small" />
                   ) : (
                     <Text style={styles.submitRatingText}>Save Feedback</Text>
                   )}
@@ -483,6 +482,8 @@ export function OutfitRecommendationCard({
                     setRatingStatus(null);
                   }}
                   disabled={Boolean(busyAction)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear rating"
                 >
                   <Text style={styles.clearRatingText}>Clear</Text>
                 </Pressable>
@@ -491,498 +492,363 @@ export function OutfitRecommendationCard({
           ) : null}
 
           {ratingStatus ? (
-            <View
-              style={[
-                styles.ratingStatusBanner,
-                ratingStatus.type === 'success'
-                  ? styles.ratingStatusSuccess
-                  : styles.ratingStatusError,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.ratingStatusText,
-                  ratingStatus.type === 'success'
-                    ? styles.ratingStatusTextSuccess
-                    : styles.ratingStatusTextError,
-                ]}
-              >
-                {ratingStatus.message}
-              </Text>
-            </View>
+            <ToastBanner
+              variant={ratingStatus.type === 'success' ? 'success' : 'error'}
+              message={ratingStatus.message}
+              onDismiss={() => setRatingStatus(null)}
+              style={styles.ratingToast}
+            />
           ) : null}
         </View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: VybeTheme.surface,
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 16,
+    backgroundColor: VybeColors.white,
+    borderRadius: VybeRadii.lg,
+    padding: VybeSpacing.md + 2,
+    marginBottom: VybeSpacing.lg,
     borderWidth: 1,
-    borderColor: VybeTheme.border,
+    borderColor: VybeColors.hairline,
+    ...VybeElevation.subtleCard,
+  },
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.985 }],
+  },
+  disabled: {
+    opacity: 0.6,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 10,
-    marginBottom: 12,
+    gap: VybeSpacing.sm,
+    paddingBottom: VybeSpacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: VybeColors.hairline,
+    marginBottom: VybeSpacing.md,
+  },
+  headerCopy: {
+    flex: 1,
+  },
+  eyebrowRow: {
+    marginBottom: 4,
   },
   eyebrow: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    color: VybeTheme.oliveAccent,
-    marginBottom: 3,
+    ...VybeTypeScale.eyebrow,
+    color: VybeColors.atelierOlive,
+    letterSpacing: 1.4,
   },
   title: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: VybeTheme.ink,
+    ...VybeTypeScale.lookTitle,
+    color: VybeColors.ink,
   },
   scoreBadge: {
-    backgroundColor: VybeTheme.sageTint,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
+    backgroundColor: VybeColors.obsidian,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.xxs + 3,
+    borderRadius: VybeRadii.sm,
+    alignItems: 'flex-end',
+  },
+  scoreLabel: {
+    fontFamily: VybeFonts.monoRegular,
+    fontSize: 8.5,
+    letterSpacing: 1.1,
+    color: 'rgba(255, 255, 255, 0.65)',
   },
   scoreText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: VybeTheme.olivePrimary,
+    ...VybeTypeScale.telemetry,
+    color: VybeColors.champagneSoft,
+    marginTop: 1,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: VybeSpacing.xs,
   },
   subLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.1,
-    color: VybeTheme.muted,
-    marginBottom: 8,
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.3,
+    color: VybeColors.mutedStone,
+  },
+  pieceCountMeta: {
+    fontFamily: VybeFonts.monoRegular,
+    fontSize: 9.5,
+    letterSpacing: 1,
+    color: VybeColors.mutedStone,
   },
   itemsRow: {
-    gap: 10,
-    paddingBottom: 4,
+    gap: VybeSpacing.sm,
+    paddingBottom: VybeSpacing.xxs,
   },
   pieceCard: {
-    width: 112,
-    backgroundColor: VybeTheme.background,
-    borderRadius: 12,
-    padding: 8,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
+    width: 118,
   },
-  pieceImage: {
-    width: '100%',
-    height: 100,
-    borderRadius: 8,
-    backgroundColor: VybeTheme.surfaceMuted,
+  pieceImageFrame: {
+    width: 118,
+    aspectRatio: 3 / 4,
+    borderRadius: VybeRadii.md,
+    overflow: 'hidden',
+    backgroundColor: VybeColors.linen,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    position: 'relative',
     marginBottom: 6,
   },
-  slotLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: VybeTheme.oliveAccent,
-    textTransform: 'uppercase',
+  pieceImageFallback: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slotChip: {
+    position: 'absolute',
+    top: 7,
+    left: 7,
+    maxWidth: '88%',
+    backgroundColor: 'rgba(20, 21, 19, 0.78)',
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  slotChipText: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 8.5,
+    letterSpacing: 0.9,
+    color: VybeColors.white,
   },
   pieceName: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: VybeTheme.ink,
-    marginTop: 2,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12.5,
+    lineHeight: 16,
+    color: VybeColors.ink,
   },
   pieceColor: {
-    fontSize: 11,
-    color: VybeTheme.muted,
+    ...VybeTypeScale.caption,
+    color: VybeColors.mutedStone,
     textTransform: 'capitalize',
+    marginTop: 1,
+  },
+  emptyPiecesBox: {
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.md,
+    padding: VybeSpacing.md,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+  },
+  emptyPiecesText: {
+    ...VybeTypeScale.bodySmall,
+    color: VybeColors.mutedStone,
   },
   explanationBox: {
-    backgroundColor: VybeTheme.background,
-    borderRadius: 12,
-    padding: 12,
-    marginTop: 12,
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.md,
+    padding: VybeSpacing.sm + 2,
+    marginTop: VybeSpacing.md,
     borderWidth: 1,
-    borderColor: VybeTheme.border,
+    borderColor: VybeColors.hairline,
   },
   explanationTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: VybeTheme.ink,
+    ...VybeTypeScale.eyebrow,
+    color: VybeColors.champagneBronze,
     marginBottom: 4,
   },
   explanationText: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: VybeTheme.inkSecondary,
+    ...VybeTypeScale.bodySmall,
+    lineHeight: 20,
+    color: VybeColors.slateInk,
   },
   fallbackNotice: {
-    fontSize: 12,
+    ...VybeTypeScale.caption,
     lineHeight: 17,
-    fontWeight: '600',
-    color: VybeTheme.warningText,
+    color: VybeColors.warning,
     marginBottom: 4,
   },
   missingBox: {
-    marginTop: 12,
-    backgroundColor: '#FAF9F4',
-    borderRadius: 12,
-    padding: 12,
+    marginTop: VybeSpacing.md,
+    backgroundColor: VybeColors.linen,
+    borderRadius: VybeRadii.md,
+    padding: VybeSpacing.sm + 2,
     borderWidth: 1,
-    borderColor: VybeTheme.sageStrong,
-  },
-  missingRow: {
-    marginBottom: 8,
-  },
-  missingHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-  },
-  missingTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: VybeTheme.ink,
-    flex: 1,
-  },
-  budgetBadge: {
-    backgroundColor: VybeTheme.sageTint,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  budgetText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: VybeTheme.olivePrimary,
-  },
-  missingReason: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: VybeTheme.inkSecondary,
-    marginTop: 3,
-  },
-  buyingTip: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: VybeTheme.oliveAccent,
-    marginTop: 3,
-  },
-  catalogNote: {
-    fontSize: 11,
-    color: VybeTheme.muted,
-    marginTop: 4,
-    fontStyle: 'italic',
-  },
-  catalogStatusNote: {
-    fontSize: 11,
-    lineHeight: 16,
-    color: VybeTheme.muted,
-    marginTop: 6,
-    fontStyle: 'italic',
-  },
-  productsList: {
-    marginTop: 8,
-    gap: 8,
-  },
-  subSectionTag: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.9,
-    color: VybeTheme.olivePrimary,
-  },
-  aboveBudgetHeading: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    color: VybeTheme.warningText,
-  },
-  productCard: {
-    backgroundColor: VybeTheme.surface,
-    borderRadius: 12,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
-    gap: 8,
-  },
-  productTopRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  productThumb: {
-    width: 60,
-    height: 60,
-    borderRadius: 8,
-    backgroundColor: VybeTheme.surfaceMuted,
-  },
-  productMetaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 6,
-  },
-  productRetailer: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: VybeTheme.oliveAccent,
-    textTransform: 'uppercase',
-  },
-  productBudgetTag: {
-    backgroundColor: VybeTheme.successBg,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  productAboveBudgetTag: {
-    backgroundColor: VybeTheme.warningBg,
-  },
-  productBudgetTagText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: VybeTheme.successText,
-  },
-  productAboveBudgetTagText: {
-    color: VybeTheme.warningText,
-  },
-  productTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: VybeTheme.ink,
-    marginTop: 2,
-  },
-  productBrand: {
-    fontSize: 11,
-    color: VybeTheme.muted,
-  },
-  productPriceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 3,
-  },
-  productPrice: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: VybeTheme.ink,
-  },
-  productRating: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: VybeTheme.inkSecondary,
-  },
-  buyBtn: {
-    backgroundColor: VybeTheme.olivePrimary,
-    borderRadius: 8,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  buyBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  searchLinksBox: {
-    marginTop: 8,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: VybeTheme.border,
-  },
-  searchLinksLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    color: VybeTheme.muted,
-    marginBottom: 6,
-  },
-  searchLinksWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  searchLinkPill: {
-    backgroundColor: VybeTheme.surface,
-    borderWidth: 1,
-    borderColor: VybeTheme.sageStrong,
-    borderRadius: 8,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-  },
-  searchLinkText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: VybeTheme.olivePrimary,
+    borderColor: VybeColors.hairline,
   },
   actionsRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 14,
+    gap: VybeSpacing.xs,
+    marginTop: VybeSpacing.md,
   },
   primaryBtn: {
-    flex: 1,
-    backgroundColor: VybeTheme.olivePrimary,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
+    flex: 1.2,
+    minHeight: 46,
+    backgroundColor: VybeColors.obsidian,
+    borderRadius: VybeRadii.pill,
     justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: VybeSpacing.md,
+  },
+  btnContentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   primaryBtnText: {
-    color: '#FFFFFF',
+    ...VybeTypeScale.button,
     fontSize: 13,
-    fontWeight: '700',
+    color: VybeColors.white,
   },
   secondaryBtn: {
     flex: 1,
-    backgroundColor: VybeTheme.sageTint,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
+    minHeight: 46,
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.pill,
+    borderWidth: 1,
+    borderColor: VybeColors.inputBorder,
     justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: VybeSpacing.md,
   },
   secondaryBtnText: {
-    color: VybeTheme.olivePrimary,
+    ...VybeTypeScale.button,
     fontSize: 13,
-    fontWeight: '700',
-  },
-  disabled: {
-    opacity: 0.6,
+    color: VybeColors.obsidian,
   },
   feedbackRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: VybeTheme.border,
+    justifyContent: 'space-between',
+    gap: VybeSpacing.xs,
+    marginTop: VybeSpacing.sm,
   },
-  feedbackPill: {
+  feedbackLeftGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    backgroundColor: VybeTheme.background,
+    gap: VybeSpacing.xs,
+  },
+  feedbackPill: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: VybeSpacing.sm,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.canvas,
     borderWidth: 1,
-    borderColor: VybeTheme.border,
+    borderColor: VybeColors.hairline,
   },
   feedbackText: {
+    ...VybeTypeScale.caption,
     fontSize: 12,
-    fontWeight: '600',
-    color: VybeTheme.inkSecondary,
+    color: VybeColors.slateInk,
+  },
+  styleCheckPill: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: VybeSpacing.sm + 2,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.champagneSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(154, 123, 79, 0.35)',
+  },
+  styleCheckText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.champagneBronze,
   },
   ratingBox: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: VybeTheme.border,
+    marginTop: VybeSpacing.md,
+    paddingTop: VybeSpacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: VybeColors.hairline,
   },
   starHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: VybeSpacing.xs,
   },
   starLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: VybeTheme.inkSecondary,
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    color: VybeColors.mutedStone,
   },
   starsRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
   },
   starBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
+    width: 38,
+    height: 38,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.canvas,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: VybeTheme.background,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
   },
   starBtnActive: {
-    backgroundColor: VybeTheme.sageTint,
-    borderColor: VybeTheme.oliveAccent,
+    backgroundColor: VybeColors.obsidian,
+    borderColor: VybeColors.obsidian,
   },
   starGlyph: {
-    fontSize: 16,
-    color: VybeTheme.muted,
+    fontSize: 15,
+    color: VybeColors.mutedStone,
   },
   starGlyphActive: {
-    color: VybeTheme.olivePrimary,
+    color: VybeColors.champagneSoft,
   },
   starValue: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: VybeTheme.olivePrimary,
-    minWidth: 26,
-    textAlign: 'right',
+    ...VybeTypeScale.telemetry,
+    color: VybeColors.atelierOlive,
   },
   reasonsPanel: {
-    marginTop: 10,
-    gap: 8,
+    marginTop: VybeSpacing.sm,
+    gap: VybeSpacing.xs,
   },
   reasonsHint: {
-    fontSize: 11,
-    color: VybeTheme.muted,
+    ...VybeTypeScale.caption,
+    color: VybeColors.slateInk,
   },
   ratingActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
+    gap: VybeSpacing.xs,
+    marginTop: VybeSpacing.xxs,
   },
   submitRatingBtn: {
-    backgroundColor: VybeTheme.olivePrimary,
-    borderRadius: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
+    minHeight: 38,
+    backgroundColor: VybeColors.atelierOlive,
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: VybeSpacing.md,
+    justifyContent: 'center',
     alignItems: 'center',
   },
   submitRatingText: {
-    color: '#FFFFFF',
+    fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
-    fontWeight: '700',
+    color: VybeColors.white,
   },
   clearRatingBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    backgroundColor: VybeTheme.background,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
+    minHeight: 38,
+    paddingHorizontal: VybeSpacing.sm,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   clearRatingText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: VybeTheme.muted,
+    ...VybeTypeScale.caption,
+    color: VybeColors.mutedStone,
   },
-  ratingStatusBanner: {
-    marginTop: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  ratingStatusSuccess: {
-    backgroundColor: VybeTheme.successBg,
-  },
-  ratingStatusError: {
-    backgroundColor: VybeTheme.dangerBg,
-  },
-  ratingStatusText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  ratingStatusTextSuccess: {
-    color: VybeTheme.successText,
-  },
-  ratingStatusTextError: {
-    color: VybeTheme.dangerText,
+  ratingToast: {
+    marginTop: VybeSpacing.xs,
   },
 });
-

@@ -1,25 +1,45 @@
 import { Tabs } from 'expo-router';
+import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppIcon } from '@/components/vybe/AppIcon';
-import { VybeTheme } from '@/constants/vybe';
+import {
+  VybeColors,
+  VybeElevation,
+  VybeFonts,
+  VybeLayout,
+  VybeRadii,
+} from '@/constants/vybe';
 
 export default function TabsLayout() {
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, 10);
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: VybeTheme.olivePrimary,
-        tabBarInactiveTintColor: VybeTheme.mutedLight,
+        tabBarActiveTintColor: VybeColors.obsidian,
+        tabBarInactiveTintColor: VybeColors.mutedStone,
         tabBarStyle: {
-          backgroundColor: VybeTheme.surface,
-          borderTopColor: VybeTheme.border,
-          height: 64,
-          paddingBottom: 8,
+          backgroundColor: VybeColors.white,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: VybeColors.hairline,
+          height: VybeLayout.tabBarBaseHeight + bottomInset - 6,
+          paddingBottom: bottomInset,
           paddingTop: 6,
+          paddingHorizontal: 6,
+          ...VybeElevation.atelierDock,
+        },
+        tabBarItemStyle: {
+          minHeight: VybeLayout.accessibleTargetMin,
+          justifyContent: 'center',
         },
         tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: '600',
+          fontFamily: VybeFonts.sansSemiBold,
+          fontSize: 10.5,
+          letterSpacing: 0.3,
+          marginTop: 2,
         },
       }}
     >
@@ -27,13 +47,17 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color }) => (
-            <AppIcon
-              name={{ ios: 'house.fill', android: 'home', web: 'home' }}
-              size={22}
-              color={color}
-              fallback="⌂"
-            />
+          tabBarAccessibilityLabel: 'Home tab',
+          tabBarIcon: ({ color, focused }) => (
+            <View style={styles.iconSlot}>
+              <AppIcon
+                name="home"
+                size={21}
+                color={color}
+                active={focused}
+              />
+              {focused ? <View style={styles.activeDot} /> : null}
+            </View>
           ),
         }}
       />
@@ -41,13 +65,17 @@ export default function TabsLayout() {
         name="wardrobe"
         options={{
           title: 'Wardrobe',
-          tabBarIcon: ({ color }) => (
-            <AppIcon
-              name={{ ios: 'hanger', android: 'checkroom', web: 'checkroom' }}
-              size={22}
-              color={color}
-              fallback="👕"
-            />
+          tabBarAccessibilityLabel: 'Wardrobe tab',
+          tabBarIcon: ({ color, focused }) => (
+            <View style={styles.iconSlot}>
+              <AppIcon
+                name="hanger"
+                size={21}
+                color={color}
+                active={focused}
+              />
+              {focused ? <View style={styles.activeDot} /> : null}
+            </View>
           ),
         }}
       />
@@ -55,13 +83,20 @@ export default function TabsLayout() {
         name="add"
         options={{
           title: 'Add',
-          tabBarIcon: ({ color }) => (
-            <AppIcon
-              name={{ ios: 'plus.circle.fill', android: 'add_circle', web: 'add_circle' }}
-              size={24}
-              color={color}
-              fallback="+"
-            />
+          tabBarAccessibilityLabel: 'Add clothing tab',
+          tabBarIcon: ({ focused }) => (
+            <View
+              style={[
+                styles.addCenterPill,
+                focused && styles.addCenterPillActive,
+              ]}
+            >
+              <AppIcon
+                name="add"
+                size={20}
+                color={focused ? VybeColors.canvas : VybeColors.white}
+              />
+            </View>
           ),
         }}
       />
@@ -69,13 +104,17 @@ export default function TabsLayout() {
         name="outfits"
         options={{
           title: 'Outfits',
-          tabBarIcon: ({ color }) => (
-            <AppIcon
-              name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
-              size={22}
-              color={color}
-              fallback="✦"
-            />
+          tabBarAccessibilityLabel: 'Outfits Studio tab',
+          tabBarIcon: ({ color, focused }) => (
+            <View style={styles.iconSlot}>
+              <AppIcon
+                name="sparkles"
+                size={21}
+                color={color}
+                active={focused}
+              />
+              {focused ? <View style={styles.activeDot} /> : null}
+            </View>
           ),
         }}
       />
@@ -83,13 +122,17 @@ export default function TabsLayout() {
         name="profile"
         options={{
           title: 'Profile',
-          tabBarIcon: ({ color }) => (
-            <AppIcon
-              name={{ ios: 'person.fill', android: 'person', web: 'person' }}
-              size={22}
-              color={color}
-              fallback="☺"
-            />
+          tabBarAccessibilityLabel: 'Profile tab',
+          tabBarIcon: ({ color, focused }) => (
+            <View style={styles.iconSlot}>
+              <AppIcon
+                name="person"
+                size={21}
+                color={color}
+                active={focused}
+              />
+              {focused ? <View style={styles.activeDot} /> : null}
+            </View>
           ),
         }}
       />
@@ -97,3 +140,28 @@ export default function TabsLayout() {
   );
 }
 
+const styles = StyleSheet.create({
+  iconSlot: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 26,
+  },
+  activeDot: {
+    width: 4,
+    height: 4,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.champagneBronze,
+    marginTop: 2,
+  },
+  addCenterPill: {
+    width: 42,
+    height: 30,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.atelierOlive,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addCenterPillActive: {
+    backgroundColor: VybeColors.obsidian,
+  },
+});

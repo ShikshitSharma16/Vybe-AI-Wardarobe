@@ -4,21 +4,31 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 
+import { AppIcon } from '@/components/vybe/AppIcon';
 import { ChipSelector } from '@/components/vybe/ChipSelector';
+import { ScreenContainer } from '@/components/vybe/ScreenContainer';
+import { SectionCard } from '@/components/vybe/SectionCard';
 import { StatusBanner } from '@/components/vybe/StatusBanner';
 import {
   COMMON_COLORS,
   SEASONS,
   STYLES,
-  VybeTheme,
+  VybeColors,
+  VybeElevation,
+  VybeFonts,
+  VybeLayout,
+  VybeRadii,
+  VybeSpacing,
+  VybeTypeScale,
   WARDROBE_CATEGORIES,
 } from '@/constants/vybe';
 import { vybeApi } from '@/services/vybeApi';
@@ -31,6 +41,7 @@ export default function GarmentDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [failedHeroUri, setFailedHeroUri] = useState<string | null>(null);
 
   // Edit form fields
   const [name, setName] = useState('');
@@ -175,70 +186,98 @@ export default function GarmentDetailScreen() {
     );
   };
 
-  return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
-      <StatusBanner
-        loading={loading}
-        loadingText="Loading garment..."
-        error={error}
-        onRetry={loadGarment}
-      />
+  const heroUri =
+    typeof garment?.imageUrl === 'string' ? garment.imageUrl.trim() : '';
+  const heroImageBroken =
+    heroUri.length === 0 || (heroUri.length > 0 && failedHeroUri === heroUri);
 
-      {garment ? (
-        <>
-          <Image
-            source={{ uri: garment.imageUrl }}
-            style={styles.heroImage}
-            contentFit="cover"
-          />
+  return (
+    <KeyboardAvoidingView
+      style={styles.flexOne}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScreenContainer edges={['bottom']}>
+        <StatusBanner
+          loading={loading}
+          loadingText="Loading piece details..."
+          error={error}
+          onRetry={loadGarment}
+        />
+
+        {garment ? (
+          <>
+            <View style={styles.heroFrame}>
+              {heroImageBroken ? (
+                <View style={styles.heroFallback}>
+                  <AppIcon
+                    name="hanger"
+                    size={32}
+                    color={VybeColors.champagneBronze}
+                  />
+                  <Text style={styles.heroFallbackText}>IMAGE UNAVAILABLE</Text>
+                </View>
+              ) : (
+                <Image
+                  source={{ uri: heroUri }}
+                  style={styles.heroImage}
+                  contentFit="cover"
+                  transition={220}
+                  cachePolicy="memory-disk"
+                  onError={() => setFailedHeroUri(heroUri)}
+                />
+              )}
+            </View>
 
           {!editing ? (
-            <View style={styles.card}>
-              <View style={styles.rowBetween}>
-                <View style={styles.pill}>
-                  <Text style={styles.pillText}>{garment.category}</Text>
-                </View>
-                <Pressable onPress={() => setEditing(true)}>
+            <View style={styles.specSection}>
+              <View style={styles.headerRow}>
+                <Text style={styles.categoryEyebrow}>{garment.category}</Text>
+                <Pressable
+                  onPress={() => setEditing(true)}
+                  style={styles.editLinkBtn}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit garment details"
+                >
                   <Text style={styles.editLink}>Edit Details</Text>
                 </Pressable>
               </View>
 
               <Text style={styles.title}>{garment.name}</Text>
 
-              <View style={styles.metaGrid}>
-                <View style={styles.metaItem}>
-                  <Text style={styles.metaLabel}>COLOR</Text>
-                  <Text style={styles.metaValue}>{garment.color}</Text>
+              {/* Hairline Editorial Spec Table */}
+              <View style={styles.specTable}>
+                <View style={styles.specRow}>
+                  <Text style={styles.specLabel}>COLOR</Text>
+                  <Text style={styles.specValue}>{garment.color}</Text>
                 </View>
-                <View style={styles.metaItem}>
-                  <Text style={styles.metaLabel}>STYLE</Text>
-                  <Text style={styles.metaValue}>
+                <View style={styles.specRow}>
+                  <Text style={styles.specLabel}>STYLE</Text>
+                  <Text style={styles.specValue}>
                     {garment.style || 'Casual'}
                   </Text>
                 </View>
-                <View style={styles.metaItem}>
-                  <Text style={styles.metaLabel}>SEASON</Text>
-                  <Text style={styles.metaValue}>
+                <View style={styles.specRow}>
+                  <Text style={styles.specLabel}>SEASON</Text>
+                  <Text style={styles.specValue}>
                     {garment.season || 'All-Season'}
                   </Text>
                 </View>
-                <View style={styles.metaItem}>
-                  <Text style={styles.metaLabel}>BRAND</Text>
-                  <Text style={styles.metaValue}>
+                <View style={styles.specRow}>
+                  <Text style={styles.specLabel}>BRAND</Text>
+                  <Text style={styles.specValue}>
                     {garment.brand || 'Not specified'}
                   </Text>
                 </View>
-                <View style={styles.metaItem}>
-                  <Text style={styles.metaLabel}>WEAR COUNT</Text>
-                  <Text style={styles.metaValue}>{garment.wearCount} times</Text>
+                <View style={styles.specRow}>
+                  <Text style={styles.specLabel}>WEAR COUNT</Text>
+                  <Text style={styles.specValue}>
+                    {garment.wearCount} times
+                  </Text>
                 </View>
-                <View style={styles.metaItem}>
-                  <Text style={styles.metaLabel}>LAST WORN</Text>
-                  <Text style={styles.metaValue}>
+                <View style={[styles.specRow, styles.specRowLast]}>
+                  <Text style={styles.specLabel}>LAST WORN</Text>
+                  <Text style={styles.specValue}>
                     {garment.lastWornAt
                       ? new Date(garment.lastWornAt).toLocaleDateString()
                       : 'Never worn'}
@@ -247,19 +286,21 @@ export default function GarmentDetailScreen() {
               </View>
 
               {garment.notes ? (
-                <View style={styles.notesBox}>
-                  <Text style={styles.metaLabel}>NOTES</Text>
+                <View style={styles.notesBlock}>
+                  <Text style={styles.specLabel}>NOTES</Text>
                   <Text style={styles.notesText}>{garment.notes}</Text>
                 </View>
               ) : null}
 
               <Pressable
-                style={[styles.primaryBtn, busy && { opacity: 0.6 }]}
+                style={[styles.primaryBtn, busy && styles.disabled]}
                 onPress={handleMarkWorn}
                 disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Mark as Worn Today"
               >
                 {busy ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <ActivityIndicator color={VybeColors.canvas} size="small" />
                 ) : (
                   <Text style={styles.primaryBtnText}>Mark as Worn Today</Text>
                 )}
@@ -269,12 +310,14 @@ export default function GarmentDetailScreen() {
                 style={styles.deleteBtn}
                 onPress={handleDelete}
                 disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Delete Item"
               >
                 <Text style={styles.deleteBtnText}>Delete Item</Text>
               </Pressable>
             </View>
           ) : (
-            <View style={styles.card}>
+            <SectionCard variant="elevated">
               <Text style={styles.editHeading}>Edit Garment</Text>
 
               <Text style={styles.fieldLabel}>Name *</Text>
@@ -282,6 +325,7 @@ export default function GarmentDetailScreen() {
                 style={styles.input}
                 value={name}
                 onChangeText={setName}
+                accessibilityLabel="Garment name"
               />
 
               <Text style={styles.fieldLabel}>Category *</Text>
@@ -298,9 +342,10 @@ export default function GarmentDetailScreen() {
                 onSelect={setColor}
               />
               <TextInput
-                style={[styles.input, { marginTop: 8 }]}
+                style={[styles.input, { marginTop: VybeSpacing.xs }]}
                 value={color}
                 onChangeText={setColor}
+                accessibilityLabel="Custom garment color"
               />
 
               <Text style={styles.fieldLabel}>Style</Text>
@@ -322,14 +367,16 @@ export default function GarmentDetailScreen() {
                 style={styles.input}
                 value={brand}
                 onChangeText={setBrand}
+                accessibilityLabel="Garment brand"
               />
 
               <Text style={styles.fieldLabel}>Notes</Text>
               <TextInput
-                style={[styles.input, { minHeight: 70, textAlignVertical: 'top' }]}
+                style={[styles.input, styles.notesInput]}
                 value={notes}
                 onChangeText={setNotes}
                 multiline
+                accessibilityLabel="Garment notes"
               />
 
               <View style={styles.editActions}>
@@ -339,187 +386,214 @@ export default function GarmentDetailScreen() {
                     populateForm(garment);
                     setEditing(false);
                   }}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel garment edits"
                 >
                   <Text style={styles.cancelBtnText}>Cancel</Text>
                 </Pressable>
                 <Pressable
-                  style={styles.saveEditBtn}
+                  style={[styles.saveEditBtn, busy && styles.disabled]}
                   onPress={handleSaveEdit}
                   disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save garment changes"
                 >
-                  <Text style={styles.primaryBtnText}>
-                    {busy ? 'Saving...' : 'Save Changes'}
-                  </Text>
+                  {busy ? (
+                    <ActivityIndicator color={VybeColors.canvas} size="small" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Save Changes</Text>
+                  )}
                 </Pressable>
               </View>
-            </View>
+            </SectionCard>
           )}
         </>
       ) : null}
-    </ScrollView>
+    </ScreenContainer>
+  </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  flexOne: {
     flex: 1,
-    backgroundColor: VybeTheme.background,
   },
-  content: {
-    padding: 20,
-    paddingBottom: 36,
+  heroFrame: {
+    width: '100%',
+    aspectRatio: 4 / 5,
+    borderRadius: VybeRadii.lg,
+    overflow: 'hidden',
+    backgroundColor: VybeColors.linen,
+    marginBottom: VybeSpacing.lg,
+    ...VybeElevation.subtleCard,
+  },
+  heroFallback: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: VybeSpacing.xs,
+  },
+  heroFallbackText: {
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    color: VybeColors.mutedStone,
   },
   heroImage: {
     width: '100%',
-    height: 320,
-    borderRadius: 18,
-    backgroundColor: VybeTheme.surfaceMuted,
-    marginBottom: 16,
+    height: '100%',
   },
-  card: {
-    backgroundColor: VybeTheme.surface,
-    borderRadius: 18,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
+  specSection: {
+    paddingBottom: VybeSpacing.md,
   },
-  rowBetween: {
+  headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: VybeSpacing.xxs,
   },
-  pill: {
-    backgroundColor: VybeTheme.sageTint,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+  categoryEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    color: VybeColors.champagneBronze,
   },
-  pillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: VybeTheme.olivePrimary,
-    textTransform: 'capitalize',
+  editLinkBtn: {
+    minHeight: VybeLayout.touchTargetMin,
+    justifyContent: 'center',
   },
   editLink: {
+    fontFamily: VybeFonts.sansSemiBold,
     fontSize: 13,
-    fontWeight: '700',
-    color: VybeTheme.oliveAccent,
+    color: VybeColors.atelierOlive,
   },
   title: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: VybeTheme.ink,
-    marginBottom: 16,
+    ...VybeTypeScale.screenTitle,
+    color: VybeColors.ink,
+    marginBottom: VybeSpacing.md,
   },
-  metaGrid: {
+  specTable: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+    marginBottom: VybeSpacing.md,
+  },
+  specRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: VybeColors.hairline,
   },
-  metaItem: {
-    width: '47%',
-    backgroundColor: VybeTheme.background,
-    borderRadius: 12,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
+  specRowLast: {
+    borderBottomWidth: 0,
   },
-  metaLabel: {
+  specLabel: {
+    ...VybeTypeScale.eyebrow,
     fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1,
-    color: VybeTheme.muted,
-    marginBottom: 3,
+    color: VybeColors.mutedStone,
   },
-  metaValue: {
+  specValue: {
+    flex: 1,
+    textAlign: 'right',
+    fontFamily: VybeFonts.sansSemiBold,
     fontSize: 14,
-    fontWeight: '600',
-    color: VybeTheme.ink,
+    color: VybeColors.ink,
     textTransform: 'capitalize',
   },
-  notesBox: {
-    marginTop: 12,
-    backgroundColor: VybeTheme.background,
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
+  notesBlock: {
+    paddingVertical: VybeSpacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: VybeColors.hairline,
+    marginBottom: VybeSpacing.sm,
+    gap: 4,
   },
   notesText: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: VybeTheme.inkSecondary,
+    ...VybeTypeScale.bodySmall,
+    color: VybeColors.slateInk,
   },
   primaryBtn: {
-    backgroundColor: VybeTheme.olivePrimary,
-    borderRadius: 12,
-    paddingVertical: 15,
+    minHeight: VybeLayout.buttonHeight,
+    backgroundColor: VybeColors.obsidian,
+    borderRadius: VybeRadii.pill,
     alignItems: 'center',
-    marginTop: 18,
+    justifyContent: 'center',
+    marginTop: VybeSpacing.md,
+  },
+  disabled: {
+    opacity: 0.6,
   },
   primaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
+    ...VybeTypeScale.button,
+    color: VybeColors.canvas,
   },
   deleteBtn: {
-    backgroundColor: VybeTheme.dangerBg,
-    borderRadius: 12,
-    paddingVertical: 13,
+    minHeight: VybeLayout.buttonHeight,
+    backgroundColor: VybeColors.errorBg,
+    borderRadius: VybeRadii.pill,
     alignItems: 'center',
-    marginTop: 10,
+    justifyContent: 'center',
+    marginTop: VybeSpacing.sm,
   },
   deleteBtnText: {
-    color: VybeTheme.dangerText,
-    fontSize: 14,
-    fontWeight: '700',
+    ...VybeTypeScale.button,
+    color: VybeColors.error,
   },
   editHeading: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: VybeTheme.ink,
-    marginBottom: 8,
+    ...VybeTypeScale.lookTitle,
+    color: VybeColors.ink,
+    marginBottom: VybeSpacing.xs,
   },
   fieldLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: VybeTheme.ink,
-    marginTop: 12,
+    ...VybeTypeScale.caption,
+    fontFamily: VybeFonts.sansSemiBold,
+    color: VybeColors.ink,
+    marginTop: VybeSpacing.sm,
     marginBottom: 6,
   },
   input: {
+    minHeight: VybeLayout.inputHeight,
     borderWidth: 1,
-    borderColor: VybeTheme.inputBorder,
-    borderRadius: 12,
-    padding: 12,
+    borderColor: VybeColors.inputBorder,
+    borderRadius: VybeRadii.md,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 10,
+    fontFamily: VybeFonts.sansRegular,
     fontSize: 14,
-    color: VybeTheme.ink,
-    backgroundColor: VybeTheme.background,
+    color: VybeColors.ink,
+    backgroundColor: VybeColors.canvas,
+  },
+  notesInput: {
+    minHeight: 74,
+    textAlignVertical: 'top',
   },
   editActions: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 18,
+    gap: VybeSpacing.sm,
+    marginTop: VybeSpacing.md,
   },
   cancelBtn: {
     flex: 1,
-    backgroundColor: VybeTheme.surfaceMuted,
-    borderRadius: 12,
-    paddingVertical: 14,
+    minHeight: VybeLayout.buttonHeight,
+    backgroundColor: VybeColors.linen,
+    borderRadius: VybeRadii.pill,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelBtnText: {
-    color: VybeTheme.inkSecondary,
-    fontSize: 14,
-    fontWeight: '700',
+    ...VybeTypeScale.button,
+    color: VybeColors.slateInk,
   },
   saveEditBtn: {
     flex: 1,
-    backgroundColor: VybeTheme.olivePrimary,
-    borderRadius: 12,
-    paddingVertical: 14,
+    minHeight: VybeLayout.buttonHeight,
+    backgroundColor: VybeColors.obsidian,
+    borderRadius: VybeRadii.pill,
     alignItems: 'center',
+    justifyContent: 'center',
   },
 });
-

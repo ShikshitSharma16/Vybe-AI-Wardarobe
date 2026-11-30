@@ -1,13 +1,40 @@
 import mongoose from 'mongoose';
 import Garment from '../models/Garment.js';
+import UserProfile from '../models/UserProfile.js';
+import WearHistory from '../models/WearHistory.js';
 import StylingConversation, {
   MAX_CONVERSATION_MESSAGES,
 } from '../models/StylingConversation.js';
 import { buildUserFilter } from '../middleware/userContext.js';
+import { isLlmConfigured } from '../services/llmStylingService.js';
 import {
   handleConversationalStylingTurn,
   handleStylingAssistantRequest,
+  hydrateConversationAlternatives,
+  reconcilePersistedMissingItems,
 } from '../services/assistantService.js';
+
+const loadOptionalLlmContext = async (userId) => {
+  if (!isLlmConfigured()) {
+    return { profile: null, wearHistorySummary: [] };
+  }
+  try {
+    const [profile, recentHistory] = await Promise.all([
+      UserProfile.findOne({ userId }).lean(),
+      WearHistory.find({ userId }).sort({ wornAt: -1 }).limit(5).lean(),
+    ]);
+    return {
+      profile: profile || null,
+      wearHistorySummary: (recentHistory || []).map((entry) => ({
+        title: entry.outfitTitle,
+        occasion: entry.occasion,
+        wornAt: entry.wornAt,
+      })),
+    };
+  } catch {
+    return { profile: null, wearHistorySummary: [] };
+  }
+};
 
 const appendTurnMessages = (conversation, userText, turnResult) => {
   const nextMessages = [
@@ -82,6 +109,7 @@ export const createConversation = async (req, res) => {
     }
 
     const garments = await Garment.find(buildUserFilter(req.userId)).lean();
+    const { profile, wearHistorySummary } = await loadOptionalLlmContext(req.userId);
     const userDisplayText = trimmedPrompt || `${occasion} outfit`;
 
     const turnResult = await handleConversationalStylingTurn({
@@ -90,6 +118,8 @@ export const createConversation = async (req, res) => {
       prompt: userDisplayText,
       explicitOccasion: occasion,
       previousState: null,
+      profile,
+      wearHistorySummary,
     });
 
     const conversation = new StylingConversation({
@@ -168,12 +198,10 @@ export const getConversation = async (req, res) => {
 
     // Hydrate latest outfit snapshot strictly from existing owned garments
     let recommendedOutfit = null;
+    let alternatives = [];
     const savedRec = conversation.latestRecommendation;
     if (savedRec?.garmentIds?.length > 0) {
-      const ownedGarments = await Garment.find({
-        _id: { $in: savedRec.garmentIds },
-        ...buildUserFilter(req.userId),
-      }).lean();
+      const ownedGarments = await Garment.find(buildUserFilter(req.userId)).lean();
 
       const byId = new Map(ownedGarments.map((g) => [String(g._id), g]));
       const hydratedItems = savedRec.garmentIds
@@ -182,17 +210,49 @@ export const getConversation = async (req, res) => {
         .map((g) => ({ slot: g.category, garment: g }));
 
       if (hydratedItems.length > 0) {
+        const pairedColors = hydratedItems
+          .map((i) => i?.garment?.color)
+          .filter(Boolean);
+        const persistedMissing = savedRec.missingItems || [];
+        const needsProfileForEnrichment = persistedMissing.some(
+          (item) =>
+            !item?.buyingTip ||
+            !item?.catalogIntegration ||
+            !Array.isArray(item?.catalogIntegration?.searchLinks)
+        ) || (conversation.constraints?.requiredCategories || []).length > 0;
+        const userProfile = needsProfileForEnrichment
+          ? await Promise.resolve(UserProfile.findOne({ userId: req.userId }))
+              .then((doc) => (doc && typeof doc.toObject === 'function' ? doc.toObject() : doc))
+              .catch(() => null)
+          : null;
+        const reconciledMissing = await reconcilePersistedMissingItems({
+          missingItems: persistedMissing,
+          garments: ownedGarments,
+          requiredCategories: conversation.constraints?.requiredCategories || [],
+          occasion: savedRec.occasion || conversation.currentOccasion || 'Casual',
+          profile: userProfile,
+          pairedColors,
+        });
+
         recommendedOutfit = {
           combinationKey: savedRec.combinationKey || undefined,
           title: savedRec.title || `${conversation.currentOccasion} Look`,
           occasion: savedRec.occasion || conversation.currentOccasion,
           items: hydratedItems,
-          missingItems: savedRec.missingItems || [],
+          missingItems: reconciledMissing,
           explanation:
             conversation.messages?.slice(-1)[0]?.text || '',
           score: typeof savedRec.score === 'number' ? savedRec.score : 80,
           source: 'multi-turn-deterministic-assistant',
         };
+
+        alternatives = await hydrateConversationAlternatives({
+          userId: req.userId,
+          garments: ownedGarments,
+          conversation,
+          profile: userProfile,
+          primaryCombinationKey: savedRec.combinationKey || null,
+        });
       }
     }
 
@@ -200,6 +260,7 @@ export const getConversation = async (req, res) => {
       success: true,
       conversation,
       recommendedOutfit,
+      alternatives,
     });
   } catch (error) {
     console.error('Get styling conversation error:', error);
@@ -243,6 +304,7 @@ export const sendConversationMessage = async (req, res) => {
     }
 
     const garments = await Garment.find(buildUserFilter(req.userId)).lean();
+    const { profile, wearHistorySummary } = await loadOptionalLlmContext(req.userId);
     const userDisplayText = trimmedPrompt || `Choose ${occasion}`;
 
     const turnResult = await handleConversationalStylingTurn({
@@ -251,6 +313,8 @@ export const sendConversationMessage = async (req, res) => {
       prompt: userDisplayText,
       explicitOccasion: occasion,
       previousState: conversation,
+      profile,
+      wearHistorySummary,
     });
 
     conversation.currentOccasion = turnResult.nextState.currentOccasion;

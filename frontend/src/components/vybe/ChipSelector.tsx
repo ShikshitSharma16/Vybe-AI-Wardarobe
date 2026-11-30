@@ -1,12 +1,19 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { VybeTheme } from '@/constants/vybe';
+import {
+  VybeColors,
+  VybeFonts,
+  VybeLayout,
+  VybeRadii,
+  VybeSpacing,
+} from '@/constants/vybe';
 
 type ChipSelectorProps = {
   options: readonly string[];
   selected: string | string[];
   onSelect: (value: string) => void;
   scrollable?: boolean;
+  variant?: 'pill' | 'underline';
 };
 
 export function ChipSelector({
@@ -14,6 +21,7 @@ export function ChipSelector({
   selected,
   onSelect,
   scrollable = false,
+  variant = 'pill',
 }: ChipSelectorProps) {
   const isSelected = (option: string) =>
     Array.isArray(selected)
@@ -22,15 +30,40 @@ export function ChipSelector({
 
   const chips = options.map((option) => {
     const active = isSelected(option);
+
+    if (variant === 'underline') {
+      return (
+        <Pressable
+          key={option}
+          onPress={() => onSelect(option)}
+          style={({ pressed }) => [
+            styles.tabItem,
+            active && styles.tabItemActive,
+            pressed && styles.pressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityState={{ selected: active }}
+        >
+          <Text style={[styles.tabText, active && styles.tabTextActive]}>
+            {option}
+          </Text>
+          {active ? <View style={styles.tabIndicator} /> : null}
+        </Pressable>
+      );
+    }
+
     return (
       <Pressable
         key={option}
         onPress={() => onSelect(option)}
+        hitSlop={2}
         style={({ pressed }) => [
           styles.chip,
           active && styles.chipActive,
-          pressed && styles.chipPressed,
+          pressed && styles.pressed,
         ]}
+        accessibilityRole="button"
+        accessibilityState={{ selected: active }}
       >
         <Text style={[styles.chipText, active && styles.chipTextActive]}>
           {option}
@@ -44,7 +77,9 @@ export function ChipSelector({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.scrollRow}
+        contentContainerStyle={
+          variant === 'underline' ? styles.underlineRow : styles.scrollRow
+        }
       >
         {chips}
       </ScrollView>
@@ -57,36 +92,71 @@ export function ChipSelector({
 const styles = StyleSheet.create({
   scrollRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: VybeSpacing.xs,
     paddingVertical: 2,
   },
   wrapRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: VybeSpacing.xs,
+  },
+  underlineRow: {
+    flexDirection: 'row',
+    gap: VybeSpacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: VybeColors.hairline,
+    paddingRight: VybeSpacing.md,
   },
   chip: {
+    minHeight: 40,
+    justifyContent: 'center',
     paddingVertical: 8,
     paddingHorizontal: 14,
-    borderRadius: 20,
-    backgroundColor: VybeTheme.surface,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
     borderWidth: 1,
-    borderColor: VybeTheme.border,
+    borderColor: VybeColors.hairline,
   },
   chipActive: {
-    backgroundColor: VybeTheme.olivePrimary,
-    borderColor: VybeTheme.olivePrimary,
+    backgroundColor: VybeColors.obsidian,
+    borderColor: VybeColors.obsidian,
   },
-  chipPressed: {
-    opacity: 0.8,
+  pressed: {
+    opacity: 0.84,
+    transform: [{ scale: 0.97 }],
   },
   chipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: VybeTheme.inkSecondary,
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 12.5,
+    color: VybeColors.slateInk,
   },
   chipTextActive: {
-    color: '#FFFFFF',
+    fontFamily: VybeFonts.sansSemiBold,
+    color: VybeColors.canvas,
+  },
+  tabItem: {
+    minHeight: VybeLayout.touchTargetMin,
+    justifyContent: 'center',
+    paddingVertical: VybeSpacing.xs,
+    position: 'relative',
+  },
+  tabItemActive: {},
+  tabText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 13,
+    color: VybeColors.mutedStone,
+  },
+  tabTextActive: {
+    fontFamily: VybeFonts.sansSemiBold,
+    color: VybeColors.ink,
+  },
+  tabIndicator: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.obsidian,
   },
 });
-

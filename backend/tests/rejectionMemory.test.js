@@ -14,6 +14,10 @@ import {
   resolveRejectedCombinationSet,
 } from '../src/services/personalizationService.js';
 import { recommendOutfits } from '../src/controllers/outfitController.js';
+import {
+  generateRuleBasedCandidates,
+  getCoreCombinationKey,
+} from '../src/services/recommendationEngine.js';
 
 const G1 = '6b0a81819ae135ee51993432';
 const G2 = '6b0a86c99ae135ee51993433';
@@ -311,5 +315,83 @@ test('Recommendations filter exact rejected combos when alternatives exist and r
     Garment.find = origGarmentFind;
     UserProfile.findOne = origProfileFindOne;
   }
+});
+
+test('Rejection memory excludes rejected shoe combo without letting remaining shoe clones crowd distinct core pairs', () => {
+  const multiShoeWardrobe = [
+    { _id: 'rt1', name: 'White Shirt', category: 'Shirt', color: 'White', style: 'Casual', wearCount: 0 },
+    { _id: 'rt2', name: 'Navy Shirt', category: 'Shirt', color: 'Navy', style: 'Casual', wearCount: 0 },
+    { _id: 'rb1', name: 'Black Jeans', category: 'Jeans', color: 'Black', style: 'Casual', wearCount: 0 },
+    { _id: 'rb2', name: 'Beige Chinos', category: 'Chinos', color: 'Beige', style: 'Casual', wearCount: 0 },
+    { _id: 'rs1', name: 'White Sneakers', category: 'Sneakers', color: 'White', style: 'Casual', wearCount: 0 },
+    { _id: 'rs2', name: 'Tan Loafers', category: 'Loafers', color: 'Tan', style: 'Casual', wearCount: 0 },
+    { _id: 'rs3', name: 'Grey Sneakers', category: 'Sneakers', color: 'Grey', style: 'Casual', wearCount: 0 },
+  ];
+
+  const pool = generateRuleBasedCandidates(multiShoeWardrobe, {
+    occasion: 'Casual',
+    limit: 12,
+  });
+  const firstCandidate = pool.outfits[0];
+  const rejectedKey = normalizeCombinationKey(
+    firstCandidate.items.map((i) => i.garment._id)
+  );
+
+  // Reject top look -> distinct core pairs (4 total) all appear in top 4 before same-core other-shoe clone repeats
+  const afterReject = applyPersonalizationToCandidates({
+    candidates: pool.outfits,
+    profile: BASE_PROFILE,
+    rejectedKeys: new Set([rejectedKey]),
+  });
+
+  assert.equal(afterReject.allCandidatesRejectedFallback, false);
+  assert.equal(
+    afterReject.outfits.some((o) => o.combinationKey === firstCandidate.combinationKey),
+    false
+  );
+  const top4CoreKeys = afterReject.outfits.slice(0, 4).map(getCoreCombinationKey);
+  assert.equal(new Set(top4CoreKeys).size, 4);
+
+  // Newer positive feedback restores the combination cleanly
+  const restoredSet = resolveRejectedCombinationSet(
+    [
+      {
+        userId: 'user-a',
+        action: 'rejected',
+        garmentIds: firstCandidate.items.map((i) => i.garment._id),
+        createdAt: new Date('2026-11-20T10:00:00Z'),
+      },
+      {
+        userId: 'user-a',
+        action: 'accepted',
+        rating: 5,
+        garmentIds: firstCandidate.items.map((i) => i.garment._id),
+        createdAt: new Date('2026-11-22T10:00:00Z'),
+      },
+    ],
+    'user-a'
+  );
+  const restored = applyPersonalizationToCandidates({
+    candidates: pool.outfits,
+    profile: BASE_PROFILE,
+    rejectedKeys: restoredSet,
+  });
+  assert.equal(restored.outfits[0].combinationKey, firstCandidate.combinationKey);
+
+  // All-rejected fallback still maintains diversity and preserves honest fallback notice
+  const allKeys = new Set(
+    pool.outfits.map((o) => normalizeCombinationKey(o.items.map((i) => i.garment._id)))
+  );
+  const allRejectedRes = applyPersonalizationToCandidates({
+    candidates: pool.outfits,
+    profile: BASE_PROFILE,
+    rejectedKeys: allKeys,
+  });
+  assert.equal(allRejectedRes.allCandidatesRejectedFallback, true);
+  assert.equal(
+    new Set(allRejectedRes.outfits.slice(0, 4).map(getCoreCombinationKey)).size,
+    4
+  );
+  assert.match(allRejectedRes.outfits[0].explanation, /previously rejected/i);
 });
 

@@ -81,6 +81,12 @@ const stylingConversationSchema = new mongoose.Schema(
           ref: 'Garment',
         },
       ],
+      excludedGarmentIds: [
+        {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'Garment',
+        },
+      ],
       excludedCombinationKeys: { type: [String], default: [] },
       formalityShift: {
         type: String,

@@ -3,6 +3,7 @@ import PreferenceFeedback from '../models/PreferenceFeedback.js';
 import WearHistory from '../models/WearHistory.js';
 import {
   SUPPORTED_OCCASIONS,
+  diversifyRankedCandidates,
   extractColorTokens,
   generateRuleBasedCandidates,
   normalizeText,
@@ -239,19 +240,21 @@ export const applyPersonalizationToCandidates = ({
     'All available wardrobe combinations for this request were previously rejected; showing best available fallback.';
 
   if (!profile?.personalizationEnabled) {
+    const mapped = activeCandidates.map((c) => ({
+      ...c,
+      score: Math.round(clamp(c.baseScore, 0, 100)),
+      explanation: allCandidatesRejectedFallback
+        ? [...(c.reasons || []), fallbackNotice].join(' ')
+        : (c.reasons || []).join(' '),
+      source: 'rule-engine',
+      ...(allCandidatesRejectedFallback ? { rejectedFallback: true } : {}),
+    }));
+    mapped.sort((a, b) => b.score - a.score);
     return {
       profile,
       engineMode: 'rule-based',
       allCandidatesRejectedFallback,
-      outfits: activeCandidates.map((c) => ({
-        ...c,
-        score: Math.round(clamp(c.baseScore, 0, 100)),
-        explanation: allCandidatesRejectedFallback
-          ? [...(c.reasons || []), fallbackNotice].join(' ')
-          : (c.reasons || []).join(' '),
-        source: 'rule-engine',
-        ...(allCandidatesRejectedFallback ? { rejectedFallback: true } : {}),
-      })),
+      outfits: diversifyRankedCandidates(mapped),
     };
   }
 
@@ -281,7 +284,7 @@ export const applyPersonalizationToCandidates = ({
     profile,
     engineMode: 'rule-based + personalized',
     allCandidatesRejectedFallback,
-    outfits: personalized,
+    outfits: diversifyRankedCandidates(personalized),
   };
 };
 

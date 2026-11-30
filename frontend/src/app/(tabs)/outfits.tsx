@@ -1,11 +1,12 @@
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Modal,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,12 +14,29 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 
+import { AppIcon } from '@/components/vybe/AppIcon';
 import { ChipSelector } from '@/components/vybe/ChipSelector';
+import { EditorialHeader } from '@/components/vybe/EditorialHeader';
 import { EmptyStateCard } from '@/components/vybe/EmptyStateCard';
-import { OutfitRecommendationCard, OutfitWearFeedbackPayload } from '@/components/vybe/OutfitRecommendationCard';
+import {
+  OutfitRecommendationCard,
+  OutfitWearFeedbackPayload,
+} from '@/components/vybe/OutfitRecommendationCard';
+import { ScreenContainer } from '@/components/vybe/ScreenContainer';
+import { SectionCard } from '@/components/vybe/SectionCard';
+import { ShoppingMissingItemRow } from '@/components/vybe/ShoppingMissingItemRow';
 import { StatusBanner } from '@/components/vybe/StatusBanner';
-import { OCCASIONS, VybeTheme } from '@/constants/vybe';
+import { StyleCheckModal } from '@/components/vybe/StyleCheckModal';
+import {
+  OCCASIONS,
+  VybeColors,
+  VybeFonts,
+  VybeRadii,
+  VybeSpacing,
+  VybeTypeScale,
+} from '@/constants/vybe';
 import { vybeApi } from '@/services/vybeApi';
 import {
   AssistantResponse,
@@ -27,6 +45,18 @@ import {
   StyleCheckEvaluation,
   StylingConversationState,
 } from '@/types/vybe';
+import {
+  TODAY_SEASONS,
+  TodaySeasonOption,
+  hasExactSeasonMatch,
+  resolveInitialTodaySeason,
+  resolveSeasonQueryParam,
+} from '@/utils/todaysPick';
+import {
+  getAlternativeMissingItemLookupKey,
+  getSavedOutfitKey,
+  mapSavedOutfitToRecommendation,
+} from '@/utils/shopping';
 
 type StudioMode = 'generate' | 'assistant' | 'saved';
 
@@ -49,6 +79,13 @@ const FOLLOWUP_QUICK_CHIPS = [
 export default function OutfitsScreen() {
   const [mode, setMode] = useState<StudioMode>('generate');
   const [selectedOccasion, setSelectedOccasion] = useState<string>('Casual');
+  const [selectedSeason, setSelectedSeason] =
+    useState<TodaySeasonOption>('All-Season');
+  const selectedSeasonRef = useRef<TodaySeasonOption>('All-Season');
+  const hasHydratedProfileSeasonRef = useRef(false);
+  const lastSavedProfileSeasonRef = useRef<TodaySeasonOption>('All-Season');
+  const hasManualSeasonOverrideRef = useRef(false);
+
   const [engineMode, setEngineMode] = useState<string>('rule-based');
   const [recommendations, setRecommendations] = useState<OutfitRecommendation[]>(
     []
@@ -63,37 +100,96 @@ export default function OutfitsScreen() {
   // Assistant state (multi-turn persistent session)
   const [assistantPrompt, setAssistantPrompt] = useState('');
   const [assistantLoading, setAssistantLoading] = useState(false);
+  const [assistantError, setAssistantError] = useState<string | null>(null);
   const [assistantResult, setAssistantResult] =
     useState<AssistantResponse | null>(null);
+  const [selectedAlternativeIndex, setSelectedAlternativeIndex] = useState<
+    number | null
+  >(null);
   const [activeConversation, setActiveConversation] =
     useState<StylingConversationState | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
+  const assistantSubmittingRef = useRef(false);
+  const threadScrollRef = useRef<ScrollView | null>(null);
+  const [failedThumbKeys, setFailedThumbKeys] = useState<
+    Record<string, boolean>
+  >({});
 
-  // Style Check modal state
+  // Style Check modal state (supports linked outfits and standalone photos)
+  const [styleCheckVisible, setStyleCheckVisible] = useState(false);
   const [styleCheckOutfit, setStyleCheckOutfit] =
     useState<OutfitRecommendation | null>(null);
+  const [styleCheckOccasion, setStyleCheckOccasion] = useState<string>('Casual');
   const [styleCheckPhoto, setStyleCheckPhoto] = useState<string | null>(null);
+  const [photoConsentGranted, setPhotoConsentGranted] = useState(false);
+  const [nonPersonalImageConfirmed, setNonPersonalImageConfirmed] =
+    useState(false);
   const [styleCheckNotes, setStyleCheckNotes] = useState('');
   const [styleCheckLoading, setStyleCheckLoading] = useState(false);
+  const [styleCheckError, setStyleCheckError] = useState<string | null>(null);
   const [styleEvaluation, setStyleEvaluation] =
     useState<StyleCheckEvaluation | null>(null);
+  const styleCheckSubmittingRef = useRef(false);
 
-  const loadRecommendations = useCallback(async (occasion: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await vybeApi.recommendOutfits(occasion, 6);
-      setRecommendations(res.outfits);
-      setEngineMode(res.engineMode);
-      setReadinessMessage(res.message || null);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to generate outfits.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadRecommendations = useCallback(
+    async (
+      occasion: string,
+      explicitSeason?: TodaySeasonOption,
+      syncProfileSeason = true
+    ) => {
+      setLoading(true);
+      setError(null);
+      try {
+        let activeSeason = explicitSeason ?? selectedSeasonRef.current;
+
+        if (!explicitSeason && syncProfileSeason) {
+          try {
+            const profileRes = await vybeApi.getProfile();
+            const savedSeason = resolveInitialTodaySeason(
+              profileRes.profile?.preferredSeason
+            );
+            const profileSeasonChanged =
+              hasHydratedProfileSeasonRef.current &&
+              savedSeason !== lastSavedProfileSeasonRef.current;
+
+            if (!hasHydratedProfileSeasonRef.current) {
+              if (!hasManualSeasonOverrideRef.current) {
+                activeSeason = savedSeason;
+                selectedSeasonRef.current = savedSeason;
+                setSelectedSeason(savedSeason);
+              }
+              hasHydratedProfileSeasonRef.current = true;
+            } else if (profileSeasonChanged) {
+              activeSeason = savedSeason;
+              hasManualSeasonOverrideRef.current = false;
+              selectedSeasonRef.current = savedSeason;
+              setSelectedSeason(savedSeason);
+            }
+
+            lastSavedProfileSeasonRef.current = savedSeason;
+          } catch {
+            // Keep existing or default season if profile sync fails transiently
+          }
+        }
+
+        const res = await vybeApi.recommendOutfits(
+          occasion,
+          6,
+          resolveSeasonQueryParam(activeSeason)
+        );
+        setRecommendations(res.outfits);
+        setEngineMode(res.engineMode);
+        setReadinessMessage(res.message || null);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : 'Unable to generate outfits.'
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
   const loadSaved = useCallback(async () => {
     setLoading(true);
@@ -115,12 +211,14 @@ export default function OutfitsScreen() {
       const targetId = activeConversationIdRef.current;
       let conv: StylingConversationState | null = null;
       let hydratedOutfit: OutfitRecommendation | null = null;
+      let hydratedAlternatives: OutfitRecommendation[] | null = null;
 
       if (targetId) {
         try {
           const detail = await vybeApi.getConversation(targetId);
           conv = detail.conversation;
           hydratedOutfit = detail.recommendedOutfit;
+          hydratedAlternatives = detail.alternatives ?? null;
         } catch {
           conv = null;
         }
@@ -133,12 +231,26 @@ export default function OutfitsScreen() {
           const detail = await vybeApi.getConversation(latest._id);
           conv = detail.conversation;
           hydratedOutfit = detail.recommendedOutfit;
+          hydratedAlternatives = detail.alternatives ?? null;
         }
       }
 
       if (conv) {
+        const convChanged = activeConversationIdRef.current !== conv._id;
         activeConversationIdRef.current = conv._id;
         setActiveConversation(conv);
+        if (convChanged) {
+          setSelectedAlternativeIndex(null);
+        } else if (
+          hydratedAlternatives &&
+          hydratedAlternatives.length > 0
+        ) {
+          setSelectedAlternativeIndex((prevIdx) =>
+            prevIdx !== null && prevIdx < hydratedAlternatives.length
+              ? prevIdx
+              : null
+          );
+        }
         const lastAssistantMsg = [...(conv.messages || [])]
           .reverse()
           .find((m) => m.role === 'assistant');
@@ -153,7 +265,7 @@ export default function OutfitsScreen() {
           },
           reply: lastAssistantMsg?.text || prev?.reply || '',
           recommendedOutfit: hydratedOutfit ?? prev?.recommendedOutfit ?? null,
-          alternatives: prev?.alternatives || [],
+          alternatives: hydratedAlternatives ?? prev?.alternatives ?? [],
         }));
       }
     } catch {
@@ -179,10 +291,30 @@ export default function OutfitsScreen() {
     ])
   );
 
+  useEffect(() => {
+    const count = activeConversation?.messages?.length ?? 0;
+    if (mode === 'assistant' && count > 0) {
+      const timer = setTimeout(() => {
+        threadScrollRef.current?.scrollToEnd({ animated: true });
+      }, 120);
+      return () => clearTimeout(timer);
+    }
+  }, [mode, activeConversation?.messages?.length]);
+
   const handleOccasionChange = (occasion: string) => {
     setSelectedOccasion(occasion);
     if (mode === 'generate') {
-      void loadRecommendations(occasion);
+      void loadRecommendations(occasion, selectedSeasonRef.current, false);
+    }
+  };
+
+  const handleSeasonChange = (seasonValue: string) => {
+    const nextSeason = resolveInitialTodaySeason(seasonValue);
+    hasManualSeasonOverrideRef.current = true;
+    selectedSeasonRef.current = nextSeason;
+    setSelectedSeason(nextSeason);
+    if (mode === 'generate') {
+      void loadRecommendations(selectedOccasion, nextSeason, false);
     }
   };
 
@@ -226,7 +358,11 @@ export default function OutfitsScreen() {
       );
       if (!res.duplicatePrevented) {
         if (mode === 'generate') {
-          void loadRecommendations(selectedOccasion);
+          void loadRecommendations(
+            selectedOccasion,
+            selectedSeasonRef.current,
+            false
+          );
         } else if (mode === 'saved') {
           void loadSaved();
         }
@@ -256,7 +392,13 @@ export default function OutfitsScreen() {
       });
       Alert.alert('Preference Saved', res.message);
       if (action === 'rejected' && mode === 'generate') {
-        void loadRecommendations(selectedOccasion);
+        void loadRecommendations(
+          selectedOccasion,
+          selectedSeasonRef.current,
+          false
+        );
+      } else if (action === 'rejected' && mode === 'assistant') {
+        void loadActiveConversation();
       }
     } catch (err) {
       Alert.alert(
@@ -295,6 +437,8 @@ export default function OutfitsScreen() {
     activeConversationIdRef.current = null;
     setActiveConversation(null);
     setAssistantResult(null);
+    setSelectedAlternativeIndex(null);
+    setAssistantError(null);
     setAssistantPrompt('');
     if (prevId) {
       try {
@@ -309,6 +453,7 @@ export default function OutfitsScreen() {
     customPrompt?: string,
     explicitOccasion?: string
   ) => {
+    if (assistantSubmittingRef.current) return;
     const query = (customPrompt ?? assistantPrompt).trim();
     if (!query && !explicitOccasion) {
       Alert.alert(
@@ -319,9 +464,12 @@ export default function OutfitsScreen() {
     }
 
     try {
+      assistantSubmittingRef.current = true;
       setAssistantLoading(true);
+      setAssistantError(null);
       let res;
-      const currentConvId = activeConversationIdRef.current || activeConversation?._id;
+      const currentConvId =
+        activeConversationIdRef.current || activeConversation?._id;
       if (currentConvId) {
         try {
           res = await vybeApi.sendConversationMessage(currentConvId, {
@@ -329,7 +477,6 @@ export default function OutfitsScreen() {
             occasion: explicitOccasion ?? null,
           });
         } catch (err) {
-          // Recover cleanly if stored conversation expired or was deleted
           const msg = err instanceof Error ? err.message.toLowerCase() : '';
           if (msg.includes('not found') || msg.includes('invalid conversation')) {
             activeConversationIdRef.current = null;
@@ -352,52 +499,126 @@ export default function OutfitsScreen() {
       activeConversationIdRef.current = res.conversation?._id || null;
       setActiveConversation(res.conversation);
       setAssistantResult(res);
+      setSelectedAlternativeIndex(null);
       setAssistantPrompt('');
     } catch (err) {
-      Alert.alert(
-        'Assistant unavailable',
-        err instanceof Error ? err.message : 'Please try again.'
-      );
+      const msg = err instanceof Error ? err.message : 'Please try again.';
+      setAssistantError(msg);
+      Alert.alert('Assistant unavailable', msg);
     } finally {
+      assistantSubmittingRef.current = false;
       setAssistantLoading(false);
     }
   };
 
+  const resetStyleCheckConfirmations = () => {
+    setPhotoConsentGranted(false);
+    setNonPersonalImageConfirmed(false);
+  };
+
   const openStyleCheck = (outfit: OutfitRecommendation) => {
+    setStyleCheckVisible(true);
     setStyleCheckOutfit(outfit);
+    setStyleCheckOccasion(outfit.occasion || 'Casual');
     setStyleCheckPhoto(null);
+    resetStyleCheckConfirmations();
     setStyleCheckNotes('');
+    setStyleCheckError(null);
+    setStyleEvaluation(null);
+  };
+
+  const openStandaloneStyleCheck = () => {
+    setStyleCheckVisible(true);
+    setStyleCheckOutfit(null);
+    setStyleCheckOccasion(selectedOccasion || 'Casual');
+    setStyleCheckPhoto(null);
+    resetStyleCheckConfirmations();
+    setStyleCheckNotes('');
+    setStyleCheckError(null);
+    setStyleEvaluation(null);
+  };
+
+  const closeStyleCheckModal = () => {
+    setStyleCheckVisible(false);
+    setStyleCheckOutfit(null);
+    setStyleCheckPhoto(null);
+    resetStyleCheckConfirmations();
+    setStyleCheckNotes('');
+    setStyleCheckError(null);
     setStyleEvaluation(null);
   };
 
   const pickStyleCheckPhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      quality: 0.7,
-    });
-    if (!result.canceled && result.assets.length > 0) {
-      setStyleCheckPhoto(result.assets[0].uri);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        quality: 0.7,
+      });
+      if (!result.canceled && result.assets.length > 0) {
+        setStyleCheckPhoto(result.assets[0].uri);
+        resetStyleCheckConfirmations();
+        setStyleCheckError(null);
+        setStyleEvaluation(null);
+      }
+    } catch {
+      setStyleCheckError(
+        'Unable to open your photo library. Please check permissions and try again.'
+      );
     }
   };
 
+  const clearStyleCheckPhoto = () => {
+    setStyleCheckPhoto(null);
+    resetStyleCheckConfirmations();
+    setStyleCheckError(null);
+    setStyleEvaluation(null);
+  };
+
   const runStyleCheck = async () => {
-    if (!styleCheckOutfit) return;
+    if (styleCheckSubmittingRef.current || styleCheckLoading) return;
+    if (!styleCheckVisible) return;
+
+    if (!styleCheckOutfit && !styleCheckPhoto) {
+      setStyleCheckError(
+        'Select a clothing photo to analyze in standalone mode, or launch Style Check from a generated or saved outfit card.'
+      );
+      return;
+    }
+
     try {
+      styleCheckSubmittingRef.current = true;
       setStyleCheckLoading(true);
+      setStyleCheckError(null);
+      setStyleEvaluation(null);
+
       const res = await vybeApi.checkOutfitStyling({
-        occasion: styleCheckOutfit.occasion,
-        garmentIds: styleCheckOutfit.items.map((i) => i.garment._id),
+        occasion: styleCheckOccasion || 'Casual',
+        garmentIds: styleCheckOutfit
+          ? styleCheckOutfit.items.map((i) => i.garment._id)
+          : [],
         notes: styleCheckNotes,
         imageUri: styleCheckPhoto,
+        photoConsentGranted: Boolean(
+          styleCheckPhoto && photoConsentGranted === true
+        ),
+        nonPersonalImageConfirmed: Boolean(
+          styleCheckPhoto && nonPersonalImageConfirmed === true
+        ),
       });
+
       setStyleEvaluation(res.evaluation);
+      if (styleCheckPhoto) {
+        resetStyleCheckConfirmations();
+      }
     } catch (err) {
-      Alert.alert(
-        'Style Check Error',
-        err instanceof Error ? err.message : 'Unable to evaluate outfit.'
-      );
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to evaluate outfit styling right now.';
+      setStyleCheckError(msg);
     } finally {
+      styleCheckSubmittingRef.current = false;
       setStyleCheckLoading(false);
     }
   };
@@ -421,53 +642,121 @@ export default function OutfitsScreen() {
   };
 
   return (
-    <View style={styles.container}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
-        <Text style={styles.eyebrow}>STYLING STUDIO</Text>
-        <Text style={styles.title}>Outfit Intelligence</Text>
+    <KeyboardAvoidingView
+      style={styles.flexOne}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScreenContainer edges={['top']} contentContainerStyle={styles.scrollContent}>
+        <EditorialHeader
+          eyebrow="STYLING STUDIO"
+          title="Outfits Studio"
+          subtitle="Curate wardrobe-grounded looks, consult your AI styling concierge, or run a visual Style Check."
+          rightSlot={
+            mode === 'generate' && recommendations.length > 0 ? (
+              <View style={styles.headerCountBadge}>
+                <Text style={styles.headerCountText}>
+                  {recommendations.length}{' '}
+                  {recommendations.length === 1 ? 'LOOK' : 'LOOKS'}
+                </Text>
+              </View>
+            ) : null
+          }
+        />
 
-        {/* Sub-navigation pills */}
+        {/* Atelier Segmented Switcher */}
         <View style={styles.modeTabs}>
           {(
             [
               { key: 'generate', label: 'Generate' },
-              { key: 'assistant', label: 'Event Assistant' },
+              { key: 'assistant', label: 'AI Stylist' },
               { key: 'saved', label: 'Saved Looks' },
             ] as const
-          ).map((tab) => (
-            <Pressable
-              key={tab.key}
-              style={[
-                styles.modeTab,
-                mode === tab.key && styles.modeTabActive,
-              ]}
-              onPress={() => setMode(tab.key)}
-            >
-              <Text
-                style={[
-                  styles.modeTabText,
-                  mode === tab.key && styles.modeTabTextActive,
-                ]}
+          ).map((tab) => {
+            const active = mode === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
+                style={[styles.modeTab, active && styles.modeTabActive]}
+                onPress={() => setMode(tab.key)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
               >
-                {tab.label}
-              </Text>
-            </Pressable>
-          ))}
+                <Text
+                  style={[styles.modeTabText, active && styles.modeTabTextActive]}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
 
+        {/* Visual Style Check Entry Point */}
+        {mode !== 'assistant' ? (
+          <SectionCard
+            variant="linen"
+            padding={VybeSpacing.md}
+            style={styles.standaloneCheckCard}
+          >
+            <View style={styles.standaloneTopRow}>
+              <View style={styles.standaloneIconRing}>
+                <AppIcon
+                  name="photo_camera"
+                  size={18}
+                  color={VybeColors.champagneBronze}
+                />
+              </View>
+              <View style={styles.flexOne}>
+                <Text style={styles.standaloneCheckEyebrow}>
+                  VISUAL STYLE CHECK
+                </Text>
+                <Text style={styles.standaloneCheckTitle}>
+                  Critique a Clothing Photograph
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.standaloneCheckDesc}>
+              Upload a non-personal flat-lay, mannequin, or garment photo for
+              visual or metadata feedback without linking a saved outfit.
+            </Text>
+            <Pressable
+              style={({ pressed }) => [
+                styles.standaloneCheckBtn,
+                pressed && styles.pressed,
+              ]}
+              onPress={openStandaloneStyleCheck}
+              accessibilityRole="button"
+              accessibilityLabel="Check a New Outfit Photo"
+            >
+              <AppIcon
+                name="sparkles"
+                size={15}
+                color={VybeColors.champagneSoft}
+              />
+              <Text style={styles.standaloneCheckBtnText}>
+                Check a New Outfit Photo
+              </Text>
+            </Pressable>
+          </SectionCard>
+        ) : null}
+
+        {/* MODE 1: GENERATE */}
         {mode === 'generate' ? (
           <>
-            <View style={styles.sectionBlock}>
+            <SectionCard
+              variant="elevated"
+              padding={VybeSpacing.md}
+              style={styles.controlsCard}
+            >
               <View style={styles.rowBetween}>
-                <Text style={styles.blockLabel}>Select Occasion</Text>
-                <Text style={styles.engineBadge}>
-                  {engineMode === 'rule-based + personalized'
-                    ? 'Personalized + Rules'
-                    : 'Rule Engine'}
-                </Text>
+                <Text style={styles.blockEyebrow}>OCCASION REGISTER</Text>
+                <View style={styles.engineBadge}>
+                  <Text style={styles.engineBadgeText}>
+                    {engineMode === 'rule-based + personalized'
+                      ? 'PERSONALIZED + RULES'
+                      : 'RULE ENGINE'}
+                  </Text>
+                </View>
               </View>
               <ChipSelector
                 options={OCCASIONS}
@@ -475,17 +764,88 @@ export default function OutfitsScreen() {
                 onSelect={handleOccasionChange}
                 scrollable
               />
-            </View>
+
+              <Text style={[styles.blockEyebrow, styles.seasonEyebrowGap]}>
+                SEASON CONTEXT
+              </Text>
+              <ChipSelector
+                options={TODAY_SEASONS}
+                selected={selectedSeason}
+                onSelect={handleSeasonChange}
+                scrollable
+              />
+
+              {!loading &&
+              selectedSeason !== 'All-Season' &&
+              recommendations.length > 0 &&
+              !recommendations.some((o) =>
+                hasExactSeasonMatch(o, selectedSeason)
+              ) ? (
+                <Text style={styles.seasonFallbackNote}>
+                  No {selectedSeason}-tagged items found yet; showing closest
+                  available options for {selectedSeason}.
+                </Text>
+              ) : null}
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.generateBtn,
+                  loading && styles.disabled,
+                  pressed && !loading && styles.pressed,
+                ]}
+                onPress={() =>
+                  void loadRecommendations(
+                    selectedOccasion,
+                    selectedSeasonRef.current,
+                    false
+                  )
+                }
+                disabled={loading}
+                accessibilityRole="button"
+                accessibilityLabel="Generate outfits"
+              >
+                {loading ? (
+                  <View style={styles.loadingBtnRow}>
+                    <ActivityIndicator color={VybeColors.white} size="small" />
+                    <Text style={styles.generateBtnText}>
+                      Curating Ensembles...
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.loadingBtnRow}>
+                    <AppIcon
+                      name="sparkles"
+                      size={16}
+                      color={VybeColors.champagneSoft}
+                    />
+                    <Text style={styles.generateBtnText}>
+                      Generate {selectedOccasion} Looks
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            </SectionCard>
 
             <StatusBanner
               loading={loading}
-              loadingText={`Styling ${selectedOccasion.toLowerCase()} looks...`}
+              loadingText={
+                selectedSeason === 'All-Season'
+                  ? `Curating ${selectedOccasion.toLowerCase()} ensembles...`
+                  : `Curating ${selectedSeason.toLowerCase()} ${selectedOccasion.toLowerCase()} ensembles...`
+              }
               error={error}
-              onRetry={() => loadRecommendations(selectedOccasion)}
+              onRetry={() =>
+                loadRecommendations(
+                  selectedOccasion,
+                  selectedSeasonRef.current,
+                  false
+                )
+              }
             />
 
             {!loading && !error && recommendations.length === 0 ? (
               <EmptyStateCard
+                icon="hanger"
                 title="Not enough items yet"
                 description={
                   readinessMessage ||
@@ -522,39 +882,52 @@ export default function OutfitsScreen() {
           </>
         ) : null}
 
+        {/* MODE 2: AI STYLIST CONCIERGE */}
         {mode === 'assistant' ? (
           <>
-            <View style={styles.assistantCard}>
-              <View style={styles.assistantHeaderRow}>
-                <Text style={styles.assistantLabel}>
-                  EVENT &amp; STYLING ASSISTANT
-                </Text>
+            <SectionCard
+              variant="obsidian"
+              padding={VybeSpacing.lg}
+              style={styles.conciergeBanner}
+            >
+              <View style={styles.conciergeTopRow}>
+                <View style={styles.flexOne}>
+                  <Text style={styles.conciergeEyebrow}>
+                    FASHION CONCIERGE
+                  </Text>
+                  <Text style={styles.conciergeTitle}>Event &amp; AI Stylist</Text>
+                </View>
                 {activeConversation ? (
                   <Pressable
-                    style={styles.newChatBtn}
+                    style={({ pressed }) => [
+                      styles.newChatBtn,
+                      pressed && styles.pressed,
+                    ]}
                     onPress={() => void handleStartNewConversation()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Start new stylist conversation"
                   >
                     <Text style={styles.newChatBtnText}>New Chat</Text>
                   </Pressable>
                 ) : null}
               </View>
-              <Text style={styles.assistantHint}>
+              <Text style={styles.conciergeHint}>
                 {activeConversation
-                  ? 'Ask follow-ups to refine occasion, season, colors, or pieces — your context stays active across tabs.'
-                  : 'Describe an upcoming event, dress code, or preferred color and VYBE will assemble a complete look from your closet.'}
+                  ? 'Refine occasion, season, colors, or garment constraints below — your thread remains synced.'
+                  : 'Describe your event, dress code, or preferred palette. Every recommendation stays grounded in garments you own.'}
               </Text>
 
               {activeConversation ? (
                 <View style={styles.contextBadgesRow}>
                   <View style={styles.contextBadge}>
                     <Text style={styles.contextBadgeText}>
-                      Occasion: {activeConversation.currentOccasion}
+                      OCCASION · {activeConversation.currentOccasion.toUpperCase()}
                     </Text>
                   </View>
                   {activeConversation.currentSeason ? (
                     <View style={styles.contextBadge}>
                       <Text style={styles.contextBadgeText}>
-                        Season: {activeConversation.currentSeason}
+                        SEASON · {activeConversation.currentSeason.toUpperCase()}
                       </Text>
                     </View>
                   ) : null}
@@ -562,7 +935,7 @@ export default function OutfitsScreen() {
                     (c) => (
                       <View key={`avoid-${c}`} style={styles.contextBadgeWarn}>
                         <Text style={styles.contextBadgeWarnText}>
-                          Avoid: {c}
+                          AVOID · {c.toUpperCase()}
                         </Text>
                       </View>
                     )
@@ -571,89 +944,76 @@ export default function OutfitsScreen() {
                     (cat) => (
                       <View key={`req-${cat}`} style={styles.contextBadge}>
                         <Text style={styles.contextBadgeText}>
-                          Include: {cat}
+                          INCLUDE · {cat.toUpperCase()}
                         </Text>
                       </View>
                     )
                   )}
                 </View>
               ) : null}
+            </SectionCard>
 
-              <TextInput
-                style={styles.promptInput}
-                placeholder={
-                  activeConversation
-                    ? 'Follow up, e.g. "Avoid black", "Use my jacket", "Make it winter"...'
-                    : 'e.g. "I have a formal event tomorrow"'
-                }
-                placeholderTextColor={VybeTheme.mutedLight}
-                value={assistantPrompt}
-                onChangeText={setAssistantPrompt}
-                multiline
-              />
-
-              <Pressable
-                style={[styles.askBtn, assistantLoading && { opacity: 0.6 }]}
-                onPress={() => void handleAskAssistant()}
-                disabled={assistantLoading}
-              >
-                {assistantLoading ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
-                ) : (
-                  <Text style={styles.askBtnText}>
-                    {activeConversation ? 'Send Follow-up' : 'Get Styling Advice'}
-                  </Text>
-                )}
-              </Pressable>
-
-              <Text style={styles.presetHeader}>
-                {activeConversation ? 'Quick follow-ups:' : 'Try an example:'}
-              </Text>
-              <View style={styles.presetList}>
-                {(activeConversation
-                  ? FOLLOWUP_QUICK_CHIPS
-                  : ASSISTANT_PRESETS
-                ).map((preset) => (
-                  <Pressable
-                    key={preset}
-                    style={styles.presetPill}
-                    onPress={() => {
-                      void handleAskAssistant(preset);
-                    }}
-                  >
-                    <Text style={styles.presetText}>{preset}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-
+            {/* Conversational Timeline */}
             {activeConversation?.messages &&
             activeConversation.messages.length > 0 ? (
-              <View style={styles.threadContainer}>
-                {activeConversation.messages.map((msg, idx) => (
-                  <View
-                    key={`${msg.role}-${idx}`}
-                    style={
-                      msg.role === 'user'
-                        ? styles.userMsgBubble
-                        : styles.replyBubble
-                    }
-                  >
-                    <Text style={styles.replyTag}>
-                      {msg.role === 'user'
-                        ? 'YOU'
-                        : msg.occasion
-                          ? `VYBE · ${msg.occasion.toUpperCase()}${msg.season ? ` · ${msg.season.toUpperCase()}` : ''}`
-                          : 'VYBE STYLIST'}
-                    </Text>
-                    <Text style={styles.replyText}>{msg.text}</Text>
-                  </View>
-                ))}
+              <SectionCard
+                variant="elevated"
+                padding={VybeSpacing.md}
+                style={styles.threadCard}
+              >
+                <ScrollView
+                  ref={threadScrollRef}
+                  nestedScrollEnabled
+                  style={styles.threadScroll}
+                  contentContainerStyle={styles.threadContainer}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {activeConversation.messages.map((msg, idx) => {
+                    const isUser = msg.role === 'user';
+                    return (
+                      <Animated.View
+                        key={`${msg.role}-${idx}`}
+                        entering={FadeIn.duration(180).reduceMotion(
+                          ReduceMotion.System
+                        )}
+                        style={
+                          isUser ? styles.userMsgBubble : styles.assistantMsgBubble
+                        }
+                      >
+                        <Text
+                          style={
+                            isUser ? styles.userMsgTag : styles.assistantMsgTag
+                          }
+                        >
+                          {isUser
+                            ? 'YOU'
+                            : msg.occasion
+                              ? `VYBE · ${msg.occasion.toUpperCase()}${
+                                  msg.season ? ` · ${msg.season.toUpperCase()}` : ''
+                                }`
+                              : 'VYBE STYLIST'}
+                        </Text>
+                        <Text
+                          style={
+                            isUser
+                              ? styles.userMsgText
+                              : styles.assistantMsgText
+                          }
+                        >
+                          {msg.text}
+                        </Text>
+                      </Animated.View>
+                    );
+                  })}
+                </ScrollView>
 
                 {assistantResult?.clarificationRequired &&
                 assistantResult.clarificationOptions &&
                 assistantResult.clarificationOptions.length > 0 ? (
                   <View style={styles.clarifyBox}>
+                    <Text style={styles.clarifyEyebrow}>
+                      SELECT EVENT CONTEXT
+                    </Text>
                     <ChipSelector
                       options={assistantResult.clarificationOptions}
                       selected=""
@@ -662,91 +1022,382 @@ export default function OutfitsScreen() {
                     />
                   </View>
                 ) : null}
-              </View>
+              </SectionCard>
             ) : null}
 
-            {assistantResult?.recommendedOutfit ? (
-              <View style={{ marginTop: 6 }}>
-                <OutfitRecommendationCard
-                  outfit={assistantResult.recommendedOutfit}
-                  busyAction={
-                    busyKey?.startsWith('assistant')
-                      ? busyKey.split('-').pop()
-                      : null
-                  }
-                  onSave={() =>
-                    handleSaveOutfit(
-                      assistantResult.recommendedOutfit!,
-                      'assistant'
-                    )
-                  }
-                  onWear={(wearFeedback) =>
-                    handleMarkWorn(
-                      assistantResult.recommendedOutfit!,
-                      'assistant',
-                      undefined,
-                      wearFeedback
-                    )
-                  }
-                  onFeedback={(action) =>
-                    handleFeedback(
-                      assistantResult.recommendedOutfit!,
-                      action,
-                      'assistant'
-                    )
-                  }
-                  onRateSubmit={(payload) =>
-                    handleRateFeedback(
-                      assistantResult.recommendedOutfit!,
-                      payload,
-                      'assistant'
-                    )
-                  }
-                  onStyleCheck={() =>
-                    openStyleCheck(assistantResult.recommendedOutfit!)
-                  }
-                />
+            {/* Concierge Composer & Prompts */}
+            <SectionCard
+              variant="elevated"
+              padding={VybeSpacing.md}
+              style={styles.composerCard}
+            >
+              <Text style={styles.composerEyebrow}>
+                {activeConversation ? 'FOLLOW-UP MESSAGE' : 'START CONSULTATION'}
+              </Text>
+              <TextInput
+                style={styles.promptInput}
+                placeholder={
+                  activeConversation
+                    ? 'e.g. "Avoid black", "Keep same shoes", "Use my blazer"...'
+                    : 'e.g. "I have a formal evening reception tomorrow"'
+                }
+                placeholderTextColor={VybeColors.mutedStone}
+                value={assistantPrompt}
+                onChangeText={setAssistantPrompt}
+                multiline
+                accessibilityLabel="Styling prompt input"
+              />
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.askBtn,
+                  assistantLoading && styles.disabled,
+                  pressed && !assistantLoading && styles.pressed,
+                ]}
+                onPress={() => void handleAskAssistant()}
+                disabled={assistantLoading}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  activeConversation
+                    ? 'Send styling follow-up'
+                    : 'Get styling advice'
+                }
+              >
+                {assistantLoading ? (
+                  <View style={styles.loadingBtnRow}>
+                    <ActivityIndicator color={VybeColors.white} size="small" />
+                    <Text style={styles.askBtnText}>Consulting Wardrobe...</Text>
+                  </View>
+                ) : (
+                  <View style={styles.loadingBtnRow}>
+                    <AppIcon
+                      name="sparkles"
+                      size={16}
+                      color={VybeColors.champagneSoft}
+                    />
+                    <Text style={styles.askBtnText}>
+                      {activeConversation
+                        ? 'Send Follow-up'
+                        : 'Get Styling Advice'}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+
+              <Text style={styles.presetHeader}>
+                {activeConversation ? 'QUICK REFINEMENTS' : 'SUGGESTED PROMPTS'}
+              </Text>
+              <View style={styles.presetList}>
+                {(activeConversation
+                  ? FOLLOWUP_QUICK_CHIPS
+                  : ASSISTANT_PRESETS
+                ).map((preset) => (
+                  <Pressable
+                    key={preset}
+                    style={({ pressed }) => [
+                      styles.presetPill,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => {
+                      void handleAskAssistant(preset);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={preset}
+                  >
+                    <Text style={styles.presetText}>{preset}</Text>
+                  </Pressable>
+                ))}
               </View>
-            ) : null}
+            </SectionCard>
+
+            <StatusBanner
+              loading={assistantLoading}
+              loadingText="Styling look from your wardrobe..."
+              error={assistantError}
+              onRetry={() => setAssistantError(null)}
+            />
+
+            {(() => {
+              const alternativesList = assistantResult?.alternatives || [];
+              const viewingAlternative =
+                selectedAlternativeIndex !== null &&
+                alternativesList[selectedAlternativeIndex]
+                  ? alternativesList[selectedAlternativeIndex]
+                  : null;
+              const inspectedOutfit =
+                viewingAlternative || assistantResult?.recommendedOutfit || null;
+              const inspectKey = viewingAlternative
+                ? `assistant-alt-${selectedAlternativeIndex}`
+                : 'assistant-primary';
+
+              if (inspectedOutfit) {
+                return (
+                  <View style={styles.inspectedWrap}>
+                    {viewingAlternative && selectedAlternativeIndex !== null ? (
+                      <View style={styles.altInspectBanner}>
+                        <Text style={styles.altInspectBannerText}>
+                          Viewing Alternative Option{' '}
+                          {selectedAlternativeIndex + 1}
+                        </Text>
+                        <Pressable
+                          style={styles.altResetBtn}
+                          onPress={() => setSelectedAlternativeIndex(null)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Back to Top Pick"
+                        >
+                          <Text style={styles.altResetBtnText}>
+                            Back to Top Pick
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    <OutfitRecommendationCard
+                      key={inspectKey}
+                      outfit={inspectedOutfit}
+                      busyAction={
+                        busyKey?.startsWith(inspectKey)
+                          ? busyKey.split('-').pop()
+                          : null
+                      }
+                      onSave={() => handleSaveOutfit(inspectedOutfit, inspectKey)}
+                      onWear={(wearFeedback) =>
+                        handleMarkWorn(
+                          inspectedOutfit,
+                          inspectKey,
+                          undefined,
+                          wearFeedback
+                        )
+                      }
+                      onFeedback={(action) =>
+                        handleFeedback(inspectedOutfit, action, inspectKey)
+                      }
+                      onRateSubmit={(payload) =>
+                        handleRateFeedback(inspectedOutfit, payload, inspectKey)
+                      }
+                      onStyleCheck={() => openStyleCheck(inspectedOutfit)}
+                    />
+
+                    {alternativesList.length > 0 &&
+                    !assistantResult?.clarificationRequired ? (
+                      <View style={styles.alternativesSection}>
+                        <Text style={styles.alternativesEyebrow}>
+                          ALTERNATIVE OPTIONS ({alternativesList.length})
+                        </Text>
+                        <Text style={styles.alternativesHint}>
+                          Tap an option to inspect or save it, or tap
+                          &quot;Suggest another option&quot; to continue this
+                          session.
+                        </Text>
+
+                        {alternativesList.map((alt, altIdx) => {
+                          const isSelected = selectedAlternativeIndex === altIdx;
+                          const safeAltScore = Number.isFinite(alt.score)
+                            ? Math.max(0, Math.min(100, Math.round(alt.score)))
+                            : 0;
+                          const altMissing = Array.isArray(alt.missingItems)
+                            ? alt.missingItems
+                            : [];
+                          const toggleInspect = () =>
+                            setSelectedAlternativeIndex(
+                              isSelected ? null : altIdx
+                            );
+                          return (
+                            <View
+                              key={alt.combinationKey || `alt-card-${altIdx}`}
+                              style={[
+                                styles.altOptionCard,
+                                isSelected && styles.altOptionCardActive,
+                              ]}
+                            >
+                              <Pressable
+                                style={({ pressed }) => [
+                                  styles.altOptionTopRow,
+                                  pressed && styles.pressed,
+                                ]}
+                                onPress={toggleInspect}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Inspect alternative option ${altIdx + 1}: ${alt.title}`}
+                              >
+                                <View style={styles.altOptionTitleWrap}>
+                                  <Text style={styles.altOptionBadge}>
+                                    {isSelected
+                                      ? `VIEWING ALTERNATIVE ${altIdx + 1}`
+                                      : `OPTION ${altIdx + 1}`}
+                                  </Text>
+                                  <Text
+                                    style={styles.altOptionTitle}
+                                    numberOfLines={1}
+                                  >
+                                    {alt.title}
+                                  </Text>
+                                </View>
+                                <View style={styles.altScorePill}>
+                                  <Text style={styles.altScoreText}>
+                                    Match {safeAltScore}/100
+                                  </Text>
+                                </View>
+                              </Pressable>
+
+                              <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={styles.altThumbsRow}
+                              >
+                                {(alt.items || []).map((slotItem) => {
+                                  const uri =
+                                    typeof slotItem.garment.imageUrl === 'string'
+                                      ? slotItem.garment.imageUrl.trim()
+                                      : '';
+                                  const thumbKey = `alt-${altIdx}-${slotItem.slot}-${slotItem.garment._id}`;
+                                  const isBroken =
+                                    !uri || Boolean(failedThumbKeys[thumbKey]);
+                                  return (
+                                    <View
+                                      key={`${slotItem.slot}-${slotItem.garment._id}`}
+                                      style={styles.altThumbWrap}
+                                    >
+                                      <View style={styles.altThumbFrame}>
+                                        {isBroken ? (
+                                          <View style={styles.altThumbFallback}>
+                                            <AppIcon
+                                              name="hanger"
+                                              size={16}
+                                              color={VybeColors.champagneBronze}
+                                            />
+                                          </View>
+                                        ) : (
+                                          <Image
+                                            source={{ uri }}
+                                            style={StyleSheet.absoluteFill}
+                                            contentFit="cover"
+                                            transition={150}
+                                            onError={() =>
+                                              setFailedThumbKeys((prev) => ({
+                                                ...prev,
+                                                [thumbKey]: true,
+                                              }))
+                                            }
+                                          />
+                                        )}
+                                      </View>
+                                      <Text
+                                        style={styles.altThumbName}
+                                        numberOfLines={1}
+                                      >
+                                        {slotItem.garment.name}
+                                      </Text>
+                                    </View>
+                                  );
+                                })}
+                              </ScrollView>
+
+                              {altMissing.length > 0 ? (
+                                <View style={styles.altMissingSection}>
+                                  <Text style={styles.altMissingEyebrow}>
+                                    SUGGESTED MISSING ITEMS
+                                  </Text>
+                                  {altMissing.map((missing, missingIdx) => (
+                                    <ShoppingMissingItemRow
+                                      key={getAlternativeMissingItemLookupKey({
+                                        outfit: alt,
+                                        alternativeIndex: altIdx,
+                                        sessionKey:
+                                          activeConversation?._id || 'session',
+                                        slot: missing.slot,
+                                        label: missing.label,
+                                        occasion: alt.occasion,
+                                        itemIndex: missingIdx,
+                                      })}
+                                      missing={missing}
+                                      occasion={alt.occasion}
+                                      outfitItems={alt.items}
+                                      showDivider={missingIdx > 0}
+                                    />
+                                  ))}
+                                </View>
+                              ) : null}
+
+                              <Pressable
+                                style={({ pressed }) => [
+                                  styles.altFooterRow,
+                                  pressed && styles.pressed,
+                                ]}
+                                onPress={toggleInspect}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${
+                                  isSelected ? 'Close inspection of' : 'Inspect'
+                                } alternative option ${altIdx + 1}: ${alt.title}`}
+                              >
+                                <Text style={styles.altFooterMeta}>
+                                  {altMissing.length
+                                    ? `${altMissing.length} missing piece${
+                                        altMissing.length === 1 ? '' : 's'
+                                      }`
+                                    : 'Complete look from closet'}
+                                </Text>
+                                <Text style={styles.altSelectLabel}>
+                                  {isSelected ? 'Selected' : 'Inspect Look →'}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              }
+
+              if (
+                !assistantLoading &&
+                !assistantError &&
+                assistantResult &&
+                !assistantResult.clarificationRequired
+              ) {
+                return (
+                  <View style={styles.emptyAssistantWrap}>
+                    <EmptyStateCard
+                      icon="hanger"
+                      title="Not enough items yet"
+                      description="Add at least one top and one bottom (or traditional piece) so the Styling Assistant can assemble outfits for this session."
+                      actionLabel="Add Clothing"
+                      onAction={() => router.push('/(tabs)/add')}
+                    />
+                  </View>
+                );
+              }
+
+              return null;
+            })()}
           </>
         ) : null}
 
+        {/* MODE 3: SAVED LOOKS ARCHIVE */}
         {mode === 'saved' ? (
           <>
             <StatusBanner
               loading={loading}
-              loadingText="Loading saved outfits..."
+              loadingText="Loading saved looks..."
               error={error}
               onRetry={loadSaved}
             />
 
             {!loading && !error && savedOutfits.length === 0 ? (
               <EmptyStateCard
-                title="No saved outfits yet"
-                description="Generate an outfit and tap Save Look to keep your favorite combinations handy."
+                icon="sparkles"
+                title="No saved looks yet"
+                description="Generate an ensemble or ask the AI Stylist, then tap Save Look to build your curated collection."
                 actionLabel="Generate Outfits"
                 onAction={() => setMode('generate')}
               />
             ) : (
               savedOutfits.map((saved) => {
-                const asRec: OutfitRecommendation = {
-                  title: saved.title,
-                  occasion: saved.occasion,
-                  items:
-                    saved.items?.length > 0
-                      ? saved.items.filter((i) => i.garment)
-                      : (saved.garmentIds || []).map((g) => ({
-                          slot: g.category,
-                          garment: g,
-                        })),
-                  missingItems: saved.missingItems || [],
-                  explanation: saved.explanation,
-                  score: saved.score || 80,
-                  source: saved.source || 'rule-engine',
-                };
-                const key = `saved-${saved._id}`;
+                const asRec: OutfitRecommendation =
+                  mapSavedOutfitToRecommendation(saved);
+                const key = getSavedOutfitKey(saved._id);
                 return (
-                  <View key={saved._id}>
+                  <View key={saved._id} style={styles.savedItemWrap}>
                     <OutfitRecommendationCard
                       outfit={asRec}
                       busyAction={
@@ -763,8 +1414,13 @@ export default function OutfitsScreen() {
                       onStyleCheck={() => openStyleCheck(asRec)}
                     />
                     <Pressable
-                      style={styles.removeSavedBtn}
+                      style={({ pressed }) => [
+                        styles.removeSavedBtn,
+                        pressed && styles.pressed,
+                      ]}
                       onPress={() => deleteSaved(saved._id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${saved.title} from Saved Looks`}
                     >
                       <Text style={styles.removeSavedText}>
                         Remove from Saved Looks
@@ -776,524 +1432,585 @@ export default function OutfitsScreen() {
             )}
           </>
         ) : null}
-      </ScrollView>
+      </ScreenContainer>
 
-      {/* Constructive Outfit Style Check Modal */}
-      <Modal
-        visible={Boolean(styleCheckOutfit)}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setStyleCheckOutfit(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={styles.rowBetween}>
-                <Text style={styles.modalTitle}>Outfit Style Check</Text>
-                <Pressable onPress={() => setStyleCheckOutfit(null)}>
-                  <Text style={styles.closeText}>Close</Text>
-                </Pressable>
-              </View>
-
-              <Text style={styles.modalSub}>
-                Get constructive feedback on color harmony, occasion fit, and
-                outfit balance using your tagged wardrobe items. You can
-                optionally attach a photo to preview alongside this review;
-                visual photo analysis is not yet active.
-              </Text>
-
-              <Pressable
-                style={styles.photoAttachBtn}
-                onPress={pickStyleCheckPhoto}
-              >
-                <Text style={styles.photoAttachText}>
-                  {styleCheckPhoto
-                    ? 'Change Outfit Photo'
-                    : '+ Attach Outfit Photo (Optional)'}
-                </Text>
-              </Pressable>
-
-              {styleCheckPhoto ? (
-                <>
-                  <Image
-                    source={{ uri: styleCheckPhoto }}
-                    style={styles.checkPhotoPreview}
-                    contentFit="cover"
-                  />
-                  <View style={styles.photoFallbackNotice}>
-                    <Text style={styles.photoFallbackBadgeText}>
-                      Photo Attached — Visual Analysis Unavailable
-                    </Text>
-                    <Text style={styles.photoFallbackSubText}>
-                      This attached photo is not visually inspected yet. Your
-                      check uses saved wardrobe garment metadata only.
-                    </Text>
-                  </View>
-                </>
-              ) : null}
-
-              <TextInput
-                style={styles.notesField}
-                placeholder="Any context? (e.g. evening outdoor reception)"
-                placeholderTextColor={VybeTheme.mutedLight}
-                value={styleCheckNotes}
-                onChangeText={setStyleCheckNotes}
-              />
-
-              <Pressable
-                style={styles.askBtn}
-                onPress={runStyleCheck}
-                disabled={styleCheckLoading}
-              >
-                {styleCheckLoading ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
-                ) : (
-                  <Text style={styles.askBtnText}>Analyze Outfit Styling</Text>
-                )}
-              </Pressable>
-
-              {styleEvaluation ? (
-                <View style={styles.evalBox}>
-                  <View
-                    style={[
-                      styles.evalSourceBadge,
-                      styleEvaluation.photoSupplied ||
-                      styleEvaluation.mode === 'metadata-fallback-review'
-                        ? styles.evalSourceBadgeWarn
-                        : styles.evalSourceBadgeMeta,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.evalSourceBadgeText,
-                        styleEvaluation.photoSupplied ||
-                        styleEvaluation.mode === 'metadata-fallback-review'
-                          ? styles.evalSourceBadgeWarnText
-                          : styles.evalSourceBadgeMetaText,
-                      ]}
-                    >
-                      {styleEvaluation.analysisLabel ||
-                        (styleEvaluation.photoSupplied ||
-                        styleEvaluation.mode === 'metadata-fallback-review'
-                          ? 'Photo Attached — Visual Analysis Unavailable'
-                          : 'Metadata Review')}
-                    </Text>
-                  </View>
-
-                  <Text style={styles.evalScore}>
-                    Styling Balance Score: {styleEvaluation.stylingScore}/100
-                  </Text>
-                  <Text style={styles.evalNotice}>
-                    {styleEvaluation.metadataSourceNotice ||
-                      'Evaluated from saved wardrobe garment metadata (not image recognition).'}
-                  </Text>
-                  <Text style={styles.evalNotice}>
-                    {styleEvaluation.responsibleEvaluationNotice}
-                  </Text>
-                  {styleEvaluation.limitations &&
-                  styleEvaluation.limitations.length > 0 ? (
-                    <View style={styles.limitationsBox}>
-                      {styleEvaluation.limitations.map((lim, i) => (
-                        <Text key={i} style={styles.limitationText}>
-                          • {lim}
-                        </Text>
-                      ))}
-                    </View>
-                  ) : null}
-                  {styleEvaluation.feedbackAreas.map((area) => (
-                    <View key={area.area} style={styles.evalArea}>
-                      <Text style={styles.evalAreaTitle}>{area.area}</Text>
-                      <Text style={styles.evalAreaText}>{area.observation}</Text>
-                      <Text style={styles.evalSuggestion}>
-                        Suggestion: {area.suggestion}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-    </View>
+      <StyleCheckModal
+        visible={styleCheckVisible}
+        onClose={closeStyleCheckModal}
+        styleCheckOutfit={styleCheckOutfit}
+        styleCheckOccasion={styleCheckOccasion}
+        onOccasionChange={(occ) => {
+          setStyleCheckOccasion(occ);
+          setStyleEvaluation(null);
+          setStyleCheckError(null);
+        }}
+        styleCheckPhoto={styleCheckPhoto}
+        onPickPhoto={() => void pickStyleCheckPhoto()}
+        onClearPhoto={clearStyleCheckPhoto}
+        photoConsentGranted={photoConsentGranted}
+        onTogglePhotoConsent={() => setPhotoConsentGranted((prev) => !prev)}
+        nonPersonalImageConfirmed={nonPersonalImageConfirmed}
+        onToggleNonPersonalConfirmed={() =>
+          setNonPersonalImageConfirmed((prev) => !prev)
+        }
+        styleCheckNotes={styleCheckNotes}
+        onNotesChange={setStyleCheckNotes}
+        styleCheckLoading={styleCheckLoading}
+        styleCheckError={styleCheckError}
+        styleEvaluation={styleEvaluation}
+        onRunStyleCheck={() => void runStyleCheck()}
+      />
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  flexOne: {
     flex: 1,
-    backgroundColor: VybeTheme.background,
   },
-  content: {
-    paddingHorizontal: 20,
-    paddingTop: 56,
-    paddingBottom: 36,
+  scrollContent: {
+    paddingBottom: VybeSpacing.xxl,
   },
-  eyebrow: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.5,
-    color: VybeTheme.oliveAccent,
+  pressed: {
+    opacity: 0.85,
   },
-  title: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: VybeTheme.ink,
-    marginTop: 2,
-    marginBottom: 14,
+  disabled: {
+    opacity: 0.62,
+  },
+  headerCountBadge: {
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.xxs + 2,
+    borderRadius: VybeRadii.pill,
+    borderWidth: 1,
+    borderColor: VybeColors.inputBorder,
+    backgroundColor: VybeColors.white,
+  },
+  headerCountText: {
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.2,
+    color: VybeColors.slateInk,
   },
   modeTabs: {
     flexDirection: 'row',
-    backgroundColor: VybeTheme.surfaceMuted,
-    borderRadius: 14,
+    backgroundColor: VybeColors.linen,
+    borderRadius: VybeRadii.pill,
     padding: 4,
-    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    marginBottom: VybeSpacing.md,
   },
   modeTab: {
     flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
+    minHeight: 44,
+    borderRadius: VybeRadii.pill,
     alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: VybeSpacing.xs,
   },
   modeTabActive: {
-    backgroundColor: VybeTheme.surface,
+    backgroundColor: VybeColors.obsidian,
   },
   modeTabText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: VybeTheme.muted,
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 12.5,
+    color: VybeColors.slateInk,
   },
   modeTabTextActive: {
-    color: VybeTheme.ink,
-    fontWeight: '700',
+    fontFamily: VybeFonts.sansSemiBold,
+    color: VybeColors.white,
   },
-  sectionBlock: {
-    marginBottom: 16,
+  standaloneCheckCard: {
+    marginBottom: VybeSpacing.md,
+    borderColor: 'rgba(154, 123, 79, 0.25)',
+  },
+  standaloneTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.sm,
+    marginBottom: VybeSpacing.xs,
+  },
+  standaloneIconRing: {
+    width: 38,
+    height: 38,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  standaloneCheckEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    letterSpacing: 1.3,
+    color: VybeColors.champagneBronze,
+  },
+  standaloneCheckTitle: {
+    ...VybeTypeScale.lookTitle,
+    fontSize: 19,
+    lineHeight: 23,
+    color: VybeColors.ink,
+    marginTop: 1,
+  },
+  standaloneCheckDesc: {
+    ...VybeTypeScale.bodySmall,
+    lineHeight: 19,
+    color: VybeColors.slateInk,
+    marginBottom: VybeSpacing.sm,
+  },
+  standaloneCheckBtn: {
+    minHeight: 44,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.obsidian,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: VybeSpacing.xs,
+    paddingHorizontal: VybeSpacing.md,
+  },
+  standaloneCheckBtnText: {
+    ...VybeTypeScale.button,
+    fontSize: 13,
+    color: VybeColors.white,
+  },
+  controlsCard: {
+    marginBottom: VybeSpacing.md,
   },
   rowBetween: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    gap: VybeSpacing.xs,
+    marginBottom: VybeSpacing.xs,
   },
-  blockLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: VybeTheme.ink,
+  blockEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.3,
+    color: VybeColors.atelierOlive,
+  },
+  seasonEyebrowGap: {
+    marginTop: VybeSpacing.md,
+    marginBottom: VybeSpacing.xs,
   },
   engineBadge: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: VybeTheme.oliveAccent,
-    backgroundColor: VybeTheme.sageTint,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  assistantCard: {
-    backgroundColor: VybeTheme.surface,
-    borderRadius: 18,
-    padding: 16,
+    backgroundColor: VybeColors.sageMist,
     borderWidth: 1,
-    borderColor: VybeTheme.border,
+    borderColor: VybeColors.sageBorder,
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: VybeSpacing.xs + 2,
+    paddingVertical: 3,
   },
-  assistantLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    color: VybeTheme.oliveAccent,
-    marginBottom: 6,
+  engineBadgeText: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 0.8,
+    color: VybeColors.atelierOlive,
   },
-  assistantHeaderRow: {
+  seasonFallbackNote: {
+    ...VybeTypeScale.caption,
+    lineHeight: 17,
+    color: VybeColors.slateInk,
+    marginTop: VybeSpacing.xs,
+  },
+  generateBtn: {
+    minHeight: 48,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: VybeSpacing.md,
+    paddingHorizontal: VybeSpacing.lg,
+  },
+  loadingBtnRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: VybeSpacing.xs,
+  },
+  generateBtnText: {
+    ...VybeTypeScale.button,
+    fontSize: 13.5,
+    color: VybeColors.white,
+  },
+  conciergeBanner: {
+    marginBottom: VybeSpacing.md,
+  },
+  conciergeTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: VybeSpacing.sm,
+  },
+  conciergeEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.4,
+    color: VybeColors.champagneSoft,
+  },
+  conciergeTitle: {
+    fontFamily: VybeFonts.serifBold,
+    fontSize: 26,
+    lineHeight: 30,
+    color: VybeColors.white,
+    marginTop: 2,
   },
   newChatBtn: {
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: VybeTheme.background,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 6,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
     borderWidth: 1,
-    borderColor: VybeTheme.border,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
   },
   newChatBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: VybeTheme.olivePrimary,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 11.5,
+    color: VybeColors.white,
+  },
+  conciergeHint: {
+    ...VybeTypeScale.bodySmall,
+    lineHeight: 19,
+    color: 'rgba(255, 255, 255, 0.78)',
+    marginTop: VybeSpacing.xs,
   },
   contextBadgesRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginBottom: 10,
+    marginTop: VybeSpacing.md,
   },
   contextBadge: {
-    backgroundColor: VybeTheme.sageTint,
+    paddingHorizontal: VybeSpacing.xs + 2,
     paddingVertical: 4,
-    paddingHorizontal: 9,
-    borderRadius: 8,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: 'rgba(243, 236, 225, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(243, 236, 225, 0.3)',
   },
   contextBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: VybeTheme.olivePrimary,
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 0.8,
+    color: VybeColors.champagneSoft,
   },
   contextBadgeWarn: {
-    backgroundColor: VybeTheme.dangerBg,
+    paddingHorizontal: VybeSpacing.xs + 2,
     paddingVertical: 4,
-    paddingHorizontal: 9,
-    borderRadius: 8,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: 'rgba(166, 38, 27, 0.28)',
+    borderWidth: 1,
+    borderColor: 'rgba(252, 235, 234, 0.35)',
   },
   contextBadgeWarnText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: VybeTheme.dangerText,
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 0.8,
+    color: '#FCEBEA',
+  },
+  threadCard: {
+    marginBottom: VybeSpacing.md,
+  },
+  threadScroll: {
+    maxHeight: 340,
   },
   threadContainer: {
-    marginTop: 12,
-    gap: 8,
+    gap: VybeSpacing.sm,
+    paddingBottom: VybeSpacing.xxs,
   },
   userMsgBubble: {
-    backgroundColor: VybeTheme.surface,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
-    borderRadius: 14,
-    padding: 12,
     alignSelf: 'flex-end',
-    maxWidth: '90%',
+    maxWidth: '88%',
+    backgroundColor: VybeColors.obsidian,
+    borderRadius: VybeRadii.md,
+    borderBottomRightRadius: 4,
+    paddingHorizontal: VybeSpacing.md,
+    paddingVertical: VybeSpacing.sm,
+  },
+  userMsgTag: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9,
+    letterSpacing: 1.2,
+    color: VybeColors.champagneSoft,
+    marginBottom: 3,
+  },
+  userMsgText: {
+    ...VybeTypeScale.bodySmall,
+    lineHeight: 20,
+    color: VybeColors.white,
+  },
+  assistantMsgBubble: {
+    alignSelf: 'flex-start',
+    width: '94%',
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.md,
+    borderBottomLeftRadius: 4,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    borderLeftWidth: 3,
+    borderLeftColor: VybeColors.champagneBronze,
+    paddingHorizontal: VybeSpacing.md,
+    paddingVertical: VybeSpacing.sm,
+  },
+  assistantMsgTag: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 1.1,
+    color: VybeColors.atelierOlive,
+    marginBottom: 4,
+  },
+  assistantMsgText: {
+    ...VybeTypeScale.body,
+    lineHeight: 21,
+    color: VybeColors.ink,
   },
   clarifyBox: {
-    marginBottom: 6,
+    marginTop: VybeSpacing.md,
+    paddingTop: VybeSpacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: VybeColors.hairline,
+    gap: VybeSpacing.xs,
   },
-  assistantHint: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: VybeTheme.muted,
-    marginBottom: 12,
+  clarifyEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    color: VybeColors.champagneBronze,
+  },
+  composerCard: {
+    marginBottom: VybeSpacing.md,
+  },
+  composerEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.3,
+    color: VybeColors.atelierOlive,
+    marginBottom: VybeSpacing.xs,
   },
   promptInput: {
-    borderWidth: 1,
-    borderColor: VybeTheme.inputBorder,
-    borderRadius: 12,
-    padding: 12,
     minHeight: 74,
-    fontSize: 14,
-    color: VybeTheme.ink,
-    backgroundColor: VybeTheme.background,
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.md,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingVertical: VybeSpacing.sm,
+    ...VybeTypeScale.body,
+    color: VybeColors.ink,
     textAlignVertical: 'top',
+    marginBottom: VybeSpacing.sm,
   },
   askBtn: {
-    backgroundColor: VybeTheme.olivePrimary,
-    borderRadius: 12,
-    paddingVertical: 14,
+    minHeight: 48,
+    backgroundColor: VybeColors.obsidian,
+    borderRadius: VybeRadii.pill,
     alignItems: 'center',
-    marginTop: 12,
+    justifyContent: 'center',
+    paddingHorizontal: VybeSpacing.lg,
   },
   askBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
+    ...VybeTypeScale.button,
+    fontSize: 13.5,
+    color: VybeColors.white,
   },
   presetHeader: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: VybeTheme.inkSecondary,
-    marginTop: 16,
-    marginBottom: 8,
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    letterSpacing: 1.2,
+    color: VybeColors.mutedStone,
+    marginTop: VybeSpacing.md,
+    marginBottom: VybeSpacing.xs,
   },
   presetList: {
-    gap: 8,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: VybeSpacing.xs,
   },
   presetPill: {
-    backgroundColor: VybeTheme.background,
+    backgroundColor: VybeColors.canvas,
     borderWidth: 1,
-    borderColor: VybeTheme.border,
-    borderRadius: 10,
-    padding: 10,
+    borderColor: VybeColors.inputBorder,
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 7,
   },
   presetText: {
+    ...VybeTypeScale.caption,
     fontSize: 12,
-    color: VybeTheme.inkSecondary,
+    color: VybeColors.ink,
   },
-  replyBubble: {
-    backgroundColor: VybeTheme.sageTint,
-    borderRadius: 16,
-    padding: 15,
-    marginBottom: 14,
+  inspectedWrap: {
+    marginTop: VybeSpacing.xxs,
   },
-  replyTag: {
+  altInspectBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: VybeColors.sageMist,
+    borderRadius: VybeRadii.md,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.xs,
+    marginBottom: VybeSpacing.sm,
+    gap: VybeSpacing.xs,
+  },
+  altInspectBannerText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.atelierOlive,
+    flex: 1,
+  },
+  altResetBtn: {
+    backgroundColor: VybeColors.white,
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
+  },
+  altResetBtnText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 11,
+    color: VybeColors.atelierOlive,
+  },
+  alternativesSection: {
+    marginTop: VybeSpacing.xxs,
+    marginBottom: VybeSpacing.md,
+  },
+  alternativesEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.3,
+    color: VybeColors.atelierOlive,
+  },
+  alternativesHint: {
+    ...VybeTypeScale.caption,
+    lineHeight: 17,
+    color: VybeColors.slateInk,
+    marginTop: 3,
+    marginBottom: VybeSpacing.sm,
+  },
+  altOptionCard: {
+    backgroundColor: VybeColors.white,
+    borderRadius: VybeRadii.lg,
+    padding: VybeSpacing.md,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    marginBottom: VybeSpacing.sm,
+  },
+  altOptionCardActive: {
+    borderColor: VybeColors.atelierOlive,
+    backgroundColor: VybeColors.sageMist,
+  },
+  altOptionTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: VybeSpacing.xs,
+  },
+  altOptionTitleWrap: {
+    flex: 1,
+  },
+  altOptionBadge: {
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    color: VybeColors.champagneBronze,
+  },
+  altOptionTitle: {
+    ...VybeTypeScale.lookTitle,
+    fontSize: 18,
+    lineHeight: 22,
+    color: VybeColors.ink,
+    marginTop: 1,
+  },
+  altScorePill: {
+    backgroundColor: VybeColors.obsidian,
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: VybeSpacing.xs + 2,
+    paddingVertical: 4,
+  },
+  altScoreText: {
+    ...VybeTypeScale.telemetry,
     fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.1,
-    color: VybeTheme.olivePrimary,
-    marginBottom: 5,
+    color: VybeColors.champagneSoft,
   },
-  replyText: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: VybeTheme.ink,
+  altThumbsRow: {
+    gap: VybeSpacing.xs,
+    paddingTop: VybeSpacing.sm,
+    paddingBottom: VybeSpacing.xxs,
+  },
+  altThumbWrap: {
+    width: 68,
+  },
+  altThumbFrame: {
+    width: 68,
+    aspectRatio: 3 / 4,
+    borderRadius: VybeRadii.sm,
+    overflow: 'hidden',
+    backgroundColor: VybeColors.linen,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    position: 'relative',
+  },
+  altThumbFallback: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  altThumbName: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 11,
+    color: VybeColors.ink,
+    marginTop: 4,
+  },
+  altFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: VybeSpacing.xs,
+    paddingTop: VybeSpacing.xs,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: VybeColors.hairline,
+  },
+  altMissingSection: {
+    marginTop: VybeSpacing.sm,
+    paddingTop: VybeSpacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: VybeColors.hairline,
+  },
+  altMissingEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    color: VybeColors.champagneBronze,
+    marginBottom: VybeSpacing.xxs,
+  },
+  altFooterMeta: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.slateInk,
+  },
+  altSelectLabel: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.atelierOlive,
+  },
+  emptyAssistantWrap: {
+    marginTop: VybeSpacing.sm,
+  },
+  savedItemWrap: {
+    marginBottom: VybeSpacing.sm,
   },
   removeSavedBtn: {
-    alignSelf: 'center',
-    marginTop: -6,
-    marginBottom: 18,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    minHeight: 44,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
+    borderWidth: 1,
+    borderColor: VybeColors.inputBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: -VybeSpacing.xs,
+    marginBottom: VybeSpacing.md,
   },
   removeSavedText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: VybeTheme.dangerText,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    backgroundColor: VybeTheme.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 20,
-    maxHeight: '85%',
-  },
-  modalTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: VybeTheme.ink,
-  },
-  closeText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: VybeTheme.oliveAccent,
-  },
-  modalSub: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: VybeTheme.muted,
-    marginBottom: 14,
-  },
-  photoAttachBtn: {
-    backgroundColor: VybeTheme.sageTint,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  photoAttachText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: VybeTheme.olivePrimary,
-  },
-  checkPhotoPreview: {
-    width: '100%',
-    height: 180,
-    borderRadius: 12,
-    marginBottom: 8,
-  },
-  photoFallbackNotice: {
-    backgroundColor: VybeTheme.warningBg,
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 12,
-  },
-  photoFallbackBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: VybeTheme.warningText,
-    marginBottom: 2,
-  },
-  photoFallbackSubText: {
-    fontSize: 11,
-    lineHeight: 16,
-    color: VybeTheme.warningText,
-  },
-  evalSourceBadge: {
-    alignSelf: 'flex-start',
-    paddingVertical: 4,
-    paddingHorizontal: 9,
-    borderRadius: 8,
-    marginBottom: 8,
-  },
-  evalSourceBadgeMeta: {
-    backgroundColor: VybeTheme.sageTint,
-  },
-  evalSourceBadgeWarn: {
-    backgroundColor: VybeTheme.warningBg,
-  },
-  evalSourceBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  evalSourceBadgeMetaText: {
-    color: VybeTheme.olivePrimary,
-  },
-  evalSourceBadgeWarnText: {
-    color: VybeTheme.warningText,
-  },
-  limitationsBox: {
-    backgroundColor: VybeTheme.surface,
-    borderRadius: 10,
-    padding: 8,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
-  },
-  limitationText: {
-    fontSize: 11,
-    lineHeight: 16,
-    color: VybeTheme.inkSecondary,
-  },
-  notesField: {
-    borderWidth: 1,
-    borderColor: VybeTheme.inputBorder,
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 14,
-    color: VybeTheme.ink,
-    backgroundColor: VybeTheme.background,
-  },
-  evalBox: {
-    marginTop: 16,
-    backgroundColor: VybeTheme.background,
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
-  },
-  evalScore: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: VybeTheme.olivePrimary,
-  },
-  evalNotice: {
-    fontSize: 11,
-    color: VybeTheme.muted,
-    marginTop: 4,
-    marginBottom: 12,
-  },
-  evalArea: {
-    marginBottom: 10,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: VybeTheme.border,
-  },
-  evalAreaTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: VybeTheme.ink,
-  },
-  evalAreaText: {
-    fontSize: 13,
-    color: VybeTheme.inkSecondary,
-    marginTop: 2,
-  },
-  evalSuggestion: {
-    fontSize: 12,
-    color: VybeTheme.oliveAccent,
-    marginTop: 3,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12.5,
+    color: VybeColors.error,
   },
 });
-

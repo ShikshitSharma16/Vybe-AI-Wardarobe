@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Garment from '../models/Garment.js';
 import Outfit from '../models/Outfit.js';
+import UserProfile from '../models/UserProfile.js';
 import { buildUserFilter } from '../middleware/userContext.js';
 import {
   SUPPORTED_OCCASIONS,
@@ -16,6 +17,7 @@ import {
 } from '../services/personalizationService.js';
 import { enrichMissingItemsWithShoppingGuidance } from '../services/shoppingService.js';
 import { evaluateOutfitStyling } from '../services/outfitFeedbackService.js';
+import { parseStrictBooleanFlag } from '../services/visionStylingService.js';
 
 export const recommendOutfits = async (req, res) => {
   try {
@@ -137,18 +139,24 @@ export const saveOutfit = async (req, res) => {
       }))
       .filter((item) => item.garment);
 
+    const normalizedMissingInput = Array.isArray(missingItems)
+      ? missingItems
+          .filter((m) => m && m.slot && m.label)
+          .map((m) => ({
+            slot: m.slot,
+            label: m.label,
+            reason: m.reason || '',
+            priority: m.priority || 'recommended',
+          }))
+      : [];
+
     const outfit = await Outfit.create({
       userId: req.userId,
       title: title?.trim() || `${occasion} Outfit`,
       occasion,
       items: formattedItems,
       garmentIds: resolvedGarmentIds,
-      missingItems: missingItems.map((m) => ({
-        slot: m.slot,
-        label: m.label,
-        reason: m.reason,
-        priority: m.priority || 'recommended',
-      })),
+      missingItems: normalizedMissingInput,
       explanation,
       score,
       source,
@@ -187,12 +195,89 @@ export const saveOutfit = async (req, res) => {
   }
 };
 
+const readSavedOutfitsProfile = async (userId) => {
+  try {
+    const query = UserProfile.findOne({ userId });
+    if (!query) return null;
+    const doc =
+      typeof query.lean === 'function' ? await query.lean() : await query;
+    if (!doc) return null;
+    return typeof doc.toObject === 'function' ? doc.toObject() : doc;
+  } catch {
+    return null;
+  }
+};
+
 export const getSavedOutfits = async (req, res) => {
   try {
-    const outfits = await Outfit.find({ userId: req.userId })
+    const rawOutfits = await Outfit.find({ userId: req.userId })
       .sort({ createdAt: -1 })
       .populate('items.garment')
       .populate('garmentIds');
+
+    const plainOutfits = (Array.isArray(rawOutfits) ? rawOutfits : []).map(
+      (doc) => (doc && typeof doc.toObject === 'function' ? doc.toObject() : { ...doc })
+    );
+
+    const hasAnyMissingItems = plainOutfits.some(
+      (outfit) =>
+        Array.isArray(outfit?.missingItems) &&
+        outfit.missingItems.some((m) => m && m.slot && m.label)
+    );
+
+    const profile = hasAnyMissingItems
+      ? await readSavedOutfitsProfile(req.userId)
+      : null;
+
+    const outfits = await Promise.all(
+      plainOutfits.map(async (outfit) => {
+        const storedMissing = Array.isArray(outfit?.missingItems)
+          ? outfit.missingItems
+              .filter((m) => m && m.slot && m.label)
+              .map((m) => ({
+                slot: m.slot,
+                label: m.label,
+                reason: m.reason || '',
+                priority: m.priority || 'recommended',
+              }))
+          : [];
+
+        if (storedMissing.length === 0) {
+          return {
+            ...outfit,
+            missingItems: [],
+          };
+        }
+
+        const itemColors = (Array.isArray(outfit.items) ? outfit.items : [])
+          .map((i) => i?.garment?.color)
+          .filter(Boolean);
+        const garmentColors =
+          itemColors.length > 0
+            ? itemColors
+            : (Array.isArray(outfit.garmentIds) ? outfit.garmentIds : [])
+                .map((g) => g?.color)
+                .filter(Boolean);
+
+        // Restore budget-aware guidance and verified search links on read without live catalog requests
+        const restoredMissingItems = await enrichMissingItemsWithShoppingGuidance(
+          storedMissing,
+          {
+            occasion: outfit.occasion || 'Casual',
+            budgetPreference: profile?.budgetPreference || '2000-5000',
+            overallBudgetInr: profile?.overallBudgetInr ?? null,
+            categoryBudgetsInr: profile?.categoryBudgetsInr ?? null,
+            pairedColors: garmentColors,
+            catalogFetcher: null,
+          }
+        );
+
+        return {
+          ...outfit,
+          missingItems: restoredMissingItems,
+        };
+      })
+    );
 
     res.json({
       success: true,
@@ -363,8 +448,14 @@ export const submitOutfitFeedback = async (req, res) => {
 
 export const checkOutfitStyling = async (req, res) => {
   try {
-    const occasion = req.body?.occasion || 'Casual';
-    const notes = req.body?.notes || '';
+    const occasion = String(req.body?.occasion || 'Casual').trim() || 'Casual';
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes : '';
+    const photoConsentGranted = parseStrictBooleanFlag(
+      req.body?.photoConsentGranted
+    );
+    const nonPersonalImageConfirmed = parseStrictBooleanFlag(
+      req.body?.nonPersonalImageConfirmed
+    );
     let garmentIds = [];
 
     if (req.body?.garmentIds) {
@@ -372,7 +463,8 @@ export const checkOutfitStyling = async (req, res) => {
         garmentIds = req.body.garmentIds;
       } else if (typeof req.body.garmentIds === 'string') {
         try {
-          garmentIds = JSON.parse(req.body.garmentIds);
+          const parsed = JSON.parse(req.body.garmentIds);
+          garmentIds = Array.isArray(parsed) ? parsed : [];
         } catch {
           garmentIds = req.body.garmentIds
             .split(',')
@@ -393,10 +485,15 @@ export const checkOutfitStyling = async (req, res) => {
           }).lean()
         : [];
 
-    const evaluation = evaluateOutfitStyling({
+    const evaluation = await evaluateOutfitStyling({
+      userId: req.userId,
       garments,
       occasion,
       hasPhoto: Boolean(req.file),
+      photoBuffer: req.file?.buffer || null,
+      photoMimeType: req.file?.mimetype || null,
+      photoConsentGranted,
+      nonPersonalImageConfirmed,
       notes,
     });
 
@@ -404,8 +501,11 @@ export const checkOutfitStyling = async (req, res) => {
       success: true,
       evaluation,
     });
-  } catch (error) {
-    console.error('Outfit style check error:', error);
+  } catch {
+    console.warn('[vybe:style-check]', {
+      operation: 'checkOutfitStyling',
+      code: 'STYLE_CHECK_INTERNAL_ERROR',
+    });
     res.status(500).json({
       success: false,
       message: 'Unable to analyze outfit styling',

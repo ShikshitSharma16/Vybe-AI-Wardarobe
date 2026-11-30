@@ -46,6 +46,7 @@ export interface CatalogProduct {
   priceAvailable: boolean;
   currency: string;
   rating?: number | null;
+  reviews?: number | null;
   imageUrl?: string | null;
   retailer: string;
   productUrl: string;
@@ -53,6 +54,8 @@ export interface CatalogProduct {
   isDirectProductLink: boolean;
   budgetMatch: string;
   exceedsBudgetByInr: number;
+  relevanceScore?: number;
+  retailerPriority?: number;
 }
 
 export interface ShoppingSearchLink {
@@ -67,6 +70,8 @@ export interface ShoppingSearchLink {
 export interface CatalogIntegrationResult {
   integrationStatus: 'configured' | 'not_configured' | 'unavailable';
   provider: string | null;
+  cacheHit?: boolean;
+  errorCode?: string;
   slot: string;
   occasion: string;
   budgetTier: string;
@@ -77,6 +82,27 @@ export interface CatalogIntegrationResult {
   aboveBudgetAlternatives?: CatalogProduct[];
   unavailableProducts?: CatalogProduct[];
   searchLinks?: ShoppingSearchLink[];
+}
+
+export interface ShoppingProductsRequest {
+  slot: string;
+  label?: string;
+  occasion?: string;
+  pairedColors?: string[];
+}
+
+export interface ShoppingProductsResponse {
+  success: boolean;
+  slot: string;
+  label: string;
+  occasion: string;
+  budgetLabel: string;
+  effectiveBudget: EffectiveBudgetInfo;
+  buyingTip: string;
+  catalogIntegration: CatalogIntegrationResult;
+  code?: string;
+  message?: string;
+  retryAfterSeconds?: number;
 }
 
 export interface MissingLookItem {
@@ -183,6 +209,8 @@ export interface CategoryPrediction {
 export interface AssistantResponse {
   success: boolean;
   mode: string;
+  aiMode?: 'llm-grounded' | 'deterministic-fallback' | 'deterministic';
+  llmModel?: string | null;
   engineMode?: string;
   clarificationRequired?: boolean;
   clarificationOptions?: string[];
@@ -225,6 +253,7 @@ export interface StylingConversationState {
     avoidColors?: string[];
     requiredCategories?: string[];
     requiredGarmentIds?: string[];
+    excludedGarmentIds?: string[];
     excludedCombinationKeys?: string[];
     formalityShift?: 'up' | 'down' | null;
   };
@@ -237,15 +266,27 @@ export interface ConversationTurnResponse extends AssistantResponse {
   constraintNotices?: string[];
 }
 
+export type StyleCheckAnalysisSource =
+  | 'vision-review'
+  | 'metadata-review'
+  | 'metadata-fallback-review';
+
 export interface StyleCheckEvaluation {
   mode: string;
-  analysisSource?: string;
+  analysisSource?: StyleCheckAnalysisSource | string;
   analysisLabel?: string;
   photoSupplied?: boolean;
   visualAnalysisPerformed?: boolean;
+  consentGranted?: boolean;
+  nonPersonalImageConfirmed?: boolean;
+  provider?: string | null;
+  model?: string | null;
   analyzedInputs?: string[];
   metadataSourceNotice?: string;
   limitations?: string[];
+  strengths?: string[];
+  improvements?: string[];
+  unobservableDetails?: string[];
   responsibleEvaluationNotice: string;
   occasion: string;
   stylingScore: number;

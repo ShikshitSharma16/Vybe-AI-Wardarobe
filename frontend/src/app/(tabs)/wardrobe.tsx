@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -12,10 +12,20 @@ import {
 
 import { AppIcon } from '@/components/vybe/AppIcon';
 import { ChipSelector } from '@/components/vybe/ChipSelector';
+import { EditorialHeader } from '@/components/vybe/EditorialHeader';
 import { EmptyStateCard } from '@/components/vybe/EmptyStateCard';
 import { GarmentCard } from '@/components/vybe/GarmentCard';
+import { ScreenContainer } from '@/components/vybe/ScreenContainer';
 import { StatusBanner } from '@/components/vybe/StatusBanner';
-import { VybeTheme, WARDROBE_CATEGORIES } from '@/constants/vybe';
+import {
+  VybeColors,
+  VybeFonts,
+  VybeLayout,
+  VybeRadii,
+  VybeSpacing,
+  VybeTypeScale,
+  WARDROBE_CATEGORIES,
+} from '@/constants/vybe';
 import { vybeApi } from '@/services/vybeApi';
 import { Garment } from '@/types/vybe';
 
@@ -26,6 +36,7 @@ export default function WardrobeScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const listRef = useRef<FlatList<Garment> | null>(null);
 
   const loadWardrobe = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -80,71 +91,103 @@ export default function WardrobeScreen() {
     });
   }, [garments, selectedCategory, searchQuery]);
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.topSection}>
-        <View style={styles.titleRow}>
-          <View>
-            <Text style={styles.eyebrow}>DIGITAL CLOSET</Text>
-            <Text style={styles.title}>My Wardrobe</Text>
-          </View>
-          <Pressable
-            style={styles.addChip}
-            onPress={() => router.push('/(tabs)/add')}
-          >
-            <AppIcon
-              name={{ ios: 'plus', android: 'add', web: 'add' }}
-              size={16}
-              color="#FFFFFF"
-              fallback="+"
-            />
-            <Text style={styles.addChipText}>Add</Text>
-          </Pressable>
-        </View>
+  const hasActiveFilter =
+    selectedCategory !== 'All' || searchQuery.trim().length > 0;
 
+  return (
+    <ScreenContainer scrollable={false} edges={['top']} style={styles.screenWrap}>
+      <View style={styles.topHeaderSection}>
+        <EditorialHeader
+          eyebrow={`DIGITAL ARCHIVE · ${garments.length} ${
+            garments.length === 1 ? 'PIECE' : 'PIECES'
+          }`}
+          title="My Wardrobe"
+          rightSlot={
+            <Pressable
+              style={({ pressed }) => [
+                styles.addButton,
+                pressed && styles.pressed,
+              ]}
+              onPress={() => router.push('/(tabs)/add')}
+              accessibilityRole="button"
+              accessibilityLabel="Add Clothing"
+            >
+              <AppIcon name="add" size={18} color={VybeColors.canvas} />
+              <Text style={styles.addButtonText}>Add Piece</Text>
+            </Pressable>
+          }
+        />
+
+        {/* Hairline Search Input */}
         <View style={styles.searchBar}>
-          <AppIcon
-            name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-            size={18}
-            color={VybeTheme.muted}
-            fallback="🔍"
-          />
+          <AppIcon name="search" size={17} color={VybeColors.mutedStone} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search by name, color, brand, style..."
-            placeholderTextColor={VybeTheme.mutedLight}
+            placeholder="Search pieces, colors, labels..."
+            placeholderTextColor={VybeColors.mutedStone}
             value={searchQuery}
             onChangeText={setSearchQuery}
+            returnKeyType="search"
+            accessibilityLabel="Search wardrobe"
           />
           {searchQuery.length > 0 ? (
-            <Pressable onPress={() => setSearchQuery('')}>
-              <AppIcon
-                name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                size={16}
-                color={VybeTheme.muted}
-                fallback="✕"
-              />
+            <Pressable
+              onPress={() => setSearchQuery('')}
+              style={styles.clearSearchBtn}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <AppIcon name="close" size={16} color={VybeColors.slateInk} />
             </Pressable>
           ) : null}
         </View>
 
+        {/* Minimal Editorial Underline Category Rail */}
         <ChipSelector
           options={categoryFilters}
           selected={selectedCategory}
-          onSelect={setSelectedCategory}
+          onSelect={(cat) => {
+            setSelectedCategory(cat);
+            listRef.current?.scrollToOffset({ offset: 0, animated: false });
+          }}
           scrollable
+          variant="underline"
         />
+
+        {hasActiveFilter ? (
+          <View style={styles.filterStatusRow}>
+            <Text style={styles.filterStatusText}>
+              {filteredGarments.length} MATCHING{' '}
+              {selectedCategory !== 'All'
+                ? selectedCategory.toUpperCase()
+                : 'ITEMS'}
+            </Text>
+            <Pressable
+              onPress={() => {
+                setSelectedCategory('All');
+                setSearchQuery('');
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Reset wardrobe filters"
+            >
+              <Text style={styles.resetLink}>Reset</Text>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
 
-      <View style={styles.listWrapper}>
+      <View style={styles.gridArea}>
         <StatusBanner
           loading={loading && garments.length === 0}
-          loadingText="Loading wardrobe items..."
+          loadingText="Curating wardrobe archive..."
           error={error}
           onRetry={() => loadWardrobe()}
         />
 
         <FlatList
+          ref={listRef}
           data={filteredGarments}
           keyExtractor={(item) => item._id}
           numColumns={2}
@@ -155,7 +198,7 @@ export default function WardrobeScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => loadWardrobe(true)}
-              tintColor={VybeTheme.olivePrimary}
+              tintColor={VybeColors.champagneBronze}
             />
           }
           renderItem={({ item }) => (
@@ -175,16 +218,18 @@ export default function WardrobeScreen() {
             !loading && !error ? (
               garments.length === 0 ? (
                 <EmptyStateCard
-                  title="Your wardrobe is empty"
-                  description="Upload photos of your shirts, trousers, shoes, and layers to unlock smart outfit combinations."
-                  actionLabel="Add First Item"
+                  icon="hanger"
+                  title="Your archive is empty"
+                  description="Upload crisp garment photos to unlock occasion-aware outfit curation and visual lookbooks."
+                  actionLabel="Add Clothing"
                   onAction={() => router.push('/(tabs)/add')}
                 />
               ) : (
                 <EmptyStateCard
-                  title="No matching items"
-                  description="Try clearing your search or switching to another category filter."
-                  actionLabel="Show All Clothes"
+                  icon="search"
+                  title="No matching pieces"
+                  description="Clear your search keyword or switch category filters to browse the rest of your wardrobe."
+                  actionLabel="Show All Pieces"
                   onAction={() => {
                     setSelectedCategory('All');
                     setSearchQuery('');
@@ -195,84 +240,88 @@ export default function WardrobeScreen() {
           }
         />
       </View>
-    </View>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screenWrap: {
     flex: 1,
-    backgroundColor: VybeTheme.background,
-    paddingTop: 54,
   },
-  topSection: {
-    paddingHorizontal: 20,
-    gap: 12,
-    paddingBottom: 10,
+  topHeaderSection: {
+    gap: VybeSpacing.sm,
+    marginBottom: VybeSpacing.sm,
   },
-  titleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  pressed: {
+    opacity: 0.84,
   },
-  eyebrow: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.5,
-    color: VybeTheme.oliveAccent,
-  },
-  title: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: VybeTheme.ink,
-    marginTop: 2,
-  },
-  addChip: {
+  addButton: {
+    minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: VybeTheme.olivePrimary,
+    gap: 6,
+    backgroundColor: VybeColors.obsidian,
     paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 12,
+    borderRadius: VybeRadii.pill,
   },
-  addChipText: {
-    color: '#FFFFFF',
+  addButtonText: {
+    ...VybeTypeScale.button,
     fontSize: 13,
-    fontWeight: '700',
+    color: VybeColors.canvas,
   },
   searchBar: {
+    height: VybeLayout.inputHeight,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: VybeTheme.surface,
+    gap: VybeSpacing.xs,
+    backgroundColor: VybeColors.white,
     borderWidth: 1,
-    borderColor: VybeTheme.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderColor: VybeColors.hairline,
+    borderRadius: VybeRadii.md,
+    paddingHorizontal: VybeSpacing.sm,
   },
   searchInput: {
     flex: 1,
+    fontFamily: VybeFonts.sansRegular,
     fontSize: 14,
-    color: VybeTheme.ink,
+    color: VybeColors.ink,
     padding: 0,
   },
-  listWrapper: {
+  clearSearchBtn: {
+    minWidth: VybeLayout.touchTargetMin,
+    minHeight: VybeLayout.touchTargetMin,
+    marginRight: -10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 2,
+  },
+  filterStatusText: {
+    ...VybeTypeScale.telemetry,
+    fontSize: 10,
+    color: VybeColors.mutedStone,
+  },
+  resetLink: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.champagneBronze,
+  },
+  gridArea: {
     flex: 1,
-    paddingHorizontal: 20,
   },
   gridContent: {
-    paddingTop: 6,
-    paddingBottom: 28,
+    paddingTop: VybeSpacing.xs,
+    paddingBottom: VybeSpacing.xl,
   },
   gridRow: {
-    gap: 12,
-    marginBottom: 12,
+    justifyContent: 'space-between',
+    marginBottom: VybeSpacing.md,
   },
   gridItem: {
-    flex: 1,
-    maxWidth: '48.5%',
+    width: '48%',
   },
 });
-

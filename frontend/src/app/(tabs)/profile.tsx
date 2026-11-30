@@ -3,8 +3,9 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -14,19 +15,28 @@ import {
 
 import { AppIcon } from '@/components/vybe/AppIcon';
 import { ChipSelector } from '@/components/vybe/ChipSelector';
+import { EditorialHeader } from '@/components/vybe/EditorialHeader';
+import { ScreenContainer } from '@/components/vybe/ScreenContainer';
+import { SectionCard } from '@/components/vybe/SectionCard';
 import { StatusBanner } from '@/components/vybe/StatusBanner';
+import { ToastBanner } from '@/components/vybe/ToastBanner';
 import {
   BUDGET_OPTIONS,
   COMMON_COLORS,
   OCCASIONS,
   STYLES,
-  VybeTheme,
+  VybeColors,
+  VybeFonts,
+  VybeRadii,
+  VybeSpacing,
+  VybeTypeScale,
 } from '@/constants/vybe';
 import { vybeApi } from '@/services/vybeApi';
 import {
   BudgetPreference,
   PreferredSeason,
   UserProfile,
+  WardrobeStats,
 } from '@/types/vybe';
 import {
   TODAY_SEASONS,
@@ -58,8 +68,19 @@ const parseOptionalInrInput = (raw: string): number | null | 'invalid' => {
   return Math.round(parsed);
 };
 
+const getInitials = (displayName: string) => {
+  const parts = displayName
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'VY';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+};
+
 export default function ProfileScreen() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [stats, setStats] = useState<WardrobeStats | null>(null);
   const [name, setName] = useState('');
   const [stylePreferences, setStylePreferences] = useState<string[]>([]);
   const [favoriteColors, setFavoriteColors] = useState<string[]>([]);
@@ -113,8 +134,14 @@ export default function ProfileScreen() {
     setError(null);
     setSaveStatus(null);
     try {
-      const res = await vybeApi.getProfile();
-      hydrateState(res.profile);
+      const [profileRes, statsRes] = await Promise.all([
+        vybeApi.getProfile(),
+        vybeApi.getWardrobeStats().catch(() => null),
+      ]);
+      hydrateState(profileRes.profile);
+      if (statsRes?.stats) {
+        setStats(statsRes.stats);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load profile.');
     } finally {
@@ -222,53 +249,106 @@ export default function ProfileScreen() {
   const rejectedColorsCount = Object.keys(
     profile?.learnedSignals?.rejectedColors || {}
   ).length;
+  const displayTitle = name.trim() || profile?.name || 'VYBE Stylist';
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
+    <KeyboardAvoidingView
+      style={styles.flexOne}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <Text style={styles.eyebrow}>PERSONALIZATION ENGINE</Text>
-      <Text style={styles.title}>Profile &amp; Preferences</Text>
+      <ScreenContainer edges={['top']} contentContainerStyle={styles.scrollContent}>
+      <EditorialHeader
+        eyebrow="PERSONALIZATION ENGINE"
+        title="Style Dossier"
+        subtitle="Calibrate your aesthetic register, color tolerances, INR shopping ceilings, and adaptive styling signals."
+        showDivider={false}
+      />
 
       <StatusBanner
         loading={loading && !profile}
-        loadingText="Loading preferences..."
+        loadingText="Loading style dossier..."
         error={error}
         onRetry={loadProfile}
       />
 
-      {/* Quick link to Outfit History */}
+      {/* Masthead Identity Card */}
+      <SectionCard variant="obsidian" padding={VybeSpacing.lg} style={styles.mastheadCard}>
+        <View style={styles.mastheadRow}>
+          <View style={styles.avatarRing}>
+            <Text style={styles.avatarInitials}>{getInitials(displayTitle)}</Text>
+          </View>
+          <View style={styles.mastheadMeta}>
+            <Text style={styles.mastheadName} numberOfLines={1}>
+              {displayTitle}
+            </Text>
+            <View style={styles.statusRow}>
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor: personalizationEnabled
+                      ? VybeColors.champagneSoft
+                      : 'rgba(255, 255, 255, 0.36)',
+                  },
+                ]}
+              />
+              <Text style={styles.statusText}>
+                {personalizationEnabled
+                  ? 'PERSONALIZED AI ACTIVE'
+                  : 'PERSONALIZED AI PAUSED'}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {stats ? (
+          <View style={styles.statsStrip}>
+            <View style={styles.statCell}>
+              <Text style={styles.statValue}>{stats.totalItems}</Text>
+              <Text style={styles.statLabel}>PIECES</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statCell}>
+              <Text style={styles.statValue}>{stats.wearEventsCount}</Text>
+              <Text style={styles.statLabel}>LOGGED LOOKS</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statCell}>
+              <Text style={styles.statValue}>{stats.savedOutfitsCount}</Text>
+              <Text style={styles.statLabel}>SAVED LOOKS</Text>
+            </View>
+          </View>
+        ) : null}
+      </SectionCard>
+
+      {/* Quick link to Outfit History / Wear Ledger */}
       <Pressable
-        style={styles.historyBanner}
+        style={({ pressed }) => [
+          styles.historyBanner,
+          pressed && styles.historyBannerPressed,
+        ]}
         onPress={() => router.push('/history')}
+        accessibilityRole="button"
+        accessibilityLabel="Open outfit history and rotation insights"
       >
         <View style={styles.historyIcon}>
-          <AppIcon
-            name={{ ios: 'clock.fill', android: 'history', web: 'history' }}
-            size={20}
-            color={VybeTheme.olivePrimary}
-            fallback="◷"
-          />
+          <AppIcon name="history" size={20} color={VybeColors.atelierOlive} />
         </View>
-        <View style={{ flex: 1 }}>
+        <View style={styles.historyCopy}>
+          <Text style={styles.historyEyebrow}>WEAR LEDGER</Text>
           <Text style={styles.historyTitle}>Outfit History &amp; Insights</Text>
           <Text style={styles.historySub}>
-            View worn combinations, dates, and rotation analytics
+            Review worn ensembles, timestamps, and rotation analytics
           </Text>
         </View>
-        <AppIcon
-          name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-          size={18}
-          color={VybeTheme.muted}
-          fallback="›"
-        />
+        <AppIcon name="chevron_right" size={18} color={VybeColors.slateInk} />
       </Pressable>
 
-      {/* Profile Form */}
-      <View style={styles.card}>
-        <Text style={styles.label}>Display Name</Text>
+      {/* Section 01: Identity & Styling Engine */}
+      <SectionCard variant="elevated" padding={VybeSpacing.lg} style={styles.sectionCard}>
+        <Text style={styles.sectionIndex}>01 · IDENTITY &amp; ENGINE</Text>
+
+        <Text style={styles.fieldLabel}>DISPLAY NAME</Text>
         <TextInput
           style={styles.input}
           value={name}
@@ -277,14 +357,15 @@ export default function ProfileScreen() {
             setName(text);
           }}
           placeholder="Your name"
-          placeholderTextColor={VybeTheme.mutedLight}
+          placeholderTextColor={VybeColors.mutedStone}
+          accessibilityLabel="Display name"
         />
 
         <View style={styles.switchRow}>
-          <View style={{ flex: 1, paddingRight: 12 }}>
-            <Text style={styles.label}>Personalized Styling</Text>
+          <View style={styles.switchCopy}>
+            <Text style={styles.switchTitle}>Personalized Styling</Text>
             <Text style={styles.helper}>
-              Adjust outfit ranking based on your favorite colors, styles, and
+              Adjust outfit ranking using your favorite colors, styles, and past
               feedback.
             </Text>
           </View>
@@ -295,14 +376,20 @@ export default function ProfileScreen() {
               setPersonalizationEnabled(value);
             }}
             trackColor={{
-              false: VybeTheme.inputBorder,
-              true: VybeTheme.oliveAccent,
+              false: VybeColors.inputBorder,
+              true: VybeColors.atelierOlive,
             }}
-            thumbColor="#FFFFFF"
+            thumbColor={VybeColors.white}
+            accessibilityLabel="Toggle personalized styling"
           />
         </View>
+      </SectionCard>
 
-        <Text style={styles.label}>Style Preferences</Text>
+      {/* Section 02: Style, Occasion & Season */}
+      <SectionCard variant="elevated" padding={VybeSpacing.lg} style={styles.sectionCard}>
+        <Text style={styles.sectionIndex}>02 · AESTHETIC &amp; SEASONALITY</Text>
+
+        <Text style={styles.fieldLabel}>STYLE PREFERENCES</Text>
         <ChipSelector
           options={STYLES}
           selected={stylePreferences}
@@ -312,7 +399,35 @@ export default function ProfileScreen() {
           }}
         />
 
-        <Text style={styles.label}>Favorite Colors</Text>
+        <Text style={styles.fieldLabel}>PREFERRED OCCASIONS</Text>
+        <ChipSelector
+          options={OCCASIONS}
+          selected={preferredOccasions}
+          onSelect={(val) => {
+            setSaveStatus(null);
+            setPreferredOccasions((prev) => toggleSelection(prev, val));
+          }}
+        />
+
+        <Text style={styles.fieldLabel}>PREFERRED DEFAULT SEASON</Text>
+        <Text style={styles.sectionHelper}>
+          Initializes Today&apos;s Pick on Home and Season Context in Outfits Studio.
+        </Text>
+        <ChipSelector
+          options={TODAY_SEASONS}
+          selected={preferredSeason}
+          onSelect={(val) => {
+            setSaveStatus(null);
+            setPreferredSeason(resolveInitialTodaySeason(val));
+          }}
+        />
+      </SectionCard>
+
+      {/* Section 03: Palette Boundaries */}
+      <SectionCard variant="elevated" padding={VybeSpacing.lg} style={styles.sectionCard}>
+        <Text style={styles.sectionIndex}>03 · PALETTE BOUNDARIES</Text>
+
+        <Text style={styles.fieldLabel}>FAVORITE COLORS</Text>
         <ChipSelector
           options={COMMON_COLORS}
           selected={favoriteColors}
@@ -322,7 +437,7 @@ export default function ProfileScreen() {
           }}
         />
 
-        <Text style={styles.label}>Colors I Prefer to Avoid</Text>
+        <Text style={styles.fieldLabel}>COLORS I PREFER TO AVOID</Text>
         <Text style={styles.sectionHelper}>
           Outfits containing these colors receive a personalization penalty
           {personalizationEnabled
@@ -342,31 +457,13 @@ export default function ProfileScreen() {
             ? `Avoiding: ${dislikedColors.join(', ')}`
             : 'No colors currently avoided.'}
         </Text>
+      </SectionCard>
 
-        <Text style={styles.label}>Preferred Occasions</Text>
-        <ChipSelector
-          options={OCCASIONS}
-          selected={preferredOccasions}
-          onSelect={(val) => {
-            setSaveStatus(null);
-            setPreferredOccasions((prev) => toggleSelection(prev, val));
-          }}
-        />
+      {/* Section 04: INR Shopping Budget Ceilings */}
+      <SectionCard variant="elevated" padding={VybeSpacing.lg} style={styles.sectionCard}>
+        <Text style={styles.sectionIndex}>04 · SHOPPING BUDGET CEILINGS</Text>
 
-        <Text style={styles.label}>Preferred Default Season</Text>
-        <Text style={styles.sectionHelper}>
-          Initializes Today&apos;s Pick on the Home screen when the app opens.
-        </Text>
-        <ChipSelector
-          options={TODAY_SEASONS}
-          selected={preferredSeason}
-          onSelect={(val) => {
-            setSaveStatus(null);
-            setPreferredSeason(resolveInitialTodaySeason(val));
-          }}
-        />
-
-        <Text style={styles.label}>Shopping Budget Range</Text>
+        <Text style={styles.fieldLabel}>SHOPPING BUDGET RANGE</Text>
         <View style={styles.budgetGrid}>
           {BUDGET_OPTIONS.map((option) => {
             const active = budgetPreference === option.value;
@@ -378,6 +475,8 @@ export default function ProfileScreen() {
                   setSaveStatus(null);
                   setBudgetPreference(option.value);
                 }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
               >
                 <Text
                   style={[
@@ -392,7 +491,9 @@ export default function ProfileScreen() {
           })}
         </View>
 
-        <Text style={styles.label}>Custom Overall Max Budget (₹ INR, optional)</Text>
+        <Text style={styles.fieldLabel}>
+          CUSTOM OVERALL MAX BUDGET (₹ INR, OPTIONAL)
+        </Text>
         <Text style={styles.sectionHelper}>
           Overrides the preset tier when set (leave blank to use tier above).
         </Text>
@@ -404,11 +505,14 @@ export default function ProfileScreen() {
             setOverallBudgetText(text);
           }}
           placeholder="e.g. 3500"
-          placeholderTextColor={VybeTheme.mutedLight}
+          placeholderTextColor={VybeColors.mutedStone}
           keyboardType="numeric"
+          accessibilityLabel="Custom overall max budget in INR"
         />
 
-        <Text style={styles.label}>Per-Category Max Budgets (₹ INR, optional)</Text>
+        <Text style={styles.fieldLabel}>
+          PER-CATEGORY MAX BUDGETS (₹ INR, OPTIONAL)
+        </Text>
         <Text style={styles.sectionHelper}>
           Set tighter INR limits for specific missing categories (overrides overall budget).
         </Text>
@@ -427,322 +531,456 @@ export default function ProfileScreen() {
                   }));
                 }}
                 placeholder="₹ Any"
-                placeholderTextColor={VybeTheme.mutedLight}
+                placeholderTextColor={VybeColors.mutedStone}
                 keyboardType="numeric"
+                accessibilityLabel={`${slot.label} max budget in INR`}
               />
             </View>
           ))}
         </View>
+      </SectionCard>
 
-        {saveStatus ? (
-          <View
-            style={[
-              styles.saveFeedbackBox,
-              saveStatus.type === 'success'
-                ? styles.saveFeedbackSuccess
-                : styles.saveFeedbackError,
-            ]}
-          >
-            <Text
-              style={[
-                styles.saveFeedbackText,
-                saveStatus.type === 'success'
-                  ? styles.saveFeedbackTextSuccess
-                  : styles.saveFeedbackTextError,
-              ]}
+      {/* Inline Save Status + Save Action */}
+      {saveStatus ? (
+        <View style={styles.statusBannerWrap}>
+          <ToastBanner
+            variant={saveStatus.type === 'success' ? 'success' : 'error'}
+            title={
+              saveStatus.type === 'success' ? 'Dossier Updated' : 'Could Not Save'
+            }
+            message={saveStatus.message}
+            onDismiss={() => setSaveStatus(null)}
+          />
+          {saveStatus.type === 'error' && profile ? (
+            <Pressable
+              style={styles.revertBtn}
+              onPress={() => {
+                hydrateState(profile);
+                setSaveStatus(null);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Restore last saved preferences"
             >
-              {saveStatus.message}
-            </Text>
-            {saveStatus.type === 'error' && profile ? (
-              <Pressable
-                style={styles.revertBtn}
-                onPress={() => {
-                  hydrateState(profile);
-                  setSaveStatus(null);
-                }}
-              >
-                <Text style={styles.revertBtnText}>Restore Last Saved</Text>
-              </Pressable>
-            ) : null}
+              <Text style={styles.revertBtnText}>Restore Last Saved</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      <Pressable
+        style={({ pressed }) => [
+          styles.saveBtn,
+          (saving || (loading && !profile)) && styles.saveBtnDisabled,
+          pressed && !saving && styles.saveBtnPressed,
+        ]}
+        onPress={handleSave}
+        disabled={saving || (loading && !profile)}
+        accessibilityRole="button"
+        accessibilityLabel="Save preferences"
+      >
+        {saving ? (
+          <View style={styles.savingRow}>
+            <ActivityIndicator color={VybeColors.white} size="small" />
+            <Text style={styles.saveBtnText}>Saving Preferences...</Text>
           </View>
-        ) : null}
+        ) : (
+          <Text style={styles.saveBtnText}>Save Preferences</Text>
+        )}
+      </Pressable>
+
+      {/* Section 05: Adaptive Learning Telemetry */}
+      <SectionCard variant="linen" padding={VybeSpacing.lg} style={styles.learnedCard}>
+        <Text style={styles.sectionIndex}>05 · ADAPTIVE LEARNING SIGNALS</Text>
+        <View style={styles.learnedGrid}>
+          <View style={styles.learnedMetricBox}>
+            <Text style={styles.learnedNumber}>{acceptedColorsCount}</Text>
+            <Text style={styles.learnedCaption}>LIKED COLOR SIGNALS</Text>
+          </View>
+          <View style={styles.learnedDivider} />
+          <View style={styles.learnedMetricBox}>
+            <Text style={styles.learnedNumber}>{rejectedColorsCount}</Text>
+            <Text style={styles.learnedCaption}>DISLIKED COLOR SIGNALS</Text>
+          </View>
+        </View>
 
         <Pressable
-          style={[
-            styles.saveBtn,
-            (saving || (loading && !profile)) && { opacity: 0.6 },
+          style={({ pressed }) => [
+            styles.resetBtn,
+            pressed && styles.resetBtnPressed,
           ]}
-          onPress={handleSave}
-          disabled={saving || (loading && !profile)}
+          onPress={handleResetLearning}
+          accessibilityRole="button"
+          accessibilityLabel="Reset learned signals"
         >
-          {saving ? (
-            <ActivityIndicator color="#FFFFFF" size="small" />
-          ) : (
-            <Text style={styles.saveBtnText}>Save Preferences</Text>
-          )}
-        </Pressable>
-      </View>
-
-      {/* Learned Signals Summary */}
-      <View style={styles.card}>
-        <Text style={styles.sectionEyebrow}>ADAPTIVE LEARNING</Text>
-        <Text style={styles.learnedText}>
-          Liked color signals tracked: {acceptedColorsCount} · Disliked color
-          signals tracked: {rejectedColorsCount}
-        </Text>
-        <Pressable style={styles.resetBtn} onPress={handleResetLearning}>
           <Text style={styles.resetBtnText}>Reset Learned Signals</Text>
         </Pressable>
-      </View>
+      </SectionCard>
 
       <View style={styles.footerNote}>
         <Text style={styles.footerTitle}>DEMO PROFILE MODE</Text>
         <Text style={styles.footerText}>
-          Running with default user ID ({profile?.userId || 'default-vybe-user'}).
-          Database models and API headers are ready for multi-user login in a
-          future release.
+          Running with user ID ({profile?.userId || 'default-vybe-user'}). Database
+          models and API headers remain prepared for multi-user authentication.
         </Text>
       </View>
-    </ScrollView>
+    </ScreenContainer>
+  </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  flexOne: {
     flex: 1,
-    backgroundColor: VybeTheme.background,
   },
-  content: {
-    paddingHorizontal: 20,
-    paddingTop: 56,
-    paddingBottom: 36,
+  scrollContent: {
+    paddingBottom: VybeSpacing.xxl,
   },
-  eyebrow: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.5,
-    color: VybeTheme.oliveAccent,
+  mastheadCard: {
+    marginBottom: VybeSpacing.md,
   },
-  title: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: VybeTheme.ink,
+  mastheadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.md,
+  },
+  avatarRing: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: 1.5,
+    borderColor: VybeColors.champagneSoft,
+    backgroundColor: 'rgba(154, 123, 79, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitials: {
+    fontFamily: VybeFonts.serifSemiBold,
+    fontSize: 21,
+    color: VybeColors.white,
+    letterSpacing: 1,
+  },
+  mastheadMeta: {
+    flex: 1,
+  },
+  mastheadName: {
+    fontFamily: VybeFonts.serifSemiBold,
+    fontSize: 24,
+    lineHeight: 28,
+    color: VybeColors.white,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  statusText: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 1.2,
+    color: 'rgba(255, 255, 255, 0.72)',
+  },
+  statsStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: VybeSpacing.md,
+    paddingTop: VybeSpacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  statCell: {
+    flex: 1,
+  },
+  statDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 26,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    marginHorizontal: VybeSpacing.xs,
+  },
+  statValue: {
+    fontFamily: VybeFonts.serifSemiBold,
+    fontSize: 22,
+    lineHeight: 26,
+    color: VybeColors.white,
+  },
+  statLabel: {
+    fontFamily: VybeFonts.monoRegular,
+    fontSize: 9,
+    letterSpacing: 1.1,
+    color: 'rgba(255, 255, 255, 0.62)',
     marginTop: 2,
-    marginBottom: 16,
   },
   historyBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    backgroundColor: VybeTheme.sageTint,
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 16,
+    gap: VybeSpacing.sm,
+    backgroundColor: VybeColors.sageMist,
+    borderRadius: VybeRadii.lg,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
+    padding: VybeSpacing.md,
+    marginBottom: VybeSpacing.lg,
+  },
+  historyBannerPressed: {
+    opacity: 0.86,
   },
   historyIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: VybeTheme.surface,
+    width: 42,
+    height: 42,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  historyCopy: {
+    flex: 1,
+  },
+  historyEyebrow: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 1.3,
+    color: VybeColors.atelierOlive,
+  },
   historyTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: VybeTheme.ink,
+    fontFamily: VybeFonts.serifSemiBold,
+    fontSize: 19,
+    lineHeight: 23,
+    color: VybeColors.ink,
+    marginTop: 1,
   },
   historySub: {
-    fontSize: 12,
-    color: VybeTheme.inkSecondary,
+    ...VybeTypeScale.caption,
+    color: VybeColors.slateInk,
     marginTop: 2,
   },
-  card: {
-    backgroundColor: VybeTheme.surface,
-    borderRadius: 18,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
-    marginBottom: 16,
+  sectionCard: {
+    marginBottom: VybeSpacing.lg,
   },
-  label: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: VybeTheme.ink,
-    marginTop: 14,
-    marginBottom: 8,
+  sectionIndex: {
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.5,
+    color: VybeColors.atelierOlive,
   },
-  helper: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: VybeTheme.muted,
+  fieldLabel: {
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.2,
+    color: VybeColors.slateInk,
+    marginTop: VybeSpacing.md,
+    marginBottom: VybeSpacing.xs,
   },
   sectionHelper: {
-    fontSize: 12,
+    ...VybeTypeScale.caption,
     lineHeight: 17,
-    color: VybeTheme.muted,
-    marginBottom: 8,
-  },
-  selectionSummary: {
-    fontSize: 12,
-    color: VybeTheme.inkSecondary,
-    marginTop: 8,
-  },
-  saveFeedbackBox: {
-    borderRadius: 12,
-    padding: 12,
-    marginTop: 18,
-  },
-  saveFeedbackSuccess: {
-    backgroundColor: VybeTheme.successBg,
-  },
-  saveFeedbackError: {
-    backgroundColor: VybeTheme.dangerBg,
-  },
-  saveFeedbackText: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: '600',
-  },
-  saveFeedbackTextSuccess: {
-    color: VybeTheme.successText,
-  },
-  saveFeedbackTextError: {
-    color: VybeTheme.dangerText,
-  },
-  revertBtn: {
-    alignSelf: 'flex-start',
-    marginTop: 8,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: VybeTheme.surface,
-  },
-  revertBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: VybeTheme.dangerText,
+    color: VybeColors.slateInk,
+    marginTop: -2,
+    marginBottom: VybeSpacing.xs,
   },
   input: {
+    minHeight: 46,
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.md,
     borderWidth: 1,
-    borderColor: VybeTheme.inputBorder,
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 14,
-    color: VybeTheme.ink,
-    backgroundColor: VybeTheme.background,
+    borderColor: VybeColors.hairline,
+    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingVertical: VybeSpacing.xs + 3,
+    ...VybeTypeScale.body,
+    color: VybeColors.ink,
   },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 10,
-    marginBottom: 6,
+    justifyContent: 'space-between',
+    marginTop: VybeSpacing.md,
+    paddingTop: VybeSpacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: VybeColors.hairline,
+  },
+  switchCopy: {
+    flex: 1,
+    paddingRight: VybeSpacing.sm,
+  },
+  switchTitle: {
+    ...VybeTypeScale.cardTitle,
+    color: VybeColors.ink,
+  },
+  helper: {
+    ...VybeTypeScale.caption,
+    lineHeight: 17,
+    color: VybeColors.slateInk,
+    marginTop: 3,
+  },
+  selectionSummary: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.atelierOlive,
+    marginTop: VybeSpacing.xs,
   },
   budgetGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: VybeSpacing.xs,
+  },
+  budgetChip: {
+    minHeight: 40,
+    justifyContent: 'center',
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.pill,
+    borderWidth: 1,
+    borderColor: VybeColors.inputBorder,
+    paddingHorizontal: VybeSpacing.md,
+    paddingVertical: VybeSpacing.xxs + 3,
+  },
+  budgetChipActive: {
+    backgroundColor: VybeColors.obsidian,
+    borderColor: VybeColors.obsidian,
+  },
+  budgetChipText: {
+    ...VybeTypeScale.bodyMedium,
+    color: VybeColors.ink,
+  },
+  budgetChipTextActive: {
+    color: VybeColors.white,
   },
   catBudgetGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    justifyContent: 'space-between',
+    rowGap: VybeSpacing.xs,
   },
   catBudgetItem: {
-    width: '47%',
+    width: '48%',
   },
   catBudgetLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: VybeTheme.inkSecondary,
+    ...VybeTypeScale.caption,
+    color: VybeColors.slateInk,
     marginBottom: 4,
   },
   catBudgetInput: {
+    minHeight: 42,
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.md,
     borderWidth: 1,
-    borderColor: VybeTheme.inputBorder,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: VybeTheme.ink,
-    backgroundColor: VybeTheme.background,
+    borderColor: VybeColors.hairline,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.xxs + 3,
+    ...VybeTypeScale.bodySmall,
+    color: VybeColors.ink,
   },
-  budgetChip: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 12,
+  statusBannerWrap: {
+    marginBottom: VybeSpacing.md,
+    gap: VybeSpacing.xs,
+  },
+  revertBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.xxs + 3,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
     borderWidth: 1,
-    borderColor: VybeTheme.border,
-    backgroundColor: VybeTheme.background,
+    borderColor: VybeColors.error,
   },
-  budgetChipActive: {
-    backgroundColor: VybeTheme.olivePrimary,
-    borderColor: VybeTheme.olivePrimary,
-  },
-  budgetChipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: VybeTheme.inkSecondary,
-  },
-  budgetChipTextActive: {
-    color: '#FFFFFF',
+  revertBtnText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 11,
+    lineHeight: 15,
+    color: VybeColors.error,
   },
   saveBtn: {
-    backgroundColor: VybeTheme.olivePrimary,
-    borderRadius: 14,
-    paddingVertical: 15,
+    minHeight: 54,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.obsidian,
     alignItems: 'center',
-    marginTop: 22,
+    justifyContent: 'center',
+    paddingHorizontal: VybeSpacing.xl,
+    marginBottom: VybeSpacing.lg,
+  },
+  saveBtnDisabled: {
+    opacity: 0.65,
+  },
+  saveBtnPressed: {
+    opacity: 0.9,
+  },
+  savingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.xs,
   },
   saveBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
+    ...VybeTypeScale.button,
+    letterSpacing: 0.4,
+    color: VybeColors.white,
   },
-  sectionEyebrow: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    color: VybeTheme.oliveAccent,
-    marginBottom: 6,
+  learnedCard: {
+    marginBottom: VybeSpacing.md,
   },
-  learnedText: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: VybeTheme.inkSecondary,
-    marginBottom: 12,
+  learnedGrid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: VybeSpacing.md,
+    marginBottom: VybeSpacing.md,
+    paddingBottom: VybeSpacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: VybeColors.inputBorder,
+  },
+  learnedMetricBox: {
+    flex: 1,
+  },
+  learnedDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 28,
+    backgroundColor: VybeColors.inputBorder,
+    marginHorizontal: VybeSpacing.md,
+  },
+  learnedNumber: {
+    fontFamily: VybeFonts.serifSemiBold,
+    fontSize: 26,
+    lineHeight: 30,
+    color: VybeColors.ink,
+  },
+  learnedCaption: {
+    fontFamily: VybeFonts.monoRegular,
+    fontSize: 9.5,
+    letterSpacing: 1.1,
+    color: VybeColors.slateInk,
+    marginTop: 2,
   },
   resetBtn: {
-    alignSelf: 'flex-start',
-    backgroundColor: VybeTheme.background,
+    minHeight: 44,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
     borderWidth: 1,
-    borderColor: VybeTheme.border,
-    borderRadius: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    borderColor: VybeColors.inputBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resetBtnPressed: {
+    opacity: 0.85,
   },
   resetBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: VybeTheme.inkSecondary,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 13,
+    lineHeight: 18,
+    color: VybeColors.error,
   },
   footerNote: {
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: VybeTheme.border,
+    paddingHorizontal: VybeSpacing.xxs,
+    paddingTop: VybeSpacing.xxs,
   },
   footerTitle: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    color: VybeTheme.oliveAccent,
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.4,
+    color: VybeColors.mutedStone,
     marginBottom: 4,
   },
   footerText: {
-    fontSize: 12,
+    ...VybeTypeScale.caption,
     lineHeight: 18,
-    color: VybeTheme.muted,
+    color: VybeColors.mutedStone,
   },
 });
-

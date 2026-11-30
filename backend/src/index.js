@@ -13,6 +13,7 @@ import profileRoutes from './routes/profileRoutes.js';
 import assistantRoutes from './routes/assistantRoutes.js';
 import uploadRoutes from './routes/uploadRoutes.js';
 import aiRoutes from './routes/aiRoutes.js';
+import shoppingRoutes from './routes/shoppingRoutes.js';
 
 // Use Google's DNS for MongoDB Atlas SRV lookups
 dns.setServers(['8.8.8.8']);
@@ -68,6 +69,7 @@ app.use('/api/profile', profileRoutes);
 app.use('/api/assistant', assistantRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/shopping', shoppingRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

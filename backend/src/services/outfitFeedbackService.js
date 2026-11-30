@@ -1,22 +1,27 @@
-import {
-  evaluateColorPair,
-  getGarmentRole,
-  normalizeText,
-} from './recommendationEngine.js';
+import { evaluateColorPair, getGarmentRole } from './recommendationEngine.js';
+import { analyzeOutfitImageWithVision } from './visionStylingService.js';
 
 /**
  * Constructive Outfit Styling Feedback Service
  *
- * Evaluates ONLY the outfit and styling choices (color coordination,
- * occasion suitability, layering balance) from saved wardrobe garment metadata —
- * never personal attractiveness, and never fabricating visual image analysis.
+ * Orchestrates Style Check across three honest provenance modes:
+ * - `metadata-review`: no photo uploaded; evaluates saved wardrobe metadata.
+ * - `metadata-fallback-review`: photo attached, but external vision was
+ *   declined/unconfirmed, unconfigured, invalid, or failed; evaluates metadata only.
+ * - `vision-review`: photo uploaded with BOTH `photoConsentGranted === true` AND
+ *   `nonPersonalImageConfirmed === true`, returning validated Gemini visual analysis.
+ *
+ * Evaluates ONLY observable clothing and styling—never personal appearance.
  */
 
-export const evaluateOutfitStyling = ({
+const evaluateMetadataOutfitStyling = ({
   garments = [],
   occasion = 'Casual',
   hasPhoto = false,
   notes = '',
+  photoConsentGranted = false,
+  nonPersonalImageConfirmed = false,
+  fallbackReason = null,
 }) => {
   const photoSupplied = Boolean(hasPhoto);
   const roles = garments.map((g) => getGarmentRole(g.category));
@@ -125,6 +130,9 @@ export const evaluateOutfitStyling = ({
 
   const limitations = [];
   if (photoSupplied) {
+    if (fallbackReason) {
+      limitations.push(fallbackReason);
+    }
     limitations.push(
       'Attached photo pixels were not analyzed; visual fit, fabric drape, lighting, and unseen garments cannot be verified from the photo.'
     );
@@ -140,7 +148,8 @@ export const evaluateOutfitStyling = ({
   }
 
   const metadataSourceNotice = photoSupplied
-    ? 'A photo was attached, but visual pixel analysis is currently unavailable. Garment colors, categories, and styling balance come only from your saved wardrobe metadata—not image recognition.'
+    ? fallbackReason ||
+      'A photo was attached, but visual pixel analysis was not performed. Garment colors, categories, and styling balance come only from your saved wardrobe metadata—not image recognition.'
     : 'Garment colors, categories, and styling balance come from your saved wardrobe metadata—not image recognition.';
 
   return {
@@ -149,9 +158,16 @@ export const evaluateOutfitStyling = ({
     analysisLabel,
     photoSupplied,
     visualAnalysisPerformed: false,
+    consentGranted: Boolean(photoConsentGranted === true),
+    nonPersonalImageConfirmed: Boolean(nonPersonalImageConfirmed === true),
+    provider: null,
+    model: null,
     analyzedInputs,
     metadataSourceNotice,
     limitations,
+    strengths: [],
+    improvements: [],
+    unobservableDetails: [],
     responsibleEvaluationNotice:
       'VYBE evaluates garment combinations, color harmony, and occasion balance—never personal appearance.',
     occasion,
@@ -161,3 +177,108 @@ export const evaluateOutfitStyling = ({
   };
 };
 
+export const evaluateOutfitStyling = async ({
+  userId = 'default-vybe-user',
+  garments = [],
+  occasion = 'Casual',
+  hasPhoto = false,
+  photoBuffer = null,
+  photoMimeType = null,
+  photoConsentGranted = false,
+  nonPersonalImageConfirmed = false,
+  notes = '',
+  visionClientOverride = null,
+}) => {
+  const photoSupplied = Boolean(hasPhoto || photoBuffer);
+
+  // Mode A: No image attached -> deterministic metadata review
+  if (!photoSupplied) {
+    return evaluateMetadataOutfitStyling({
+      garments,
+      occasion,
+      hasPhoto: false,
+      notes,
+      photoConsentGranted: false,
+      nonPersonalImageConfirmed: false,
+    });
+  }
+
+  const consentConfirmed = photoConsentGranted === true;
+  const nonPersonalConfirmed = nonPersonalImageConfirmed === true;
+
+  // Mode B: Image attached, but privacy gates not explicitly satisfied -> no Gemini call
+  if (!consentConfirmed || !nonPersonalConfirmed) {
+    return evaluateMetadataOutfitStyling({
+      garments,
+      occasion,
+      hasPhoto: true,
+      notes,
+      photoConsentGranted: consentConfirmed,
+      nonPersonalImageConfirmed: nonPersonalConfirmed,
+      fallbackReason:
+        'Visual analysis was not performed because both explicit external AI photo consent and non-personal clothing image confirmation are required.',
+    });
+  }
+
+  // Mode C: Image attached and BOTH gates explicitly true -> call Gemini Vision adapter
+  const visionAttempt = await analyzeOutfitImageWithVision({
+    userId,
+    imageBuffer: photoBuffer,
+    mimeType: photoMimeType,
+    occasion,
+    notes,
+    garments,
+    photoConsentGranted: true,
+    nonPersonalImageConfirmed: true,
+    clientOverride: visionClientOverride,
+  });
+
+  if (!visionAttempt.ok) {
+    return evaluateMetadataOutfitStyling({
+      garments,
+      occasion,
+      hasPhoto: true,
+      notes,
+      photoConsentGranted: true,
+      nonPersonalImageConfirmed: true,
+      fallbackReason:
+        visionAttempt.reason ||
+        'Visual analysis could not be completed; showing deterministic metadata feedback instead.',
+    });
+  }
+
+  const trimmedNotes = typeof notes === 'string' ? notes.trim() : '';
+  const analyzedInputs = ['uploaded_outfit_photo'];
+  if (garments.length > 0) {
+    analyzedInputs.push('wardrobe_garment_metadata');
+  }
+  analyzedInputs.push('occasion');
+  if (trimmedNotes) {
+    analyzedInputs.push('user_notes');
+  }
+
+  const visionResult = visionAttempt;
+  return {
+    mode: 'vision-review',
+    analysisSource: 'vision-review',
+    analysisLabel: 'Visual Outfit Analysis',
+    photoSupplied: true,
+    visualAnalysisPerformed: true,
+    consentGranted: true,
+    nonPersonalImageConfirmed: true,
+    provider: visionResult.provider,
+    model: visionResult.model,
+    analyzedInputs,
+    metadataSourceNotice: `Visual clothing analysis performed transiently via ${visionResult.provider} (${visionResult.model}) based on observable garments in the uploaded non-personal photo${garments.length > 0 ? ' alongside linked wardrobe metadata' : ''}.`,
+    limitations: visionResult.limitations,
+    strengths: visionResult.strengths,
+    improvements: visionResult.improvements,
+    unobservableDetails: visionResult.unobservableDetails,
+    responsibleEvaluationNotice:
+      'VYBE evaluates observable clothing, color coordination, and styling choices only—never personal appearance.',
+    occasion,
+    stylingScore: visionResult.overallScore,
+    summary: visionResult.summary,
+    feedbackAreas: visionResult.feedbackAreas,
+  };
+};

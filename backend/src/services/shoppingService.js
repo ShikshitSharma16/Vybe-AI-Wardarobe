@@ -40,13 +40,43 @@ const RETAILER_PRIORITY_MAP = new Map([
 ]);
 
 const SLOT_KEYWORDS_FOR_RELEVANCE = {
-  shoes: ['shoe', 'shoes', 'oxford', 'derby', 'derbies', 'loafer', 'loafers', 'sneaker', 'sneakers', 'trainer', 'running', 'boot', 'boots', 'jutti', 'mojari', 'footwear'],
-  outerwear: ['blazer', 'coat', 'jacket', 'bandhgala', 'nehru jacket', 'overshirt', 'waistcoat', 'bomber'],
-  accessory: ['tie', 'necktie', 'watch', 'belt', 'pocket square', 'cufflink', 'cufflinks'],
-  top: ['shirt', 't-shirt', 'tshirt', 'tee', 'polo', 'oxford', 'kurta', 'blouse', 'top'],
+  shoes: ['shoe', 'shoes', 'footwear', 'oxford', 'oxfords', 'derby', 'derbies', 'loafer', 'loafers', 'sneaker', 'sneakers', 'trainer', 'trainers', 'running', 'boot', 'boots', 'brogue', 'brogues', 'jutti', 'juttis', 'mojari', 'mojaris'],
+  outerwear: ['blazer', 'blazers', 'coat', 'coats', 'jacket', 'jackets', 'bandhgala', 'nehru jacket', 'overshirt', 'waistcoat', 'bomber'],
+  accessory: ['tie', 'ties', 'necktie', 'neckties', 'watch', 'watches', 'belt', 'belts', 'pocket square', 'cufflink', 'cufflinks'],
+  top: ['shirt', 'shirts', 't-shirt', 't-shirts', 'tshirt', 'tshirts', 'tee', 'tees', 'polo', 'polos', 'oxford', 'kurta', 'kurtas', 'blouse', 'top', 'tops'],
   bottom: ['trouser', 'trousers', 'pant', 'pants', 'chino', 'chinos', 'jean', 'jeans', 'trackpant', 'trackpants', 'jogger', 'joggers', 'short', 'shorts'],
-  traditional: ['kurta', 'sherwani', 'ethnic', 'bandhgala', 'saree', 'traditional'],
+  traditional: ['kurta', 'kurtas', 'sherwani', 'ethnic', 'bandhgala', 'saree', 'traditional', 'dhoti'],
 };
+
+const SLOT_NEGATIVE_KEYWORDS = {
+  shoes: ['sock', 'socks', 'insole', 'insoles', 'shoelace', 'shoelaces', 'shoe lace', 'shoe laces', 'shoe polish', 'polish', 'shoe horn', 'shoe tree', 'shoe bag', 'shoe rack', 'shoe brush', 'cleaner', 'deodorizer'],
+  outerwear: ['hanger', 'hangers', 'garment bag', 'lint roller', 'sock', 'socks'],
+  top: ['hanger', 'hangers', 'garment bag', 'collar stay', 'collar stays', 'lint roller', 'sock', 'socks', 'underwear', 'boxer', 'briefs', 'cufflink', 'cufflinks'],
+  bottom: ['hanger', 'hangers', 'garment bag', 'lint roller', 'sock', 'socks', 'underwear', 'belt buckle'],
+  traditional: ['hanger', 'hangers', 'garment bag', 'lint roller', 'sock', 'socks'],
+  accessory: ['hanger', 'hangers', 'watch strap cleaner', 'shoe polish'],
+};
+
+const INCOMPATIBLE_CATEGORY_KEYWORDS_BY_SLOT = {
+  shoes: ['socks', 'sock', 'shoe care', 'accessories', 'accessory', 'electronics', 'shirt', 'trousers'],
+  top: ['socks', 'sock', 'shoes', 'footwear', 'electronics', 'accessories', 'belt', 'belts'],
+  bottom: ['socks', 'sock', 'shoes', 'footwear', 'electronics', 'accessories', 'belt', 'belts'],
+  outerwear: ['socks', 'sock', 'shoes', 'footwear', 'electronics', 'accessories'],
+  traditional: ['socks', 'sock', 'electronics'],
+};
+
+const RELEVANCE_STOPWORDS = new Set([
+  'for',
+  'and',
+  'with',
+  'the',
+  'wear',
+  'pair',
+  'set',
+  'item',
+  'items',
+  'pack',
+]);
 
 const BUYING_GUIDANCE_BY_SLOT = {
   shoes: {
@@ -211,11 +241,79 @@ export const resolveEffectiveBudget = ({
   };
 };
 
+const GOOGLE_HOST_PATTERN = /(^|\.)google\.[a-z.]+$/i;
+const SEARCH_PATH_SEGMENTS = new Set([
+  's',
+  'search',
+  'catalogsearch',
+  'collection',
+  'collections',
+  'category',
+  'categories',
+  'c',
+  'browse',
+  'pr',
+]);
+const SEARCH_QUERY_PARAMS = ['k', 'q', 'rawQuery', 'text', 'search', 'query'];
+const NON_PRODUCT_PATHS = new Set([
+  'help',
+  'about',
+  'cart',
+  'checkout',
+  'login',
+  'signup',
+  'account',
+  'privacy',
+  'terms',
+  'contact',
+  'offers',
+  'deals',
+  'bestsellers',
+  'gp',
+]);
+const PRODUCT_ROUTE_SEGMENTS = new Set([
+  'product',
+  'products',
+  'p',
+  'pd',
+  'dp',
+  'item',
+  'items',
+  't',
+]);
+
+const isGoogleHost = (host) => GOOGLE_HOST_PATTERN.test(host);
+
+const isKnownIndianMarketplace = (host) =>
+  host.includes('amazon.') ||
+  host.includes('flipkart.') ||
+  host.includes('myntra.') ||
+  host.includes('ajio.');
+
+const matchesVerifiedMarketplacePdp = (host, path, parsed) => {
+  if (
+    host.includes('amazon.') &&
+    (/\/dp\/[a-z0-9]{8,}/i.test(path) || /\/gp\/product\/[a-z0-9]{8,}/i.test(path))
+  ) {
+    return true;
+  }
+  if (host.includes('flipkart.') && (path.includes('/p/') || parsed.searchParams.has('pid'))) {
+    return true;
+  }
+  if (host.includes('myntra.') && /\/\d+\/buy/i.test(path)) {
+    return true;
+  }
+  if (host.includes('ajio.') && path.includes('/p/')) {
+    return true;
+  }
+  return false;
+};
+
 /**
  * Strictly validates an external product/search URL and classifies it:
- * - 'direct_product': valid HTTPS deep product-detail page
- * - 'search_link': valid HTTPS search-results URL
- * - 'invalid': missing, non-HTTPS, malformed, or generic retailer homepage
+ * - 'direct_product': valid HTTPS merchant product-detail page (PDP)
+ * - 'search_link': valid HTTPS search/category/comparison-listing URL (never a homepage)
+ * - 'invalid': missing, non-HTTPS, embedded-credential, malformed, or generic homepage
  */
 export const validateAndClassifyShoppingUrl = (rawUrl) => {
   if (!rawUrl || typeof rawUrl !== 'string') {
@@ -233,49 +331,75 @@ export const validateAndClassifyShoppingUrl = (rawUrl) => {
     return { valid: false, urlType: 'invalid', normalizedUrl: null };
   }
 
-  const host = parsed.hostname.toLowerCase();
-  const path = parsed.pathname.toLowerCase();
-  const full = parsed.toString();
-
-  // Reject generic homepages (e.g. https://www.amazon.in/ or https://www.myntra.com)
-  if ((path === '' || path === '/') && !parsed.search) {
+  if (parsed.username || parsed.password) {
     return { valid: false, urlType: 'invalid', normalizedUrl: null };
   }
 
-  // Known search-result URL patterns
+  const host = parsed.hostname.toLowerCase();
+  const path = parsed.pathname.toLowerCase();
+  const segments = path.split('/').filter(Boolean);
+  const full = parsed.toString();
+
+  const hasSearchQueryParam = SEARCH_QUERY_PARAMS.some((param) =>
+    parsed.searchParams.has(param)
+  );
+
+  // Reject generic homepages (including tracking-only query strings without search params)
+  if (segments.length === 0 && !hasSearchQueryParam) {
+    return { valid: false, urlType: 'invalid', normalizedUrl: null };
+  }
+
+  // Never classify Google domains or Google Shopping product/listing URLs as direct merchant PDPs
+  if (isGoogleHost(host)) {
+    if (
+      segments.length === 0 &&
+      !hasSearchQueryParam &&
+      !parsed.searchParams.has('ibp')
+    ) {
+      return { valid: false, urlType: 'invalid', normalizedUrl: null };
+    }
+    return { valid: true, urlType: 'search_link', normalizedUrl: full };
+  }
+
+  // Verified merchant product detail pages (checked before search fallback where PIDs exist)
+  if (matchesVerifiedMarketplacePdp(host, path, parsed)) {
+    return { valid: true, urlType: 'direct_product', normalizedUrl: full };
+  }
+
+  // Known search-result or marketplace browse URLs
+  const firstSegment = segments[0] || '';
   if (
-    (host.includes('amazon.') && (path === '/s' || path.startsWith('/s/'))) ||
-    (host.includes('flipkart.') && path.startsWith('/search')) ||
-    (host.includes('ajio.') && path.startsWith('/search')) ||
-    (host.includes('google.') && path.startsWith('/search')) ||
-    parsed.searchParams.has('k') ||
-    parsed.searchParams.has('q') ||
-    parsed.searchParams.has('rawQuery')
+    hasSearchQueryParam ||
+    SEARCH_PATH_SEGMENTS.has(firstSegment) ||
+    segments.some((seg) => SEARCH_PATH_SEGMENTS.has(seg) && seg !== 's')
   ) {
     return { valid: true, urlType: 'search_link', normalizedUrl: full };
   }
 
-  // Verified direct retailer PDP patterns
-  if (host.includes('amazon.') && (/\/dp\/[a-z0-9]{8,}/i.test(path) || /\/gp\/product\/[a-z0-9]{8,}/i.test(path))) {
-    return { valid: true, urlType: 'direct_product', normalizedUrl: full };
+  // If on a known Indian marketplace but not a verified PDP pattern, keep conservative as search/listing link
+  if (isKnownIndianMarketplace(host)) {
+    return { valid: true, urlType: 'search_link', normalizedUrl: full };
   }
-  if (host.includes('flipkart.') && (path.includes('/p/') || parsed.searchParams.has('pid'))) {
-    return { valid: true, urlType: 'direct_product', normalizedUrl: full };
+
+  // Other HTTPS retail stores: require clear product route indicators rather than any 2 segments
+  if (segments.some((seg) => NON_PRODUCT_PATHS.has(seg))) {
+    return { valid: true, urlType: 'search_link', normalizedUrl: full };
   }
-  if (host.includes('myntra.') && /\/\d+\/buy/i.test(path)) {
-    return { valid: true, urlType: 'direct_product', normalizedUrl: full };
-  }
-  if (host.includes('ajio.') && path.includes('/p/')) {
+
+  const hasExplicitProductRoute = segments.some(
+    (seg, idx) => PRODUCT_ROUTE_SEGMENTS.has(seg) && idx < segments.length - 1
+  );
+  const lastSegment = segments[segments.length - 1] || '';
+  const hasSkuOrExtension =
+    /\.(html?|aspx)$/i.test(lastSegment) ||
+    /(?:^|[-_])[a-z]*\d{3,}[a-z0-9]*$/i.test(lastSegment) ||
+    /^p-mp/i.test(lastSegment);
+
+  if (hasExplicitProductRoute || (segments.length >= 2 && hasSkuOrExtension)) {
     return { valid: true, urlType: 'direct_product', normalizedUrl: full };
   }
 
-  // Non-homepage deep product path on other HTTPS retailers
-  const segments = path.split('/').filter(Boolean);
-  if (segments.length >= 2) {
-    return { valid: true, urlType: 'direct_product', normalizedUrl: full };
-  }
-
-  return { valid: false, urlType: 'invalid', normalizedUrl: null };
+  return { valid: true, urlType: 'search_link', normalizedUrl: full };
 };
 
 export const buildRetailerSearchQuery = ({
@@ -353,27 +477,125 @@ export const buildRetailerSearchLinks = ({
   ];
 };
 
+const escapeRegExp = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const containsTerm = (text, term) => {
+  if (!text || !term) return false;
+  return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}(?:$|[^a-z0-9])`, 'i').test(text);
+};
+
 export const computeProductCategoryRelevance = (
   product,
   { slot = null, label = '' } = {}
 ) => {
-  const haystack = `${product?.title || product?.name || ''} ${product?.category || ''}`.toLowerCase();
-  if (!haystack.trim()) return 0;
+  const titleText = String(product?.title || product?.name || '').toLowerCase();
+  const categoryText = String(product?.category || '').toLowerCase();
+  const haystack = `${titleText} ${categoryText}`.trim();
+  if (!haystack) return 0;
+
+  // Reject explicitly incompatible declared product categories
+  const incompatibleCats = INCOMPATIBLE_CATEGORY_KEYWORDS_BY_SLOT[slot] || [];
+  if (
+    categoryText &&
+    incompatibleCats.some((badCat) => containsTerm(categoryText, badCat))
+  ) {
+    return 0;
+  }
+
+  // Reject accessory/care items masquerading inside title ("Socks for Formal Shoes", "Shoe Polish")
+  const negativeTerms = SLOT_NEGATIVE_KEYWORDS[slot] || [];
+  const labelLower = String(label || '').toLowerCase();
+  if (
+    negativeTerms.some(
+      (neg) => !containsTerm(labelLower, neg) && containsTerm(haystack, neg)
+    )
+  ) {
+    return 0;
+  }
 
   const targetTerms = new Set(SLOT_KEYWORDS_FOR_RELEVANCE[slot] || []);
-  for (const token of String(label || '')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)) {
-    if (token.length >= 3 && token !== 'for' && token !== 'and') {
+  for (const token of labelLower.split(/[^a-z0-9]+/)) {
+    if (token.length >= 3 && !RELEVANCE_STOPWORDS.has(token)) {
       targetTerms.add(token);
     }
   }
 
   let hits = 0;
   for (const term of targetTerms) {
-    if (haystack.includes(term)) hits += 1;
+    if (containsTerm(haystack, term)) hits += 1;
   }
   return hits;
+};
+
+const FOREIGN_CURRENCY_PATTERN =
+  /(\$|€|£|¥|₩|₽|฿|\b(?:USD|EUR|GBP|CAD|AUD|NZD|SGD|AED|SAR|JPY|CNY|RMB|CHF|HKD|MYR|THB|US\$|CA\$|AU\$|S\$)\b)/i;
+const INR_CURRENCY_ALLOWLIST = new Set(['INR', '₹', 'RS', 'RS.']);
+
+const parseFormattedInrString = (rawStr) => {
+  if (typeof rawStr !== 'string') return null;
+  const trimmed = rawStr.trim();
+  if (!trimmed || FOREIGN_CURRENCY_PATTERN.test(trimmed)) return null;
+
+  // Reject ambiguous price ranges such as "₹1,000 - ₹2,500"
+  if (/[-–~]/.test(trimmed)) return null;
+
+  const inrMarkerPattern = /(?:₹|\bINR\b|\bRs\.?(?=\s|\d|$))/gi;
+  const hasInrMarker = inrMarkerPattern.test(trimmed);
+  if (!hasInrMarker) return null;
+
+  const stripped = trimmed
+    .replace(inrMarkerPattern, '')
+    .replace(/\s+/g, '')
+    .trim();
+
+  if (!/^\d{1,3}(?:,?\d{2,3})*(?:\.\d{1,2})?$/.test(stripped) && !/^\d+(?:\.\d{1,2})?$/.test(stripped)) {
+    return null;
+  }
+
+  const parsed = Number(stripped.replace(/,/g, ''));
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  const rounded = Math.round(parsed);
+  return rounded > 0 ? rounded : null;
+};
+
+export const extractValidatedInrPrice = (raw) => {
+  if (!raw || typeof raw !== 'object') return null;
+
+  if (typeof raw.currency === 'string' && raw.currency.trim() !== '') {
+    const normalizedCurrency = raw.currency.trim().toUpperCase();
+    if (!INR_CURRENCY_ALLOWLIST.has(normalizedCurrency)) {
+      return null;
+    }
+  }
+
+  const stringCandidates = [raw.priceFormatted, raw.formattedPrice, raw.price].filter(
+    (v) => typeof v === 'string' && v.trim().length > 0
+  );
+  for (const strCandidate of stringCandidates) {
+    if (FOREIGN_CURRENCY_PATTERN.test(strCandidate)) {
+      return null;
+    }
+  }
+
+  const numericCandidates = [raw.priceInr, raw.extracted_price, raw.price];
+  for (const num of numericCandidates) {
+    if (typeof num === 'number') {
+      if (!Number.isFinite(num) || num <= 0) {
+        return null;
+      }
+      const rounded = Math.round(num);
+      return rounded > 0 ? rounded : null;
+    }
+  }
+
+  for (const strCandidate of stringCandidates) {
+    const parsedFromString = parseFormattedInrString(strCandidate);
+    if (parsedFromString !== null) {
+      return parsedFromString;
+    }
+  }
+
+  return null;
 };
 
 const normalizeCatalogProductRecord = (
@@ -394,16 +616,7 @@ const normalizeCatalogProductRecord = (
     return null;
   }
 
-  const rawPrice =
-    typeof raw.priceInr === 'number'
-      ? raw.priceInr
-      : typeof raw.price === 'number'
-        ? raw.price
-        : null;
-  const validPrice =
-    typeof rawPrice === 'number' && Number.isFinite(rawPrice) && rawPrice > 0
-      ? Math.round(rawPrice)
-      : null;
+  const validPrice = extractValidatedInrPrice(raw);
 
   const formattedPrice = formatInrPrice(validPrice);
   const priceAvailable = validPrice !== null;
@@ -436,6 +649,11 @@ const normalizeCatalogProductRecord = (
       ? raw.imageUrl.trim()
       : null;
 
+  const validReviews =
+    typeof raw.reviews === 'number' && Number.isFinite(raw.reviews) && raw.reviews >= 0
+      ? Math.round(raw.reviews)
+      : null;
+
   return {
     id: raw.id ? String(raw.id) : urlCheck.normalizedUrl,
     title,
@@ -446,6 +664,7 @@ const normalizeCatalogProductRecord = (
     priceAvailable,
     currency: 'INR',
     rating: validRating,
+    ...(validReviews !== null ? { reviews: validReviews } : {}),
     imageUrl: validImage,
     retailer: retailerName,
     productUrl: urlCheck.normalizedUrl,
@@ -526,6 +745,43 @@ export const fetchApprovedCatalogProducts = async ({
       effectiveBudget,
     });
 
+    if (providerResponse?.integrationStatus === 'not_configured') {
+      return {
+        integrationStatus: 'not_configured',
+        provider: null,
+        slot,
+        occasion,
+        budgetTier: effectiveBudget.label,
+        effectiveBudget,
+        budgetStatus: 'provider_not_configured',
+        products: [],
+        aboveBudgetAlternatives: [],
+        searchLinks,
+        note:
+          providerResponse.note ||
+          'Live shopping catalog integration is not connected yet. Review the buying guidance or open a verified retailer search link below.',
+      };
+    }
+
+    if (providerResponse?.integrationStatus === 'unavailable') {
+      return {
+        integrationStatus: 'unavailable',
+        provider: null,
+        ...(providerResponse.errorCode ? { errorCode: providerResponse.errorCode } : {}),
+        slot,
+        occasion,
+        budgetTier: effectiveBudget.label,
+        effectiveBudget,
+        budgetStatus: 'provider_unavailable',
+        products: [],
+        aboveBudgetAlternatives: [],
+        searchLinks,
+        note:
+          providerResponse.note ||
+          'Shopping catalog provider is temporarily unavailable. Use the buying guidance or retailer search links below.',
+      };
+    }
+
     const rawList = Array.isArray(providerResponse?.products)
       ? providerResponse.products
       : [];
@@ -551,10 +807,16 @@ export const fetchApprovedCatalogProducts = async ({
       normalized.filter((p) => !p.priceAvailable)
     ).slice(0, 2);
 
+    const cacheMeta =
+      typeof providerResponse?.cacheHit === 'boolean'
+        ? { cacheHit: providerResponse.cacheHit }
+        : {};
+
     if (withinBudget.length > 0) {
       return {
         integrationStatus: 'configured',
         provider: providerResponse?.provider || 'approved-catalog',
+        ...cacheMeta,
         slot,
         occasion,
         budgetTier: effectiveBudget.label,
@@ -571,6 +833,7 @@ export const fetchApprovedCatalogProducts = async ({
     return {
       integrationStatus: 'configured',
       provider: providerResponse?.provider || 'approved-catalog',
+      ...cacheMeta,
       slot,
       occasion,
       budgetTier: effectiveBudget.label,
@@ -605,6 +868,20 @@ export const fetchApprovedCatalogProducts = async ({
   }
 };
 
+export const getBuyingGuidanceForSlot = (
+  slot,
+  occasion = 'Casual',
+  label = ''
+) => {
+  const slotGuidance = BUYING_GUIDANCE_BY_SLOT[slot] || {};
+  const cleanLabel = String(label || slot || 'clothing item').trim().toLowerCase();
+  return (
+    slotGuidance[occasion] ||
+    slotGuidance.default ||
+    `Consider adding a versatile ${cleanLabel} suited for ${String(occasion).toLowerCase()} wear.`
+  );
+};
+
 export const enrichMissingItemsWithShoppingGuidance = async (
   missingItems = [],
   {
@@ -618,11 +895,11 @@ export const enrichMissingItemsWithShoppingGuidance = async (
 ) => {
   return Promise.all(
     missingItems.map(async (item) => {
-      const slotGuidance = BUYING_GUIDANCE_BY_SLOT[item.slot] || {};
-      const buyingTip =
-        slotGuidance[occasion] ||
-        slotGuidance.default ||
-        `Consider adding a versatile ${item.label.toLowerCase()} suited for ${occasion.toLowerCase()} wear.`;
+      const buyingTip = getBuyingGuidanceForSlot(
+        item.slot,
+        occasion,
+        item.label
+      );
 
       const catalogResult = await fetchApprovedCatalogProducts({
         slot: item.slot,

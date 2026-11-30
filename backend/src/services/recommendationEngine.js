@@ -550,8 +550,8 @@ const isAccessoryCompatibleForOutfit = (
     }
     const topPiece = baseGarments.find((g) => getGarmentRole(g) === 'top');
     const topCat = resolveEffectiveCategory(topPiece);
-    // Do not pair a formal tie over a t-shirt, hoodie, or sweater
-    if (topPiece && !['shirt', 'blouse'].includes(topCat)) {
+    // Do not pair a formal tie without a shirt/blouse or over casual knits
+    if (!topPiece || !['shirt', 'blouse'].includes(topCat)) {
       return false;
     }
   }
@@ -863,28 +863,56 @@ const evaluateOccasionSuitability = ({
         missingSummary: '',
       };
     }
+    const topOk = Boolean(top) && getGarmentRole(top) === 'top';
     const bottomCat = resolveEffectiveCategory(bottom);
     const bottomStyle = normalizeText(bottom?.style);
     const bottomOk =
+      Boolean(bottom) &&
+      getGarmentRole(bottom) === 'bottom' &&
       !ACTIVEWEAR_BOTTOM_CATEGORIES.has(bottomCat) &&
       bottomStyle !== 'sporty' &&
       bottomStyle !== 'athletic';
+    const missingSlots = [];
+    if (!topOk) missingSlots.push('top');
+    if (!bottomOk) missingSlots.push('party-ready jeans or trousers');
     return {
-      topOk: true,
+      topOk,
       bottomOk,
       outerwearOk: Boolean(outerwear),
-      isClosestAvailable: !bottomOk,
-      missingSummary: bottomOk ? '' : 'party-ready jeans or trousers',
+      isClosestAvailable: !topOk || !bottomOk,
+      missingSummary: missingSlots.join(' and '),
     };
   }
 
+  if (hasTraditional) {
+    return {
+      topOk: true,
+      bottomOk: true,
+      outerwearOk: true,
+      isClosestAvailable: false,
+      missingSummary: '',
+    };
+  }
+
+  const topOk = Boolean(top) && getGarmentRole(top) === 'top';
+  const bottomOk = Boolean(bottom) && getGarmentRole(bottom) === 'bottom';
+  const missingSlots = [];
+  if (!topOk) missingSlots.push('top');
+  if (!bottomOk) missingSlots.push('bottom');
+
   return {
-    topOk: true,
-    bottomOk: true,
+    topOk,
+    bottomOk,
     outerwearOk: true,
-    isClosestAvailable: false,
-    missingSummary: '',
+    isClosestAvailable: !topOk || !bottomOk,
+    missingSummary: missingSlots.join(' and '),
   };
+};
+
+const pushMissingItemOnce = (missing, seenSlots, entry) => {
+  if (!entry?.slot || seenSlots.has(entry.slot)) return;
+  seenSlots.add(entry.slot);
+  missing.push(entry);
 };
 
 const buildMissingItems = ({
@@ -897,13 +925,14 @@ const buildMissingItems = ({
 }) => {
   const rules = OCCASION_RULES[occasion] || OCCASION_RULES.Other;
   const missing = [];
+  const seenSlots = new Set();
   const topOk = suitability?.topOk ?? true;
   const bottomOk = suitability?.bottomOk ?? true;
   const outerwearOk = suitability?.outerwearOk ?? hasOuterwear;
 
   if (occasion === 'Gym') {
     if (!topOk) {
-      missing.push({
+      pushMissingItemOnce(missing, seenSlots, {
         slot: 'top',
         label: 'Breathable Athletic T-shirt',
         reason:
@@ -912,7 +941,7 @@ const buildMissingItems = ({
       });
     }
     if (!bottomOk) {
-      missing.push({
+      pushMissingItemOnce(missing, seenSlots, {
         slot: 'bottom',
         label: 'Trackpants, Joggers, or Gym Shorts',
         reason:
@@ -923,7 +952,7 @@ const buildMissingItems = ({
   } else if (occasion === 'Formal' || occasion === 'Interview') {
     const isInterview = occasion === 'Interview';
     if (!topOk) {
-      missing.push({
+      pushMissingItemOnce(missing, seenSlots, {
         slot: 'top',
         label: isInterview ? 'Suitable Professional Shirt' : 'Formal Shirt',
         reason: `A crisp collared dress shirt is needed for ${occasion.toLowerCase()} standards.`,
@@ -931,7 +960,7 @@ const buildMissingItems = ({
       });
     }
     if (!bottomOk) {
-      missing.push({
+      pushMissingItemOnce(missing, seenSlots, {
         slot: 'bottom',
         label: isInterview ? 'Professional Trousers' : 'Tailored Formal Trousers',
         reason: `Jeans and trackpants are too casual for ${occasion.toLowerCase()} attire; tailored trousers are recommended.`,
@@ -940,7 +969,7 @@ const buildMissingItems = ({
     }
   } else if (occasion === 'Office') {
     if (!topOk) {
-      missing.push({
+      pushMissingItemOnce(missing, seenSlots, {
         slot: 'top',
         label: 'Professional Collared Shirt',
         reason: 'A crisp button-down or polo shirt fits professional office dress codes.',
@@ -948,7 +977,7 @@ const buildMissingItems = ({
       });
     }
     if (!bottomOk) {
-      missing.push({
+      pushMissingItemOnce(missing, seenSlots, {
         slot: 'bottom',
         label: 'Tailored Trousers',
         reason: 'Tailored trousers or chinos provide a sharper office silhouette than jeans or trackpants.',
@@ -957,7 +986,7 @@ const buildMissingItems = ({
     }
   } else if (occasion === 'Wedding' && !hasTraditional) {
     if (!topOk || !bottomOk || !outerwearOk) {
-      missing.push({
+      pushMissingItemOnce(missing, seenSlots, {
         slot: 'traditional',
         label: 'Traditional / Festive Outfit',
         reason: 'No traditional or festive ensemble found in your wardrobe for wedding wear.',
@@ -965,7 +994,7 @@ const buildMissingItems = ({
       });
     }
     if (!bottomOk) {
-      missing.push({
+      pushMissingItemOnce(missing, seenSlots, {
         slot: 'bottom',
         label: 'Tailored Formal Trousers',
         reason: 'Jeans and trackpants are too casual for wedding ceremonies or receptions.',
@@ -973,18 +1002,43 @@ const buildMissingItems = ({
       });
     }
   } else if (occasion === 'Party' && !hasTraditional) {
+    if (!topOk) {
+      pushMissingItemOnce(missing, seenSlots, {
+        slot: 'top',
+        label: 'Party Shirt or Stylish Top',
+        reason: 'A party-ready shirt or top is missing from your wardrobe to complete this look.',
+        priority: 'high',
+      });
+    }
     if (!bottomOk) {
-      missing.push({
+      pushMissingItemOnce(missing, seenSlots, {
         slot: 'bottom',
         label: 'Jeans or Tailored Trousers',
         reason: 'Trackpants and joggers are too athletic for party attire; jeans or tailored trousers work better.',
         priority: 'high',
       });
     }
+  } else if (!hasTraditional) {
+    if (!topOk) {
+      pushMissingItemOnce(missing, seenSlots, {
+        slot: 'top',
+        label: occasion === 'College' ? 'Casual Shirt, Polo, or T-shirt' : 'Shirt or T-shirt',
+        reason: `A suitable top is missing from your wardrobe to complete this ${occasion.toLowerCase()} outfit.`,
+        priority: 'high',
+      });
+    }
+    if (!bottomOk) {
+      pushMissingItemOnce(missing, seenSlots, {
+        slot: 'bottom',
+        label: occasion === 'College' ? 'Jeans, Chinos, or Trousers' : 'Trousers or Jeans',
+        reason: `A suitable bottom is missing from your wardrobe to complete this ${occasion.toLowerCase()} outfit.`,
+        priority: 'high',
+      });
+    }
   }
 
   if (!hasShoes) {
-    missing.push({
+    pushMissingItemOnce(missing, seenSlots, {
       slot: 'shoes',
       label:
         occasion === 'Formal' || occasion === 'Interview'
@@ -1015,7 +1069,7 @@ const buildMissingItems = ({
       : !hasOuterwear);
 
   if (needsTailoredOuterwear) {
-    missing.push({
+    pushMissingItemOnce(missing, seenSlots, {
       slot: 'outerwear',
       label:
         occasion === 'Formal'
@@ -1038,7 +1092,7 @@ const buildMissingItems = ({
   }
 
   if (rules.expectsAccessory && !hasAccessory) {
-    missing.push({
+    pushMissingItemOnce(missing, seenSlots, {
       slot: 'accessory',
       label:
         occasion === 'Formal' || occasion === 'Interview'
@@ -1133,6 +1187,116 @@ export const buildOutfitTitle = ({
   return suffix ? `${baseTitle} · ${suffix}` : baseTitle;
 };
 
+const CORE_ROLE_SLOTS = new Set(['top', 'bottom', 'traditional']);
+
+const extractGarmentId = (garmentOrRef) => {
+  if (!garmentOrRef) return '';
+  const raw =
+    typeof garmentOrRef === 'object'
+      ? (garmentOrRef._id ?? garmentOrRef.id ?? '')
+      : garmentOrRef;
+  const str = String(raw || '').trim();
+  return str && str !== 'undefined' && str !== 'null' ? str : '';
+};
+
+const isCandidateFallback = (candidate) =>
+  Boolean(
+    candidate?.titleSuffix === 'Closest Available' ||
+      String(candidate?.title || '').includes('Closest Available')
+  );
+
+/**
+ * Returns a deterministic core-outfit key derived strictly from the principal
+ * core garments (top + bottom, or traditional one-piece), ignoring shoes,
+ * outerwear, and optional accessories.
+ */
+export const getCoreCombinationKey = (candidate) => {
+  if (!candidate || typeof candidate !== 'object') return '';
+
+  const coreIds = new Set();
+  const items = Array.isArray(candidate.items) ? candidate.items : [];
+
+  for (const item of items) {
+    const slot = normalizeText(item?.slot);
+    let isCore = false;
+    if (CORE_ROLE_SLOTS.has(slot)) {
+      isCore = true;
+    } else if (!slot || slot === 'item') {
+      const inferredRole = getGarmentRole(item?.garment);
+      isCore = CORE_ROLE_SLOTS.has(inferredRole);
+    }
+
+    if (isCore) {
+      const id = extractGarmentId(item?.garment);
+      if (id) coreIds.add(id);
+    }
+  }
+
+  if (coreIds.size === 0) {
+    for (const ref of [candidate.top, candidate.bottom]) {
+      const id = extractGarmentId(ref);
+      if (id) coreIds.add(id);
+    }
+  }
+
+  if (coreIds.size > 0) {
+    return [...coreIds].sort().join('-');
+  }
+
+  // Fallback for synthetic candidates without garment IDs
+  if (typeof candidate.combinationKey === 'string' && candidate.combinationKey.trim()) {
+    return candidate.combinationKey.trim();
+  }
+  return '';
+};
+
+const partitionByCoreDiversity = (tierCandidates) => {
+  const primary = [];
+  const backfill = [];
+  const seenCoreKeys = new Set();
+
+  for (const candidate of tierCandidates) {
+    const coreKey = getCoreCombinationKey(candidate);
+    if (!coreKey || !seenCoreKeys.has(coreKey)) {
+      primary.push(candidate);
+      if (coreKey) seenCoreKeys.add(coreKey);
+    } else {
+      backfill.push(candidate);
+    }
+  }
+
+  return [...primary, ...backfill];
+};
+
+/**
+ * Reorders already-ranked candidates to prioritize distinct core combinations
+ * before controlled backfill of shoe/outerwear permutations, while strictly
+ * keeping suitable outfits ahead of Closest Available fallback candidates.
+ */
+export const diversifyRankedCandidates = (candidates = [], limit = null) => {
+  if (!Array.isArray(candidates) || candidates.length === 0) return [];
+
+  const suitable = [];
+  const fallbacks = [];
+  for (const candidate of candidates) {
+    if (isCandidateFallback(candidate)) {
+      fallbacks.push(candidate);
+    } else {
+      suitable.push(candidate);
+    }
+  }
+
+  const ordered = [
+    ...partitionByCoreDiversity(suitable),
+    ...partitionByCoreDiversity(fallbacks),
+  ];
+
+  if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) {
+    return ordered.slice(0, limit);
+  }
+  return ordered;
+};
+
 const ensureUniqueCandidateTitles = (candidates) => {
   const titleCounts = new Map();
   for (const candidate of candidates) {
@@ -1171,8 +1335,8 @@ const ensureUniqueCandidateTitles = (candidates) => {
 };
 
 const isOuterwearSuitable = (outerwear, top, bottom, occasion) => {
-  const topEval = evaluateColorPair(outerwear.color, top.color);
-  const bottomEval = evaluateColorPair(outerwear.color, bottom.color);
+  const topEval = top ? evaluateColorPair(outerwear.color, top.color) : { score: 0 };
+  const bottomEval = bottom ? evaluateColorPair(outerwear.color, bottom.color) : { score: 0 };
   const occasionFit = scoreOccasionFit(outerwear, occasion);
   const outerStyle = normalizeText(outerwear.style);
 
@@ -1188,14 +1352,14 @@ const isOuterwearSuitable = (outerwear, top, bottom, occasion) => {
 };
 
 const scoreOuterwearForOutfit = (outerwear, top, bottom, occasion) => {
-  const topEval = evaluateColorPair(outerwear.color, top.color);
-  const bottomEval = evaluateColorPair(outerwear.color, bottom.color);
+  const topEval = top ? evaluateColorPair(outerwear.color, top.color) : { score: 0 };
+  const bottomEval = bottom ? evaluateColorPair(outerwear.color, bottom.color) : { score: 0 };
   const occasionFit = scoreOccasionFit(outerwear, occasion);
   const rotation = getRotationScore(outerwear);
 
   const outerStyle = normalizeText(outerwear.style);
-  const topStyle = normalizeText(top.style);
-  const bottomStyle = normalizeText(bottom.style);
+  const topStyle = normalizeText(top?.style);
+  const bottomStyle = normalizeText(bottom?.style);
   const outerCat = resolveEffectiveCategory(outerwear);
 
   let synergy = 0;
@@ -1238,11 +1402,12 @@ const normalizeRotationPoints = (garments = []) => {
 const normalizeColorHarmonyPoints = (colorEvalScore, outerwear = null, top = null, bottom = null) => {
   const basePoints = 4 + ((clampScore(colorEvalScore, -2, 12) + 2) / 14) * 16;
   let outerwearBonus = 0;
-  if (outerwear && top && bottom) {
-    const topScore = evaluateColorPair(outerwear.color, top.color).score;
-    const bottomScore = evaluateColorPair(outerwear.color, bottom.color).score;
-    if (topScore >= 8 && bottomScore >= 8) outerwearBonus = 2;
-    else if (topScore >= 0 && bottomScore >= 0) outerwearBonus = 1;
+  if (outerwear && (top || bottom)) {
+    const scores = [top, bottom]
+      .filter(Boolean)
+      .map((piece) => evaluateColorPair(outerwear.color, piece.color).score);
+    if (scores.every((s) => s >= 8)) outerwearBonus = 2;
+    else if (scores.every((s) => s >= 0)) outerwearBonus = 1;
   }
   return Math.round(clampScore(basePoints + outerwearBonus, 0, 22));
 };
@@ -1366,8 +1531,12 @@ export const generateRuleBasedCandidates = (
   const canBuildTraditional =
     (normalizedOccasion === 'Wedding' || normalizedOccasion === 'Party' || normalizedOccasion === 'Other') &&
     byRole.traditional.length > 0;
+  const canBuildPartialStandard =
+    !canBuildStandard &&
+    !canBuildTraditional &&
+    (byRole.top.length > 0 || byRole.bottom.length > 0);
 
-  if (!canBuildStandard && !canBuildTraditional) {
+  if (!canBuildStandard && !canBuildPartialStandard && !canBuildTraditional) {
     const missingCategories = [];
     if (byRole.top.length === 0) missingCategories.push('Top (Shirt / T-shirt)');
     if (byRole.bottom.length === 0) missingCategories.push('Bottom (Trousers / Jeans)');
@@ -1477,11 +1646,22 @@ export const generateRuleBasedCandidates = (
     }
   }
 
-  // Standard top + bottom + optional outerwear + shoes + bounded optional accessories
-  if (canBuildStandard) {
-    for (const top of byRole.top) {
-      for (const bottom of byRole.bottom) {
-        const colorEval = evaluateColorPair(top.color, bottom.color);
+  // Standard top + bottom (or Closest Available single-anchor partial look when one essential core piece is absent)
+  if (canBuildStandard || canBuildPartialStandard) {
+    const topPool = byRole.top.length > 0 ? byRole.top : [null];
+    const bottomPool = byRole.bottom.length > 0 ? byRole.bottom : [null];
+
+    for (const top of topPool) {
+      for (const bottom of bottomPool) {
+        const coreGarments = [top, bottom].filter(Boolean);
+        const anchorGarment = coreGarments[0];
+        const colorEval =
+          top && bottom
+            ? evaluateColorPair(top.color, bottom.color)
+            : {
+                score: 4,
+                reason: `${anchorGarment.name} provides a clean ${anchorGarment.color || 'neutral'} base while you complete the remaining piece.`,
+              };
 
         const scoredOuterwear = byRole.outerwear
           .filter((outerwear) =>
@@ -1516,15 +1696,15 @@ export const generateRuleBasedCandidates = (
           byRole.shoes.length > 0
             ? [...byRole.shoes].sort(
                 (a, b) =>
-                  scoreShoeForOutfit(b, [top, bottom], normalizedOccasion) -
-                  scoreShoeForOutfit(a, [top, bottom], normalizedOccasion)
+                  scoreShoeForOutfit(b, coreGarments, normalizedOccasion) -
+                  scoreShoeForOutfit(a, coreGarments, normalizedOccasion)
               )
             : [null];
 
         for (let outerIdx = 0; outerIdx < outerwearVariants.length; outerIdx += 1) {
           const selectedOuterwear = outerwearVariants[outerIdx];
           for (const shoe of rankedShoes.slice(0, 3)) {
-            const baseForAcc = [top, bottom, selectedOuterwear, shoe].filter(Boolean);
+            const baseForAcc = [...coreGarments, selectedOuterwear, shoe].filter(Boolean);
             const selectedAccessories =
               rules.expectsAccessory || normalizedOccasion === 'Office'
                 ? selectCompatibleAccessoriesForOutfit(
@@ -1535,10 +1715,9 @@ export const generateRuleBasedCandidates = (
                   )
                 : [];
 
-            const items = [
-              { slot: 'top', garment: top },
-              { slot: 'bottom', garment: bottom },
-            ];
+            const items = [];
+            if (top) items.push({ slot: 'top', garment: top });
+            if (bottom) items.push({ slot: 'bottom', garment: bottom });
             if (selectedOuterwear) {
               items.push({ slot: 'outerwear', garment: selectedOuterwear });
             }
@@ -1572,7 +1751,7 @@ export const generateRuleBasedCandidates = (
             const score = computeNormalizedBaseScore({
               occasion: normalizedOccasion,
               rules,
-              coreGarments: [top, bottom],
+              coreGarments,
               allGarments: items.map((i) => i.garment),
               colorPoints,
               suitability,
@@ -1594,7 +1773,11 @@ export const generateRuleBasedCandidates = (
             });
 
             let pairingReason;
-            if (normalizedOccasion === 'Gym') {
+            if (!top || !bottom) {
+              const presentPiece = top || bottom;
+              const missingRoleDesc = !top ? 'top' : 'bottom';
+              pairingReason = `Closest available wardrobe look featuring ${presentPiece.name}; add a suitable ${missingRoleDesc} to complete this ${normalizedOccasion.toLowerCase()} outfit.`;
+            } else if (normalizedOccasion === 'Gym') {
               if (!suitability.isClosestAvailable) {
                 pairingReason = `Active gym pairing of ${top.name} and ${bottom.name}.`;
               } else if (suitability.bottomOk) {
@@ -1615,7 +1798,7 @@ export const generateRuleBasedCandidates = (
             const reasons = [
               colorEval.reason,
               pairingReason,
-              (top.wearCount ?? 0) === 0 || (bottom.wearCount ?? 0) === 0
+              (top?.wearCount ?? 0) === 0 || (bottom?.wearCount ?? 0) === 0
                 ? 'Prioritizes less-worn items in your wardrobe to add variety.'
                 : null,
             ].filter(Boolean);
@@ -1635,8 +1818,8 @@ export const generateRuleBasedCandidates = (
               titleSuffix,
               occasion: normalizedOccasion,
               items,
-              top,
-              bottom,
+              top: top || null,
+              bottom: bottom || null,
               shoes: shoe,
               missingItems,
               baseScore: score,
@@ -1651,7 +1834,7 @@ export const generateRuleBasedCandidates = (
 
   candidates.sort((a, b) => b.baseScore - a.baseScore);
 
-  const selected = candidates.slice(0, limit);
+  const selected = diversifyRankedCandidates(candidates, limit);
   ensureUniqueCandidateTitles(selected);
 
   return {

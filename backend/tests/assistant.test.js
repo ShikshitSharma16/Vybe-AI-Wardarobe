@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 
 import {
   CLARIFICATION_OCCASIONS,
+  handleConversationalStylingTurn,
   handleStylingAssistantRequest,
   parseStylingPrompt,
 } from '../src/services/assistantService.js';
+import { getCoreCombinationKey } from '../src/services/recommendationEngine.js';
 
 const TEST_PROFILE = {
   personalizationEnabled: true,
@@ -217,4 +219,67 @@ test('Weather and season context uses user-provided context without fabricating 
     'Summer request should avoid Winter jackets'
   );
   assert.match(hotResp.reply, /Summer-specific/i);
+});
+
+test('Assistant alternatives stay diverse across core outfits when available and backfill on single-core wardrobes', async () => {
+  const multiCoreWardrobe = [
+    { _id: 'at1', name: 'White Shirt', category: 'Shirt', color: 'White', style: 'Casual', season: 'All-Season', wearCount: 0 },
+    { _id: 'at2', name: 'Olive Polo', category: 'Polo', color: 'Olive', style: 'Casual', season: 'All-Season', wearCount: 0 },
+    { _id: 'at3', name: 'Navy Tee', category: 'T-shirt', color: 'Navy', style: 'Casual', season: 'All-Season', wearCount: 0 },
+    { _id: 'ab1', name: 'Black Jeans', category: 'Jeans', color: 'Black', style: 'Casual', season: 'All-Season', wearCount: 0 },
+    { _id: 'ab2', name: 'Beige Chinos', category: 'Chinos', color: 'Beige', style: 'Casual', season: 'All-Season', wearCount: 0 },
+    { _id: 'as1', name: 'White Sneakers', category: 'Sneakers', color: 'White', style: 'Casual', season: 'All-Season', wearCount: 0 },
+    { _id: 'as2', name: 'Black Sneakers', category: 'Sneakers', color: 'Black', style: 'Casual', season: 'All-Season', wearCount: 0 },
+    { _id: 'as3', name: 'Tan Loafers', category: 'Loafers', color: 'Tan', style: 'Casual', season: 'All-Season', wearCount: 0 },
+  ];
+
+  const multiTurnRes = await handleConversationalStylingTurn({
+    userId: 'assistant-div-user',
+    garments: multiCoreWardrobe,
+    prompt: 'Suggest a casual outfit',
+    profile: TEST_PROFILE,
+  });
+  assert.ok(multiTurnRes.recommendedOutfit);
+  assert.equal(multiTurnRes.alternatives.length, 3);
+
+  const combinedKeys = [
+    multiTurnRes.recommendedOutfit,
+    ...multiTurnRes.alternatives,
+  ].map(getCoreCombinationKey);
+  assert.equal(
+    new Set(combinedKeys).size,
+    4,
+    'Recommended outfit plus 3 alternatives must represent 4 distinct core outfits'
+  );
+
+  // Follow-up "Suggest another option" picks another core outfit before shoe backfill
+  const followUpRes = await handleConversationalStylingTurn({
+    userId: 'assistant-div-user',
+    garments: multiCoreWardrobe,
+    prompt: 'Suggest another option',
+    previousState: multiTurnRes.nextState,
+    profile: TEST_PROFILE,
+  });
+  assert.notEqual(
+    getCoreCombinationKey(followUpRes.recommendedOutfit),
+    getCoreCombinationKey(multiTurnRes.recommendedOutfit),
+    'Follow-up suggestion should switch core garments rather than swapping shoes on the same look'
+  );
+
+  // Single-core wardrobe with multiple shoes still backfills alternatives cleanly
+  const singleCoreWardrobe = [
+    multiCoreWardrobe[0],
+    multiCoreWardrobe[3],
+    multiCoreWardrobe[5],
+    multiCoreWardrobe[6],
+    multiCoreWardrobe[7],
+  ];
+  const backfillRes = await handleConversationalStylingTurn({
+    userId: 'assistant-single-user',
+    garments: singleCoreWardrobe,
+    prompt: 'Suggest a casual outfit',
+    profile: TEST_PROFILE,
+  });
+  assert.ok(backfillRes.recommendedOutfit);
+  assert.equal(backfillRes.alternatives.length, 2);
 });

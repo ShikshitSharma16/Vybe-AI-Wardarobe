@@ -9,6 +9,8 @@ import {
   Garment,
   OutfitRecommendation,
   SavedOutfit,
+  ShoppingProductsRequest,
+  ShoppingProductsResponse,
   StyleCheckEvaluation,
   StylingConversationState,
   UserProfile,
@@ -17,6 +19,23 @@ import {
 } from '@/types/vybe';
 
 const DEFAULT_TIMEOUT_MS = 15000;
+
+export class VybeApiError extends Error {
+  status: number;
+  code?: string;
+  data?: unknown;
+
+  constructor(
+    message: string,
+    options: { status: number; code?: string; data?: unknown }
+  ) {
+    super(message);
+    this.name = 'VybeApiError';
+    this.status = options.status;
+    this.code = options.code;
+    this.data = options.data;
+  }
+}
 
 async function requestJson<T>(
   path: string,
@@ -27,8 +46,13 @@ async function requestJson<T>(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
+  const onExternalAbort = () => controller.abort();
   if (externalSignal) {
-    externalSignal.addEventListener('abort', () => controller.abort());
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort);
+    }
   }
 
   try {
@@ -42,12 +66,22 @@ async function requestJson<T>(
     if (!response.ok) {
       const errorMessage =
         data?.message || data?.detail || `Request failed (${response.status})`;
-      throw new Error(errorMessage);
+      throw new VybeApiError(errorMessage, {
+        status: response.status,
+        code: typeof data?.code === 'string' ? data.code : undefined,
+        data,
+      });
     }
 
     return data as T;
   } catch (error) {
     if (controller.signal.aborted) {
+      if (externalSignal?.aborted) {
+        throw new VybeApiError('Shopping request was cancelled.', {
+          status: 0,
+          code: 'REQUEST_ABORTED',
+        });
+      }
       throw new Error(
         'Request timed out. Check that the VYBE backend is running on your Wi-Fi network.'
       );
@@ -55,6 +89,9 @@ async function requestJson<T>(
     throw error;
   } finally {
     clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -258,38 +295,62 @@ export const vybeApi = {
     garmentIds: string[];
     notes?: string;
     imageUri?: string | null;
+    photoConsentGranted?: boolean;
+    nonPersonalImageConfirmed?: boolean;
   }) => {
     if (payload.imageUri) {
       const formData = new FormData();
       await appendImageToFormData(formData, 'image', payload.imageUri);
       formData.append('occasion', payload.occasion);
       formData.append('garmentIds', JSON.stringify(payload.garmentIds));
+      formData.append(
+        'photoConsentGranted',
+        String(payload.photoConsentGranted === true)
+      );
+      formData.append(
+        'nonPersonalImageConfirmed',
+        String(payload.nonPersonalImageConfirmed === true)
+      );
       if (payload.notes) {
         formData.append('notes', payload.notes);
       }
 
-      return requestJson<{ success: boolean; evaluation: StyleCheckEvaluation }>(
-        '/api/outfits/style-check',
-        {
-          method: 'POST',
-          body: formData,
-          timeoutMs: 25000,
-        }
-      );
+      const data = await requestJson<{
+        success: boolean;
+        evaluation: StyleCheckEvaluation;
+      }>('/api/outfits/style-check', {
+        method: 'POST',
+        body: formData,
+        timeoutMs: 25000,
+      });
+
+      if (!data?.evaluation || typeof data.evaluation.stylingScore !== 'number') {
+        throw new Error(
+          'Received an empty or unreadable Style Check response from the server.'
+        );
+      }
+      return data;
     }
 
-    return requestJson<{ success: boolean; evaluation: StyleCheckEvaluation }>(
-      '/api/outfits/style-check',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          occasion: payload.occasion,
-          garmentIds: payload.garmentIds,
-          notes: payload.notes || '',
-        }),
-      }
-    );
+    const data = await requestJson<{
+      success: boolean;
+      evaluation: StyleCheckEvaluation;
+    }>('/api/outfits/style-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        occasion: payload.occasion,
+        garmentIds: payload.garmentIds,
+        notes: payload.notes || '',
+      }),
+    });
+
+    if (!data?.evaluation || typeof data.evaluation.stylingScore !== 'number') {
+      throw new Error(
+        'Received an empty or unreadable Style Check response from the server.'
+      );
+    }
+    return data;
   },
 
   // Assistant (one-shot + persistent multi-turn conversations)
@@ -319,6 +380,7 @@ export const vybeApi = {
       success: boolean;
       conversation: StylingConversationState;
       recommendedOutfit: OutfitRecommendation | null;
+      alternatives?: OutfitRecommendation[];
     }>(`/api/assistant/conversations/${id}`),
 
   sendConversationMessage: (
@@ -372,6 +434,19 @@ export const vybeApi = {
     requestJson<{ success: boolean; stats: WardrobeStats }>(
       '/api/history/stats'
     ),
+
+  // On-demand Live Shopping Catalog
+  searchShoppingProducts: (
+    payload: ShoppingProductsRequest,
+    signal?: AbortSignal
+  ) =>
+    requestJson<ShoppingProductsResponse>('/api/shopping/products', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+      timeoutMs: 15000,
+    }),
 
   // Profile & Preferences
   getProfile: () =>
