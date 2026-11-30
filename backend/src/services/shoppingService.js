@@ -417,6 +417,237 @@ export const buildRetailerSearchQuery = ({
   return `${occasionHint}${baseLabel}`.replace(/\s+/g, ' ').trim();
 };
 
+const QUERY_STOPWORDS = new Set([
+  'suitable',
+  'appropriate',
+  'versatile',
+  'clean',
+  'breathable',
+  'structured',
+  'stylish',
+  'classic',
+  'minimalist',
+  'matching',
+  'everyday',
+  'needed',
+  'recommended',
+  'requested',
+  'explicitly',
+  'missing',
+  'outfit',
+  'attire',
+  'wear',
+  'look',
+  'looks',
+  'piece',
+  'item',
+  'items',
+  'your',
+  'wardrobe',
+]);
+
+const BROADER_SLOT_FALLBACK_QUERIES = {
+  top: 'shirt',
+  bottom: 'trousers',
+  outerwear: 'jacket',
+  shoes: 'shoes',
+  traditional: 'ethnic wear',
+  accessory: 'leather belt',
+};
+
+const SLOT_PRIMARY_NOUN = {
+  top: 'shirt',
+  bottom: 'trousers',
+  outerwear: 'jacket',
+  shoes: 'shoes',
+  traditional: 'ethnic wear',
+  accessory: 'belt',
+};
+
+const ACCESSORY_SEARCH_NOUNS = [
+  { keywords: ['pocket square'], noun: 'pocket square' },
+  { keywords: ['necktie', 'tie'], noun: 'tie' },
+  { keywords: ['watch', 'wristwatch'], noun: 'watch' },
+  { keywords: ['belt'], noun: 'belt' },
+  { keywords: ['bag', 'briefcase', 'tote', 'backpack'], noun: 'bag' },
+];
+
+const cleanCatalogTokens = (text) =>
+  String(text || '')
+    .toLowerCase()
+    .replace(/\bfootwear\b/g, 'shoes')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => tok && !QUERY_STOPWORDS.has(tok));
+
+const deduplicateOrderedWords = (words) => {
+  const seen = new Set();
+  const result = [];
+  for (const word of words) {
+    if (!word || seen.has(word)) continue;
+    seen.add(word);
+    result.push(word);
+  }
+  return result;
+};
+
+const segmentHasSlotNoun = (tokens, slot) => {
+  const slotTerms = new Set(SLOT_KEYWORDS_FOR_RELEVANCE[slot] || []);
+  return tokens.some((tok) => slotTerms.has(tok));
+};
+
+/**
+ * Builds concise, e-commerce-friendly catalog search keywords without altering
+ * human-readable missing.label strings or inventing unsupported attributes (gender, brand).
+ */
+export const buildNormalizedCatalogSearchQuery = ({
+  slot = null,
+  label = '',
+  occasion = '',
+} = {}) => {
+  const safeSlot = String(slot || '').trim().toLowerCase();
+  const safeOccasion = String(occasion || '').trim();
+  const rawLabel = String(label || '').trim();
+
+  if (safeSlot === 'traditional' && /\b(?:traditional|festive|ethnic)\b/i.test(rawLabel) && !/\b(?:kurta|sherwani|saree|lehenga|dhoti)\b/i.test(rawLabel)) {
+    const tradTokens = cleanCatalogTokens(rawLabel.replace(/[\/,&]+/g, ' ')).filter(
+      (t) => t !== 'ethnic'
+    );
+    if (safeOccasion && safeOccasion.toLowerCase() === 'wedding' && !tradTokens.includes('festive') && !tradTokens.includes('wedding')) {
+      tradTokens.unshift('festive');
+    }
+    return deduplicateOrderedWords([...tradTokens, 'ethnic', 'wear']).join(' ');
+  }
+
+  const rawSegments = rawLabel
+    .split(/\s*(?:,|\/|&|\bor\b)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let chosenTokens = [];
+  if (rawSegments.length > 0) {
+    const nounSegment = rawSegments.find((seg) => segmentHasSlotNoun(cleanCatalogTokens(seg), safeSlot));
+    const firstTokens = cleanCatalogTokens(rawSegments[0]);
+    if (nounSegment && nounSegment === rawSegments[0]) {
+      chosenTokens = firstTokens;
+    } else if (nounSegment && firstTokens.length <= 2) {
+      // Preserve qualifier from leading token (e.g., "Festive / Dress Footwear" -> "festive shoes")
+      const nounTokens = cleanCatalogTokens(nounSegment);
+      const slotNoun = nounTokens[nounTokens.length - 1] || SLOT_PRIMARY_NOUN[safeSlot] || '';
+      chosenTokens = [...firstTokens, ...(slotNoun ? [slotNoun] : [])];
+    } else if (nounSegment) {
+      chosenTokens = cleanCatalogTokens(nounSegment);
+    } else {
+      chosenTokens = firstTokens;
+    }
+  }
+
+  // Replace generic word "outerwear" with concrete search term without changing outerwear context
+  chosenTokens = chosenTokens.map((tok) => {
+    if (tok !== 'outerwear') return tok;
+    const occLower = safeOccasion.toLowerCase();
+    return ['formal', 'interview', 'office', 'wedding'].includes(occLower) ? 'blazer' : 'jacket';
+  });
+
+  // Drop empty lifestyle keyword "interview" verbatim; ensure formal/professional tone remains
+  chosenTokens = chosenTokens.filter((t) => t !== 'interview' && t !== 'college');
+
+  if (chosenTokens.length === 0 && safeSlot && SLOT_PRIMARY_NOUN[safeSlot]) {
+    chosenTokens = [SLOT_PRIMARY_NOUN[safeSlot]];
+  }
+
+  // Append slot noun if qualifiers alone remain (e.g. "Formal" without noun)
+  if (safeSlot && SLOT_KEYWORDS_FOR_RELEVANCE[safeSlot] && !segmentHasSlotNoun(chosenTokens, safeSlot)) {
+    const defaultNoun = SLOT_PRIMARY_NOUN[safeSlot];
+    if (defaultNoun) {
+      chosenTokens.push(...defaultNoun.split(' '));
+    }
+  }
+
+  // Include occasion modifier ONLY when it helps search specificity and isn't redundant
+  const occLower = safeOccasion.toLowerCase();
+  const joinedLower = chosenTokens.join(' ');
+  let occasionPrefix = '';
+  if (occLower === 'gym' && !/\b(?:gym|athletic|training|running|workout|sport)\b/i.test(joinedLower)) {
+    occasionPrefix = 'gym';
+  } else if (occLower === 'formal' && !/\b(?:formal|dress|tailored|professional|suit)\b/i.test(joinedLower)) {
+    occasionPrefix = 'formal';
+  } else if (occLower === 'interview' && !/\b(?:formal|dress|tailored|professional)\b/i.test(joinedLower)) {
+    occasionPrefix = 'formal';
+  } else if (occLower === 'office' && !/\b(?:office|formal|professional|tailored|dress|collared)\b/i.test(joinedLower)) {
+    occasionPrefix = 'formal';
+  } else if (occLower === 'wedding' && !/\b(?:wedding|festive|traditional|ethnic|formal|dress|tailored)\b/i.test(joinedLower)) {
+    occasionPrefix = 'festive';
+  } else if (occLower === 'party' && safeSlot !== 'accessory' && !/\b(?:party|festive|sequin)\b/i.test(joinedLower)) {
+    occasionPrefix = 'party';
+  }
+
+  const finalWords = deduplicateOrderedWords(
+    occasionPrefix ? [occasionPrefix, ...chosenTokens] : chosenTokens
+  );
+
+  return finalWords.join(' ').trim() || BROADER_SLOT_FALLBACK_QUERIES[safeSlot] || 'clothing';
+};
+
+/**
+ * Builds a single broader slot-level query for controlled fallback retry
+ * after SerpApi returns a recognized zero-results error on the primary query.
+ */
+export const buildBroaderFallbackSearchQuery = ({
+  slot = null,
+  label = '',
+} = {}) => {
+  const safeSlot = String(slot || '').trim().toLowerCase();
+  const lowerLabel = String(label || '').toLowerCase();
+
+  if (safeSlot === 'top') {
+    if (/\b(?:t-?shirt|tee)\b/i.test(lowerLabel) && !/\bshirt\b(?!.*\b(?:t-?shirt|tee)\b)/i.test(lowerLabel)) {
+      return 't-shirt';
+    }
+    if (/\bpolo\b/i.test(lowerLabel) && !/\bshirt\b/i.test(lowerLabel)) {
+      return 'polo shirt';
+    }
+    return 'shirt';
+  }
+
+  if (safeSlot === 'bottom') {
+    if (/^\s*jeans\b/i.test(lowerLabel)) return 'jeans';
+    if (/\b(?:trackpants?|joggers?)\b/i.test(lowerLabel)) return 'trackpants';
+    if (/\bshorts?\b/i.test(lowerLabel) && !/\b(?:trouser|pant|jean|jogger)\b/i.test(lowerLabel)) {
+      return 'shorts';
+    }
+    return 'trousers';
+  }
+
+  if (safeSlot === 'outerwear') {
+    if (/\bblazer\b/i.test(lowerLabel)) return 'blazer';
+    if (/\bcoat\b/i.test(lowerLabel) && !/\bjacket\b/i.test(lowerLabel)) return 'coat';
+    return 'jacket';
+  }
+
+  if (safeSlot === 'shoes') {
+    if (/\b(?:sneakers?|trainers?)\b/i.test(lowerLabel)) return 'sneakers';
+    if (/\bloafers?\b/i.test(lowerLabel)) return 'loafers';
+    return 'shoes';
+  }
+
+  if (safeSlot === 'accessory') {
+    for (const entry of ACCESSORY_SEARCH_NOUNS) {
+      if (entry.keywords.some((kw) => lowerLabel.includes(kw))) {
+        return entry.noun;
+      }
+    }
+    return 'leather belt';
+  }
+
+  if (safeSlot === 'traditional') {
+    return 'ethnic wear';
+  }
+
+  return BROADER_SLOT_FALLBACK_QUERIES[safeSlot] || 'clothing';
+};
+
 /**
  * Generates transparent shopping SEARCH links (explicitly labeled as search links,
  * NEVER disguised as direct product pages or carrying fake prices/ratings).
@@ -737,11 +968,23 @@ export const fetchApprovedCatalogProducts = async ({
   }
 
   try {
+    const primaryQuery = buildNormalizedCatalogSearchQuery({
+      slot,
+      label,
+      occasion,
+    });
+    const fallbackQuery = buildBroaderFallbackSearchQuery({
+      slot,
+      label,
+      occasion,
+    });
+
     const providerResponse = await catalogFetcher({
       slot,
       label,
       occasion,
-      query: buildRetailerSearchQuery({ slot, label, occasion, pairedColors }),
+      query: primaryQuery,
+      fallbackQuery,
       effectiveBudget,
     });
 

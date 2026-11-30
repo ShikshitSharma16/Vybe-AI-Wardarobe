@@ -1,4 +1,8 @@
 import { createUserWindowRateLimiter } from './llmStylingService.js';
+import {
+  buildBroaderFallbackSearchQuery,
+  buildNormalizedCatalogSearchQuery,
+} from './shoppingService.js';
 
 /**
  * SerpApi Google Shopping Provider Adapter (Backend Only)
@@ -17,6 +21,7 @@ import { createUserWindowRateLimiter } from './llmStylingService.js';
 export const SERPAPI_SEARCH_ENDPOINT = 'https://serpapi.com/search';
 export const DEFAULT_SHOPPING_PROVIDER = 'serpapi';
 export const DEFAULT_SHOPPING_TIMEOUT_MS = 8000;
+export const UPSTREAM_MAX_PRICE_RELAXATION_FACTOR = 1.5;
 export const SHOPPING_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 export const SHOPPING_CACHE_MAX_ENTRIES = 200;
 
@@ -57,6 +62,16 @@ const sanitizeSystemErrorCode = (rawCode) => {
   return SAFE_SYSTEM_CODE_PATTERN.test(trimmed) ? trimmed : null;
 };
 
+const sanitizeQueryForLog = (rawQuery) => {
+  if (typeof rawQuery !== 'string') return null;
+  const cleaned = rawQuery
+    .replace(/api_key=[^&\s]+/gi, 'api_key=[redacted]')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.slice(0, 100) : null;
+};
+
 const emitShoppingLog = (
   level,
   {
@@ -65,20 +80,37 @@ const emitShoppingLog = (
     provider,
     statusCode = null,
     cacheHit = null,
+    cacheOutcome = null,
     errorCategory = null,
     errorName = null,
     errorCode = null,
+    slot = null,
+    occasion = null,
+    sanitizedQuery = null,
+    queryStage = null,
+    effectiveMinInr = undefined,
+    effectiveMaxInr = undefined,
+    upstreamMaxInr = undefined,
   }
 ) => {
   const safeName = sanitizeErrorName(errorName);
   const safeErrCode = sanitizeSystemErrorCode(errorCode);
+  const safeQuery = sanitizeQueryForLog(sanitizedQuery);
   const entry = {
     operation,
     code,
     provider,
     ...(typeof statusCode === 'number' ? { statusCode } : {}),
     ...(typeof cacheHit === 'boolean' ? { cacheHit } : {}),
+    ...(typeof cacheOutcome === 'string' && cacheOutcome ? { cacheOutcome } : {}),
     ...(typeof errorCategory === 'string' && errorCategory ? { errorCategory } : {}),
+    ...(typeof slot === 'string' && slot ? { slot } : {}),
+    ...(typeof occasion === 'string' && occasion ? { occasion } : {}),
+    ...(safeQuery ? { sanitizedQuery: safeQuery } : {}),
+    ...(typeof queryStage === 'string' && queryStage ? { queryStage } : {}),
+    ...(effectiveMinInr !== undefined ? { effectiveMinInr } : {}),
+    ...(effectiveMaxInr !== undefined ? { effectiveMaxInr } : {}),
+    ...(upstreamMaxInr !== undefined ? { upstreamMaxInr } : {}),
     ...(safeName ? { errorName: safeName } : {}),
     ...(safeErrCode ? { errorCode: safeErrCode } : {}),
   };
@@ -150,6 +182,7 @@ export const buildShoppingCacheKey = ({
   provider = getConfiguredShoppingProvider(),
   query = '',
   effectiveBudget = null,
+  queryStage = 'primary',
 }) => {
   const minPart =
     typeof effectiveBudget?.minInr === 'number' &&
@@ -166,6 +199,7 @@ export const buildShoppingCacheKey = ({
 
   return JSON.stringify({
     provider: String(provider || 'serpapi').toLowerCase(),
+    queryStage: String(queryStage || 'primary').trim().toLowerCase(),
     query: String(query || '').trim().toLowerCase().replace(/\s+/g, ' '),
     minInr: minPart,
     maxInr: maxPart,
@@ -327,15 +361,55 @@ const classifyHttpFailureCode = (status) => {
   return 'SHOPPING_PROVIDER_ERROR';
 };
 
+export const resolveUpstreamPriceConstraints = (
+  effectiveBudget = null,
+  { relaxMaxPrice = true, includeMaxPrice = true } = {}
+) => {
+  const effectiveMinInr =
+    typeof effectiveBudget?.minInr === 'number' &&
+    Number.isFinite(effectiveBudget.minInr) &&
+    effectiveBudget.minInr > 0
+      ? Math.round(effectiveBudget.minInr)
+      : null;
+
+  const effectiveMaxInr =
+    typeof effectiveBudget?.maxInr === 'number' &&
+    Number.isFinite(effectiveBudget.maxInr) &&
+    effectiveBudget.maxInr > 0
+      ? Math.round(effectiveBudget.maxInr)
+      : null;
+
+  let upstreamMaxInr = null;
+  if (includeMaxPrice && effectiveMaxInr !== null) {
+    upstreamMaxInr = relaxMaxPrice
+      ? Math.round(effectiveMaxInr * UPSTREAM_MAX_PRICE_RELAXATION_FACTOR)
+      : effectiveMaxInr;
+  }
+
+  return {
+    effectiveMinInr,
+    effectiveMaxInr,
+    upstreamMaxInr,
+  };
+};
+
+const finalizePublicResult = (rawResult) => {
+  if (!rawResult || typeof rawResult !== 'object') return rawResult;
+  const { _emptyProviderResults, ...publicResult } = rawResult;
+  return publicResult;
+};
+
 /**
- * Fetches live Google Shopping results via SerpApi for a single missing-item query.
- * Returns normalized-ready raw products (`products[]`) or controlled `not_configured` /
- * `unavailable` status without throwing secrets or raw upstream errors.
+ * Fetches live Google Shopping results via SerpApi for a single missing-item query,
+ * with at most one non-recursive broader slot-based fallback when SerpApi returns
+ * HTTP 200 recognized zero-results. Never retries auth/quota/rate-limit/network errors.
  */
 export const searchSerpApiShoppingProducts = async ({
   slot,
   label,
+  occasion = null,
   query,
+  fallbackQuery = null,
   effectiveBudget = null,
   clientOverride = null,
   nowFn = () => Date.now(),
@@ -373,8 +447,13 @@ export const searchSerpApiShoppingProducts = async ({
     };
   }
 
-  const normalizedQuery = String(query || label || slot || '').trim();
-  if (!normalizedQuery) {
+  const explicitQuery = typeof query === 'string' ? query.replace(/\s+/g, ' ').trim() : '';
+  const normalizedPrimary =
+    explicitQuery ||
+    buildNormalizedCatalogSearchQuery({ slot, label, occasion }) ||
+    String(label || slot || '').trim();
+
+  if (!normalizedPrimary) {
     return {
       integrationStatus: 'unavailable',
       provider: null,
@@ -384,175 +463,290 @@ export const searchSerpApiShoppingProducts = async ({
     };
   }
 
-  const now = nowFn();
-  const cacheKey = buildShoppingCacheKey({
-    provider,
-    query: normalizedQuery,
-    effectiveBudget,
-  });
+  const safeSlot = typeof slot === 'string' && slot.trim() ? slot.trim().toLowerCase() : null;
+  const safeOccasion = typeof occasion === 'string' && occasion.trim() ? occasion.trim() : null;
 
-  const cached = readValidCacheEntry(cacheKey, now);
-  if (cached) {
-    return {
-      ...cached,
-      cacheHit: true,
-    };
-  }
+  const explicitFallback =
+    fallbackQuery === ''
+      ? ''
+      : typeof fallbackQuery === 'string' && fallbackQuery.trim()
+        ? fallbackQuery.replace(/\s+/g, ' ').trim()
+        : label || slot
+          ? buildBroaderFallbackSearchQuery({ slot, label, occasion })
+          : '';
 
-  if (inFlightRequests.has(cacheKey)) {
-    return inFlightRequests.get(cacheKey);
-  }
+  const canAttemptFallback =
+    Boolean(explicitFallback) &&
+    explicitFallback.toLowerCase() !== normalizedPrimary.toLowerCase();
 
-  const executeLookup = async () => {
-    const searchParams = new URLSearchParams({
-      engine: 'google_shopping',
-      q: normalizedQuery,
-      gl: 'in',
-      google_domain: 'google.co.in',
-      hl: 'en',
-      direct_link: 'true',
-      api_key: apiKey || 'test-injected-client-key',
+  const executeSingleStageLookup = async ({
+    queryText,
+    queryStage,
+    includeMaxPrice,
+    relaxMaxPrice,
+  }) => {
+    const { effectiveMinInr, effectiveMaxInr, upstreamMaxInr } =
+      resolveUpstreamPriceConstraints(effectiveBudget, {
+        relaxMaxPrice,
+        includeMaxPrice,
+      });
+
+    const stageCacheKey = buildShoppingCacheKey({
+      provider,
+      queryStage,
+      query: queryText,
+      effectiveBudget: {
+        minInr: effectiveMinInr,
+        maxInr: upstreamMaxInr,
+      },
     });
 
-    if (
-      typeof effectiveBudget?.minInr === 'number' &&
-      Number.isFinite(effectiveBudget.minInr) &&
-      effectiveBudget.minInr > 0
-    ) {
-      searchParams.set('min_price', String(Math.round(effectiveBudget.minInr)));
-    }
-    if (
-      typeof effectiveBudget?.maxInr === 'number' &&
-      Number.isFinite(effectiveBudget.maxInr) &&
-      effectiveBudget.maxInr > 0
-    ) {
-      searchParams.set('max_price', String(Math.round(effectiveBudget.maxInr)));
+    const cached = readValidCacheEntry(stageCacheKey, nowFn());
+    if (cached) {
+      return {
+        ...cached,
+        cacheHit: true,
+      };
     }
 
-    const requestUrl = `${SERPAPI_SEARCH_ENDPOINT}?${searchParams.toString()}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (inFlightRequests.has(stageCacheKey)) {
+      return inFlightRequests.get(stageCacheKey);
+    }
 
-    try {
-      const fetchFn =
-        typeof activeClient === 'function'
-          ? activeClient
-          : activeClient?.fetch || globalThis.fetch;
-
-      const response = await fetchFn(requestUrl, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
+    const runHttpAttempt = async () => {
+      const searchParams = new URLSearchParams({
+        engine: 'google_shopping',
+        q: queryText,
+        gl: 'in',
+        google_domain: 'google.co.in',
+        hl: 'en',
+        direct_link: 'true',
+        api_key: apiKey || 'test-injected-client-key',
       });
 
-      if (!response || !response.ok) {
-        const status = response?.status ?? null;
-        const code = classifyHttpFailureCode(status);
-        emitShoppingLog('warn', {
-          operation: 'searchSerpApiShoppingProducts',
-          code,
-          provider,
-          statusCode: status,
-          errorCategory: 'http_error',
-        });
-        return {
-          integrationStatus: 'unavailable',
-          provider: null,
-          products: [],
-          cacheHit: false,
-          errorCode: code,
-          note: CONTROLLED_ERRORS[code],
-        };
+      if (effectiveMinInr !== null) {
+        searchParams.set('min_price', String(effectiveMinInr));
+      }
+      if (upstreamMaxInr !== null) {
+        searchParams.set('max_price', String(upstreamMaxInr));
       }
 
-      let parsed;
+      const requestUrl = `${SERPAPI_SEARCH_ENDPOINT}?${searchParams.toString()}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
       try {
-        parsed = await response.json();
-      } catch (parseErr) {
-        emitShoppingLog('warn', {
-          operation: 'searchSerpApiShoppingProducts',
-          code: 'SHOPPING_INVALID_RESPONSE',
-          provider,
-          statusCode: response.status,
-          errorCategory: 'invalid_json',
-          errorName: parseErr?.name || 'SyntaxError',
+        const fetchFn =
+          typeof activeClient === 'function'
+            ? activeClient
+            : activeClient?.fetch || globalThis.fetch;
+
+        const response = await fetchFn(requestUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
         });
-        return {
-          integrationStatus: 'unavailable',
-          provider: null,
-          products: [],
-          cacheHit: false,
-          errorCode: 'SHOPPING_INVALID_RESPONSE',
-          note: CONTROLLED_ERRORS.SHOPPING_INVALID_RESPONSE,
-        };
-      }
 
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        emitShoppingLog('warn', {
-          operation: 'searchSerpApiShoppingProducts',
-          code: 'SHOPPING_INVALID_RESPONSE',
-          provider,
-          statusCode: response.status,
-          errorCategory: 'invalid_json',
-        });
-        return {
-          integrationStatus: 'unavailable',
-          provider: null,
-          products: [],
-          cacheHit: false,
-          errorCode: 'SHOPPING_INVALID_RESPONSE',
-          note: CONTROLLED_ERRORS.SHOPPING_INVALID_RESPONSE,
-        };
-      }
-
-      if (typeof parsed.error === 'string' && parsed.error.trim().length > 0) {
-        const trimmedErr = parsed.error.trim();
-        const lowerErr = trimmedErr.toLowerCase();
-
-        if (
-          !lowerErr.includes('invalid api key') &&
-          !lowerErr.includes('unauthorized') &&
-          !lowerErr.includes('run out of searches') &&
-          !lowerErr.includes('rate limit') &&
-          !lowerErr.includes('quota') &&
-          isRecognizedEmptyResultsMessage(trimmedErr)
-        ) {
+        if (!response || !response.ok) {
+          const status = response?.status ?? null;
+          const code = classifyHttpFailureCode(status);
           emitShoppingLog('warn', {
             operation: 'searchSerpApiShoppingProducts',
-            code: 'SHOPPING_EMPTY_RESULTS',
+            code,
             provider,
-            statusCode: response.status,
-            errorCategory: 'empty_provider_results',
+            statusCode: status,
+            cacheHit: false,
+            cacheOutcome: 'miss',
+            errorCategory: 'http_error',
+            slot: safeSlot,
+            occasion: safeOccasion,
+            sanitizedQuery: queryText,
+            queryStage,
           });
-          const emptyCacheableResult = {
-            integrationStatus: 'configured',
-            provider: 'serpapi',
+          return {
+            integrationStatus: 'unavailable',
+            provider: null,
             products: [],
             cacheHit: false,
+            errorCode: code,
+            note: CONTROLLED_ERRORS[code],
           };
-          writeCacheEntry(cacheKey, emptyCacheableResult, {
-            now: nowFn(),
-            ttlMs: cacheTtlMs,
-            maxEntries: cacheMaxEntries,
-          });
-          return emptyCacheableResult;
         }
 
-        const code =
-          lowerErr.includes('invalid api key') || lowerErr.includes('unauthorized')
-            ? 'SHOPPING_PROVIDER_AUTH_ERROR'
-            : lowerErr.includes('run out of searches') ||
-                lowerErr.includes('rate limit') ||
-                lowerErr.includes('quota')
-              ? 'SHOPPING_PROVIDER_RATE_LIMITED'
-              : 'SHOPPING_PROVIDER_ERROR';
+        let parsed;
+        try {
+          parsed = await response.json();
+        } catch (parseErr) {
+          emitShoppingLog('warn', {
+            operation: 'searchSerpApiShoppingProducts',
+            code: 'SHOPPING_INVALID_RESPONSE',
+            provider,
+            statusCode: response.status,
+            cacheHit: false,
+            cacheOutcome: 'miss',
+            errorCategory: 'invalid_json',
+            slot: safeSlot,
+            occasion: safeOccasion,
+            sanitizedQuery: queryText,
+            queryStage,
+            errorName: parseErr?.name || 'SyntaxError',
+          });
+          return {
+            integrationStatus: 'unavailable',
+            provider: null,
+            products: [],
+            cacheHit: false,
+            errorCode: 'SHOPPING_INVALID_RESPONSE',
+            note: CONTROLLED_ERRORS.SHOPPING_INVALID_RESPONSE,
+          };
+        }
+
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          emitShoppingLog('warn', {
+            operation: 'searchSerpApiShoppingProducts',
+            code: 'SHOPPING_INVALID_RESPONSE',
+            provider,
+            statusCode: response.status,
+            cacheHit: false,
+            cacheOutcome: 'miss',
+            errorCategory: 'invalid_json',
+            slot: safeSlot,
+            occasion: safeOccasion,
+            sanitizedQuery: queryText,
+            queryStage,
+          });
+          return {
+            integrationStatus: 'unavailable',
+            provider: null,
+            products: [],
+            cacheHit: false,
+            errorCode: 'SHOPPING_INVALID_RESPONSE',
+            note: CONTROLLED_ERRORS.SHOPPING_INVALID_RESPONSE,
+          };
+        }
+
+        if (typeof parsed.error === 'string' && parsed.error.trim().length > 0) {
+          const trimmedErr = parsed.error.trim();
+          const lowerErr = trimmedErr.toLowerCase();
+
+          if (
+            !lowerErr.includes('invalid api key') &&
+            !lowerErr.includes('unauthorized') &&
+            !lowerErr.includes('run out of searches') &&
+            !lowerErr.includes('rate limit') &&
+            !lowerErr.includes('quota') &&
+            isRecognizedEmptyResultsMessage(trimmedErr)
+          ) {
+            emitShoppingLog('warn', {
+              operation: 'searchSerpApiShoppingProducts',
+              code: 'SHOPPING_EMPTY_RESULTS',
+              provider,
+              statusCode: response.status,
+              cacheHit: false,
+              cacheOutcome: 'miss',
+              errorCategory: 'empty_provider_results',
+              slot: safeSlot,
+              occasion: safeOccasion,
+              sanitizedQuery: queryText,
+              queryStage,
+              effectiveMinInr,
+              effectiveMaxInr,
+              upstreamMaxInr,
+            });
+            const emptyCacheableResult = {
+              integrationStatus: 'configured',
+              provider: 'serpapi',
+              products: [],
+              cacheHit: false,
+              _emptyProviderResults: true,
+            };
+            writeCacheEntry(stageCacheKey, emptyCacheableResult, {
+              now: nowFn(),
+              ttlMs: cacheTtlMs,
+              maxEntries: cacheMaxEntries,
+            });
+            return emptyCacheableResult;
+          }
+
+          const code =
+            lowerErr.includes('invalid api key') || lowerErr.includes('unauthorized')
+              ? 'SHOPPING_PROVIDER_AUTH_ERROR'
+              : lowerErr.includes('run out of searches') ||
+                  lowerErr.includes('rate limit') ||
+                  lowerErr.includes('quota')
+                ? 'SHOPPING_PROVIDER_RATE_LIMITED'
+                : 'SHOPPING_PROVIDER_ERROR';
+
+          emitShoppingLog('warn', {
+            operation: 'searchSerpApiShoppingProducts',
+            code,
+            provider,
+            statusCode: response.status,
+            cacheHit: false,
+            cacheOutcome: 'miss',
+            errorCategory: 'provider_error_payload',
+            slot: safeSlot,
+            occasion: safeOccasion,
+            sanitizedQuery: queryText,
+            queryStage,
+          });
+          return {
+            integrationStatus: 'unavailable',
+            provider: null,
+            products: [],
+            cacheHit: false,
+            errorCode: code,
+            note: CONTROLLED_ERRORS[code],
+          };
+        }
+
+        const rawResults = Array.isArray(parsed.shopping_results)
+          ? parsed.shopping_results
+          : [];
+        const mappedProducts = rawResults
+          .map((item) => mapSerpApiShoppingItem(item, label || slot))
+          .filter(Boolean);
+
+        const cacheableResult = {
+          integrationStatus: 'configured',
+          provider: 'serpapi',
+          products: mappedProducts,
+          cacheHit: false,
+        };
+
+        writeCacheEntry(stageCacheKey, cacheableResult, {
+          now: nowFn(),
+          ttlMs: cacheTtlMs,
+          maxEntries: cacheMaxEntries,
+        });
+
+        return cacheableResult;
+      } catch (error) {
+        const isTimeout =
+          error?.name === 'AbortError' || controller.signal.aborted;
+        const code = isTimeout ? 'SHOPPING_TIMEOUT' : 'SHOPPING_PROVIDER_ERROR';
+        const errorName = sanitizeErrorName(error?.name) || 'Error';
+        const rawCauseCode = error?.cause?.code ?? error?.code ?? null;
+        const safeCauseCode = sanitizeSystemErrorCode(rawCauseCode);
+        const errorCategory = classifyNetworkErrorCategory({
+          isTimeout,
+          errorName,
+          errorCode: safeCauseCode,
+        });
 
         emitShoppingLog('warn', {
           operation: 'searchSerpApiShoppingProducts',
           code,
           provider,
-          statusCode: response.status,
-          errorCategory: 'provider_error_payload',
+          cacheHit: false,
+          cacheOutcome: 'miss',
+          errorCategory,
+          slot: safeSlot,
+          occasion: safeOccasion,
+          sanitizedQuery: queryText,
+          queryStage,
+          errorName,
+          errorCode: safeCauseCode,
         });
         return {
           integrationStatus: 'unavailable',
@@ -562,68 +756,42 @@ export const searchSerpApiShoppingProducts = async ({
           errorCode: code,
           note: CONTROLLED_ERRORS[code],
         };
+      } finally {
+        clearTimeout(timer);
       }
+    };
 
-      const rawResults = Array.isArray(parsed.shopping_results)
-        ? parsed.shopping_results
-        : [];
-      const mappedProducts = rawResults
-        .map((item) => mapSerpApiShoppingItem(item, label || slot))
-        .filter(Boolean);
+    const promise = runHttpAttempt().finally(() => {
+      inFlightRequests.delete(stageCacheKey);
+    });
+    inFlightRequests.set(stageCacheKey, promise);
 
-      const cacheableResult = {
-        integrationStatus: 'configured',
-        provider: 'serpapi',
-        products: mappedProducts,
-        cacheHit: false,
-      };
-
-      writeCacheEntry(cacheKey, cacheableResult, {
-        now: nowFn(),
-        ttlMs: cacheTtlMs,
-        maxEntries: cacheMaxEntries,
-      });
-
-      return cacheableResult;
-    } catch (error) {
-      const isTimeout =
-        error?.name === 'AbortError' || controller.signal.aborted;
-      const code = isTimeout ? 'SHOPPING_TIMEOUT' : 'SHOPPING_PROVIDER_ERROR';
-      const errorName = sanitizeErrorName(error?.name) || 'Error';
-      const rawCauseCode = error?.cause?.code ?? error?.code ?? null;
-      const safeCauseCode = sanitizeSystemErrorCode(rawCauseCode);
-      const errorCategory = classifyNetworkErrorCategory({
-        isTimeout,
-        errorName,
-        errorCode: safeCauseCode,
-      });
-
-      emitShoppingLog('warn', {
-        operation: 'searchSerpApiShoppingProducts',
-        code,
-        provider,
-        errorCategory,
-        errorName,
-        errorCode: safeCauseCode,
-      });
-      return {
-        integrationStatus: 'unavailable',
-        provider: null,
-        products: [],
-        cacheHit: false,
-        errorCode: code,
-        note: CONTROLLED_ERRORS[code],
-      };
-    } finally {
-      clearTimeout(timer);
-    }
+    return promise;
   };
 
-  const promise = executeLookup().finally(() => {
-    inFlightRequests.delete(cacheKey);
+  // Attempt 1: Primary normalized query with relaxed upstream max_price headroom
+  const primaryResult = await executeSingleStageLookup({
+    queryText: normalizedPrimary,
+    queryStage: 'primary',
+    includeMaxPrice: true,
+    relaxMaxPrice: true,
   });
-  inFlightRequests.set(cacheKey, promise);
 
-  return promise;
+  if (
+    primaryResult.integrationStatus === 'configured' &&
+    primaryResult._emptyProviderResults === true &&
+    canAttemptFallback
+  ) {
+    // Attempt 2 (at most once, non-recursive): Broader slot-level query without upstream max_price ceiling
+    const fallbackResult = await executeSingleStageLookup({
+      queryText: explicitFallback,
+      queryStage: 'fallback',
+      includeMaxPrice: false,
+      relaxMaxPrice: false,
+    });
+    return finalizePublicResult(fallbackResult);
+  }
+
+  return finalizePublicResult(primaryResult);
 };
 

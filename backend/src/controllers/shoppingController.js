@@ -243,11 +243,20 @@ export const searchMissingItemProducts = async (req, res) => {
       budgetPreference,
       overallBudgetInr,
       categoryBudgetsInr,
-      catalogFetcher: ({ slot: fSlot, label: fLabel, query, effectiveBudget }) =>
+      catalogFetcher: ({
+        slot: fSlot,
+        label: fLabel,
+        occasion: fOccasion,
+        query,
+        fallbackQuery,
+        effectiveBudget,
+      }) =>
         searchSerpApiShoppingProducts({
           slot: fSlot,
           label: fLabel,
+          occasion: fOccasion,
           query,
+          fallbackQuery,
           effectiveBudget,
         }),
     });

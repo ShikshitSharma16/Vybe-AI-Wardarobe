@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  UPSTREAM_MAX_PRICE_RELAXATION_FACTOR,
   buildShoppingCacheKey,
   getShoppingCacheStatsForTests,
   isShoppingProviderConfigured,
@@ -20,7 +21,12 @@ import {
   searchMissingItemProducts,
   setShoppingProfileLoaderForTests,
 } from '../src/controllers/shoppingController.js';
-import { enrichMissingItemsWithShoppingGuidance } from '../src/services/shoppingService.js';
+import {
+  buildBroaderFallbackSearchQuery,
+  buildNormalizedCatalogSearchQuery,
+  buildRetailerSearchQuery,
+  enrichMissingItemsWithShoppingGuidance,
+} from '../src/services/shoppingService.js';
 
 const createMockRes = () => ({
   statusCode: 200,
@@ -214,7 +220,10 @@ test('2, 11, 16-21. SerpApi adapter passes India localization/budget params, nev
     assert.equal(parsedOutbound.searchParams.get('google_domain'), 'google.co.in');
     assert.equal(parsedOutbound.searchParams.get('hl'), 'en');
     assert.equal(parsedOutbound.searchParams.get('direct_link'), 'true');
-    assert.equal(parsedOutbound.searchParams.get('max_price'), '3000');
+    assert.equal(
+      parsedOutbound.searchParams.get('max_price'),
+      String(Math.round(3000 * UPSTREAM_MAX_PRICE_RELAXATION_FACTOR))
+    );
     assert.equal(parsedOutbound.searchParams.get('api_key'), secretSentinel);
 
     // API key never appears in JSON response or logs
@@ -935,6 +944,394 @@ test('Task 3A (3, 4 & 5): Network exceptions with and without error.cause.code l
     assert.equal(serialized.includes(secretSentinel), false);
     assert.equal(serialized.includes('https://serpapi.com'), false);
     assert.equal(serialized.includes('api_key='), false);
+  } finally {
+    if (prevKey === undefined) delete process.env.SERPAPI_API_KEY;
+    else process.env.SERPAPI_API_KEY = prevKey;
+    resetAllTestState();
+  }
+});
+
+test('Reliability Fix (1 & 2): Normalized queries simplify compound/qualifier labels while leaving UI labels intact', () => {
+  const cases = [
+    {
+      slot: 'top',
+      label: 'Interview Suitable Professional Shirt',
+      occasion: 'Interview',
+      expectedPrimary: 'professional shirt',
+      expectedFallback: 'shirt',
+    },
+    {
+      slot: 'bottom',
+      label: 'Trackpants, Joggers, or Gym Shorts',
+      occasion: 'Gym',
+      expectedPrimary: 'gym trackpants',
+      expectedFallback: 'trackpants',
+    },
+    {
+      slot: 'accessory',
+      label: 'Formal Tie & Classic Belt / Watch',
+      occasion: 'Formal',
+      expectedPrimary: 'formal tie',
+      expectedFallback: 'tie',
+    },
+    {
+      slot: 'shoes',
+      label: 'Festive / Dress Footwear',
+      occasion: 'Wedding',
+      expectedPrimary: 'festive shoes',
+      expectedFallback: 'shoes',
+    },
+    {
+      slot: 'outerwear',
+      label: 'Appropriate Festive Outerwear',
+      occasion: 'Wedding',
+      expectedPrimary: 'festive blazer',
+      expectedFallback: 'jacket',
+    },
+    {
+      slot: 'traditional',
+      label: 'Traditional / Festive Outfit',
+      occasion: 'Wedding',
+      expectedPrimary: 'traditional festive ethnic wear',
+      expectedFallback: 'ethnic wear',
+    },
+  ];
+
+  for (const tc of cases) {
+    const primary = buildNormalizedCatalogSearchQuery({
+      slot: tc.slot,
+      label: tc.label,
+      occasion: tc.occasion,
+    });
+    const fallback = buildBroaderFallbackSearchQuery({
+      slot: tc.slot,
+      label: tc.label,
+      occasion: tc.occasion,
+    });
+    assert.equal(primary, tc.expectedPrimary);
+    assert.equal(fallback, tc.expectedFallback);
+    // Must never hardcode gender, brand, or unsupported attributes
+    assert.equal(/\b(?:men|mens|women|womens|male|female)\b/i.test(primary), false);
+    // UI/retailer human-readable label path stays unchanged
+    assert.equal(
+      buildRetailerSearchQuery({ slot: tc.slot, label: tc.label, occasion: tc.occasion }).includes(
+        tc.label
+      ),
+      true
+    );
+  }
+});
+
+test('Reliability Fix (3, 4, 5, 7 & 10): Recognized empty triggers single broader fallback, caches cleanly, and logs sanitized diagnostics', async () => {
+  resetAllTestState();
+  const prevKey = process.env.SERPAPI_API_KEY;
+  const sentinelKey = 'SERPAPI_FALLBACK_TEST_KEY';
+  process.env.SERPAPI_API_KEY = sentinelKey;
+
+  const logs = [];
+  setShoppingLoggerForTests((level, entry) => {
+    logs.push({ level, entry });
+  });
+
+  try {
+    // A. Primary empty -> exactly 1 broader fallback returns products; second identical call hits cache with 0 extra fetches
+    const outboundA = [];
+    setShoppingProfileLoaderForTests(async () => ({
+      userId: 'rel-user-a',
+      budgetPreference: '2000-5000',
+      overallBudgetInr: 2500,
+    }));
+    setShoppingClientForTests(async (url) => {
+      const parsedUrl = new URL(url);
+      outboundA.push(parsedUrl);
+      if (outboundA.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            error: "Google hasn't returned any results for this query.",
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          shopping_results: [
+            {
+              title: 'Louis Philippe Men Solid Formal Shirt',
+              price: '₹1,899',
+              extracted_price: 1899,
+              source: 'Amazon India',
+              link: 'https://www.amazon.in/dp/B09SHIRT01',
+            },
+          ],
+        }),
+      };
+    });
+
+    const firstRes = createMockRes();
+    await searchMissingItemProducts(
+      {
+        userId: 'rel-user-a',
+        body: {
+          slot: 'top',
+          label: 'Interview Suitable Professional Shirt',
+          occasion: 'Interview',
+        },
+      },
+      firstRes
+    );
+
+    assert.equal(firstRes.statusCode, 200);
+    // Original human-readable UI label preserved in response
+    assert.equal(firstRes.payload.label, 'Interview Suitable Professional Shirt');
+    assert.equal(outboundA.length, 2);
+    assert.equal(outboundA[0].searchParams.get('q'), 'professional shirt');
+    assert.equal(outboundA[0].searchParams.get('max_price'), '3750'); // 2500 * 1.5 headroom
+    assert.equal(outboundA[1].searchParams.get('q'), 'shirt');
+    assert.equal(outboundA[1].searchParams.get('max_price'), null); // max_price dropped on fallback
+    assert.equal(firstRes.payload.catalogIntegration.integrationStatus, 'configured');
+    assert.equal(firstRes.payload.catalogIntegration.products.length, 1);
+    assert.equal(firstRes.payload.catalogIntegration.products[0].priceInr, 1899);
+
+    // Log emitted for primary empty contains safe diagnostics & zero secrets
+    const primaryEmptyLog = logs.find(
+      (l) => l.entry.code === 'SHOPPING_EMPTY_RESULTS' && l.entry.queryStage === 'primary'
+    )?.entry;
+    assert.ok(primaryEmptyLog);
+    assert.equal(primaryEmptyLog.slot, 'top');
+    assert.equal(primaryEmptyLog.occasion, 'Interview');
+    assert.equal(primaryEmptyLog.sanitizedQuery, 'professional shirt');
+    assert.equal(primaryEmptyLog.effectiveMinInr, null);
+    assert.equal(primaryEmptyLog.effectiveMaxInr, 2500);
+    assert.equal(primaryEmptyLog.statusCode, 200);
+    assert.equal(primaryEmptyLog.cacheOutcome, 'miss');
+
+    // Second identical tap hits cache with ZERO additional HTTP requests or empty warnings
+    const prevLogCount = logs.length;
+    const secondRes = createMockRes();
+    await searchMissingItemProducts(
+      {
+        userId: 'rel-user-a',
+        body: {
+          slot: 'top',
+          label: 'Interview Suitable Professional Shirt',
+          occasion: 'Interview',
+        },
+      },
+      secondRes
+    );
+    assert.equal(outboundA.length, 2);
+    assert.equal(logs.length, prevLogCount);
+    assert.equal(secondRes.payload.catalogIntegration.cacheHit, true);
+    assert.equal(secondRes.payload.catalogIntegration.products.length, 1);
+
+    // Distinct cache keys between primary and fallback
+    assert.notEqual(
+      buildShoppingCacheKey({ query: 'shirt', queryStage: 'primary' }),
+      buildShoppingCacheKey({ query: 'shirt', queryStage: 'fallback' })
+    );
+
+    // B. Both primary and fallback return empty -> stops after 2 calls, logs both stages safely
+    resetShoppingCacheForTests();
+    logs.length = 0;
+    const outboundB = [];
+    setShoppingClientForTests(async (url) => {
+      outboundB.push(new URL(url));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          error: "Google hasn't returned any results for this query.",
+        }),
+      };
+    });
+
+    const bothEmptyRes = createMockRes();
+    await searchMissingItemProducts(
+      {
+        userId: 'rel-user-a',
+        body: {
+          slot: 'accessory',
+          label: 'Formal Tie & Classic Belt / Watch',
+          occasion: 'Formal',
+        },
+      },
+      bothEmptyRes
+    );
+    assert.equal(outboundB.length, 2);
+    assert.equal(outboundB[0].searchParams.get('q'), 'formal tie');
+    assert.equal(outboundB[1].searchParams.get('q'), 'tie');
+    assert.equal(bothEmptyRes.payload.catalogIntegration.integrationStatus, 'configured');
+    assert.deepEqual(bothEmptyRes.payload.catalogIntegration.products, []);
+    assert.ok(bothEmptyRes.payload.catalogIntegration.searchLinks.length >= 4);
+    assert.deepEqual(
+      logs.filter((l) => l.entry.code === 'SHOPPING_EMPTY_RESULTS').map((l) => l.entry.queryStage),
+      ['primary', 'fallback']
+    );
+    assert.equal(JSON.stringify(logs).includes(sentinelKey), false);
+  } finally {
+    if (prevKey === undefined) delete process.env.SERPAPI_API_KEY;
+    else process.env.SERPAPI_API_KEY = prevKey;
+    resetAllTestState();
+  }
+});
+
+test('Reliability Fix (6, 8 & 10): Auth/quota/rate-limit never retry, min_price is preserved, and headroom feeds aboveBudgetAlternatives', async () => {
+  resetAllTestState();
+  const prevKey = process.env.SERPAPI_API_KEY;
+  process.env.SERPAPI_API_KEY = 'SERPAPI_AUTH_GUARD_TEST';
+
+  try {
+    // 6. Auth/quota/HTTP 429 failures trigger 0 fallback retries (1 outbound attempt only)
+    const noRetryPayloads = [
+      { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) },
+      { ok: false, status: 429, json: async () => ({ error: 'Too many requests' }) },
+      { ok: true, status: 200, json: async () => ({ error: 'Invalid API key BAD_KEY' }) },
+      { ok: true, status: 200, json: async () => ({ error: 'Your account has run out of searches.' }) },
+    ];
+
+    for (let i = 0; i < noRetryPayloads.length; i += 1) {
+      resetShoppingCacheForTests();
+      let calls = 0;
+      const res = await searchSerpApiShoppingProducts({
+        slot: 'shoes',
+        label: 'Formal Dress Shoes',
+        occasion: 'Formal',
+        query: `No Retry Case ${i}`,
+        clientOverride: async () => {
+          calls += 1;
+          return noRetryPayloads[i];
+        },
+      });
+      assert.equal(calls, 1);
+      assert.equal(res.integrationStatus, 'unavailable');
+    }
+
+    // 8a. 5000-plus tier keeps min_price=5000 on BOTH primary and fallback
+    resetShoppingCacheForTests();
+    const minUrls = [];
+    setShoppingProfileLoaderForTests(async () => ({
+      userId: 'min-budget-user',
+      budgetPreference: '5000-plus',
+    }));
+    setShoppingClientForTests(async (url) => {
+      minUrls.push(new URL(url));
+      if (minUrls.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ error: "Google hasn't returned any results for this query." }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          shopping_results: [
+            {
+              title: 'Premium Formal Leather Derby Shoes',
+              price: '₹6,499',
+              extracted_price: 6499,
+              source: 'Amazon India',
+              link: 'https://www.amazon.in/dp/B09PREM01',
+            },
+          ],
+        }),
+      };
+    });
+    const minRes = createMockRes();
+    await searchMissingItemProducts(
+      { userId: 'min-budget-user', body: { slot: 'shoes', label: 'Formal Dress Shoes', occasion: 'Formal' } },
+      minRes
+    );
+    assert.equal(minUrls.length, 2);
+    assert.equal(minUrls[0].searchParams.get('min_price'), '5000');
+    assert.equal(minUrls[0].searchParams.get('max_price'), null);
+    assert.equal(minUrls[1].searchParams.get('min_price'), '5000');
+    assert.equal(minRes.payload.catalogIntegration.products.length, 1);
+
+    // 8b. Relaxed max_price (2000 -> 3000) allows ₹2,499 item into aboveBudgetAlternatives while preserving ₹2,000 limit
+    resetShoppingCacheForTests();
+    const headroomUrls = [];
+    setShoppingProfileLoaderForTests(async () => ({
+      userId: 'headroom-user',
+      budgetPreference: 'under-2000',
+      overallBudgetInr: 2000,
+    }));
+    setShoppingClientForTests(async (url) => {
+      headroomUrls.push(new URL(url));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          shopping_results: [
+            {
+              title: 'Clarkes Black Formal Shoes',
+              price: '₹2,499',
+              extracted_price: 2499,
+              source: 'Amazon India',
+              link: 'https://www.amazon.in/dp/B09HEAD01',
+            },
+          ],
+        }),
+      };
+    });
+    const headroomRes = createMockRes();
+    await searchMissingItemProducts(
+      { userId: 'headroom-user', body: { slot: 'shoes', label: 'Formal Dress Shoes', occasion: 'Formal' } },
+      headroomRes
+    );
+    assert.equal(headroomUrls.length, 1);
+    assert.equal(headroomUrls[0].searchParams.get('max_price'), '3000');
+    const hCat = headroomRes.payload.catalogIntegration;
+    assert.equal(hCat.effectiveBudget.maxInr, 2000);
+    assert.equal(hCat.budgetStatus, 'no_within_budget_matches');
+    assert.deepEqual(hCat.products, []);
+    assert.equal(hCat.aboveBudgetAlternatives.length, 1);
+    assert.equal(hCat.aboveBudgetAlternatives[0].priceInr, 2499);
+    assert.equal(hCat.aboveBudgetAlternatives[0].exceedsBudgetByInr, 499);
+
+    // 10. Concurrent identical searches deduplicate cleanly without duplicate upstream fetches
+    resetShoppingCacheForTests();
+    let concCalls = 0;
+    const concClient = async () => {
+      concCalls += 1;
+      await new Promise((r) => setTimeout(r, 15));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          shopping_results: [
+            {
+              title: 'Concurrent Dedup Trousers',
+              price: '₹1,799',
+              extracted_price: 1799,
+              source: 'Amazon India',
+              link: 'https://www.amazon.in/dp/B09CONC01',
+            },
+          ],
+        }),
+      };
+    };
+    await Promise.all([
+      searchSerpApiShoppingProducts({
+        slot: 'bottom',
+        label: 'Trackpants, Joggers, or Gym Shorts',
+        occasion: 'Gym',
+        effectiveBudget: { minInr: null, maxInr: 2000 },
+        clientOverride: concClient,
+      }),
+      searchSerpApiShoppingProducts({
+        slot: 'bottom',
+        label: 'Trackpants, Joggers, or Gym Shorts',
+        occasion: 'Gym',
+        effectiveBudget: { minInr: null, maxInr: 2000 },
+        clientOverride: concClient,
+      }),
+    ]);
+    assert.equal(concCalls, 1);
   } finally {
     if (prevKey === undefined) delete process.env.SERPAPI_API_KEY;
     else process.env.SERPAPI_API_KEY = prevKey;
