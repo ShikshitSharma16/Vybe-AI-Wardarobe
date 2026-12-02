@@ -7,6 +7,7 @@ import StylingConversation, {
 } from '../models/StylingConversation.js';
 import { buildUserFilter } from '../middleware/userContext.js';
 import { isLlmConfigured } from '../services/llmStylingService.js';
+import { transcribeAudioClip } from '../services/audioTranscriptionService.js';
 import {
   handleConversationalStylingTurn,
   handleStylingAssistantRequest,
@@ -373,6 +374,61 @@ export const deleteConversation = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Unable to delete conversation',
+    });
+  }
+};
+
+export const transcribeAssistantAudio = async (req, res) => {
+  try {
+    const authenticatedUserId =
+      typeof req.userId === 'string' ? req.userId.trim() : '';
+    if (!authenticatedUserId) {
+      return res.status(401).json({
+        success: false,
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'Authenticated user context is required for voice audio transcription.',
+      });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_AUDIO_FILE',
+        message: "Please attach an audio recording using the 'audio' field.",
+      });
+    }
+
+    const audioBuffer = req.file.buffer;
+    const mimeType = req.file.mimetype;
+    req.file.buffer = null;
+
+    const result = await transcribeAudioClip({
+      userId: authenticatedUserId,
+      audioBuffer,
+      mimeType,
+    });
+
+    if (!result.ok) {
+      return res.status(result.statusCode).json({
+        success: false,
+        code: result.code,
+        message: result.reason,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      transcript: result.transcript,
+    });
+  } catch {
+    console.warn('[vybe:voice]', {
+      operation: 'transcribeAssistantAudio',
+      code: 'TRANSCRIPTION_INTERNAL_ERROR',
+    });
+    return res.status(500).json({
+      success: false,
+      code: 'TRANSCRIPTION_INTERNAL_ERROR',
+      message: 'Unable to transcribe audio recording',
     });
   }
 };

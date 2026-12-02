@@ -369,7 +369,7 @@ export const validateAndNormalizeVisionResult = (rawParsed) => {
   return { ok: true, result: normalized };
 };
 
-const extractGeminiTextFromResponse = (responseJson) => {
+export const extractGeminiTextFromResponse = (responseJson) => {
   const candidates = responseJson?.candidates;
   if (!Array.isArray(candidates) || candidates.length === 0) {
     return null;

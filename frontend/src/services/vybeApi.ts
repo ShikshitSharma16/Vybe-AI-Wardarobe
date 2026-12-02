@@ -17,6 +17,10 @@ import {
   WardrobeStats,
   WearHistoryEntry,
 } from '@/types/vybe';
+import {
+  inferAudioMimeTypeFromUri,
+  validateRecordedAudioSize,
+} from '@/utils/voiceAssistant';
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
@@ -401,6 +405,64 @@ export const vybeApi = {
       `/api/assistant/conversations/${id}`,
       { method: 'DELETE' }
     ),
+
+  transcribeAssistantAudio: async (
+    audioUri: string,
+    signal?: AbortSignal
+  ): Promise<{ success: boolean; transcript: string }> => {
+    const formData = new FormData();
+
+    if (Platform.OS === 'web') {
+      const blob = await fetch(audioUri).then((r) => r.blob());
+      const sizeCheck = validateRecordedAudioSize(blob.size);
+      if (!sizeCheck.ok) {
+        throw new Error(sizeCheck.message);
+      }
+      formData.append('audio', blob, 'voice-prompt.webm');
+    } else {
+      const audioFile = new File(audioUri);
+      const sizeCheck = validateRecordedAudioSize(audioFile.size);
+      if (!sizeCheck.ok) {
+        throw new Error(sizeCheck.message);
+      }
+
+      if (audioFile.type && audioFile.type !== 'application/octet-stream') {
+        formData.append('audio', audioFile as unknown as Blob);
+      } else {
+        formData.append(
+          'audio',
+          {
+            uri: audioFile.uri || audioUri,
+            name: audioFile.name || 'voice-prompt.m4a',
+            type: inferAudioMimeTypeFromUri(audioUri),
+          } as unknown as Blob
+        );
+      }
+    }
+
+    const data = await requestJson<{
+      success: boolean;
+      transcript: string;
+    }>('/api/assistant/transcribe', {
+      method: 'POST',
+      body: formData,
+      signal,
+      timeoutMs: 20000,
+    });
+
+    const cleanTranscript =
+      typeof data?.transcript === 'string' ? data.transcript.trim() : '';
+    if (!data?.success || !cleanTranscript) {
+      throw new Error(
+        'No clear speech was detected. Try speaking again or type your request.'
+      );
+    }
+
+    return {
+      success: true,
+      transcript: cleanTranscript,
+    };
+  },
 
   // History & Insights
   markOutfitWorn: (payload: {

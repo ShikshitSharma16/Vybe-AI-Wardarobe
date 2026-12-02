@@ -1,6 +1,15 @@
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
+import { File } from 'expo-file-system';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useFocusEffect } from 'expo-router';
+import * as Speech from 'expo-speech';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -57,6 +66,14 @@ import {
   getSavedOutfitKey,
   mapSavedOutfitToRecommendation,
 } from '@/utils/shopping';
+import {
+  MAX_VOICE_RECORDING_MS,
+  MIN_VOICE_RECORDING_MS,
+  VoiceCaptureState,
+  formatRecordingDuration,
+  runVoiceTranscriptionFlow,
+  speakStylistReply,
+} from '@/utils/voiceAssistant';
 
 type StudioMode = 'generate' | 'assistant' | 'saved';
 
@@ -114,6 +131,30 @@ export default function OutfitsScreen() {
   const [failedThumbKeys, setFailedThumbKeys] = useState<
     Record<string, boolean>
   >({});
+
+  // Tap-to-talk voice capture & spoken reply state (reuses existing Stylist flow)
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder, 250);
+  const [voiceState, setVoiceState] = useState<VoiceCaptureState>('idle');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [isSpeakingReply, setIsSpeakingReply] = useState(false);
+  const recordingPhaseRef = useRef<
+    'idle' | 'starting' | 'recording' | 'stopping' | 'transcribing'
+  >('idle');
+  const recordingStartedAtRef = useRef<number>(0);
+  const maxDurationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceCancelledRef = useRef(false);
+  const voiceIsRecordingRef = useRef(false);
+  const voiceSessionIdRef = useRef<number>(0);
+  const modeRef = useRef<StudioMode>(mode);
+
+  useEffect(() => {
+    voiceIsRecordingRef.current = voiceState === 'recording';
+  }, [voiceState]);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
 
   // Style Check modal state (supports linked outfits and standalone photos)
   const [styleCheckVisible, setStyleCheckVisible] = useState(false);
@@ -434,11 +475,15 @@ export default function OutfitsScreen() {
 
   const handleStartNewConversation = async () => {
     const prevId = activeConversationIdRef.current || activeConversation?._id;
+    voiceSessionIdRef.current += 1;
+    void Speech.stop().catch(() => {});
+    setIsSpeakingReply(false);
     activeConversationIdRef.current = null;
     setActiveConversation(null);
     setAssistantResult(null);
     setSelectedAlternativeIndex(null);
     setAssistantError(null);
+    setVoiceError(null);
     setAssistantPrompt('');
     if (prevId) {
       try {
@@ -449,21 +494,319 @@ export default function OutfitsScreen() {
     }
   };
 
+  const askAssistantRef = useRef<
+    (customPrompt?: string, explicitOccasion?: string) => Promise<string | null>
+  >(async () => null);
+  const stopAndTranscribeRef = useRef<() => Promise<void>>(async () => {});
+  const handleScreenLeaveRef = useRef<() => Promise<void>>(async () => {});
+
+  const clearRecordingTimer = useCallback(() => {
+    if (maxDurationTimerRef.current) {
+      clearTimeout(maxDurationTimerRef.current);
+      maxDurationTimerRef.current = null;
+    }
+  }, []);
+
+  const stopAssistantSpeech = useCallback(async () => {
+    await Speech.stop().catch(() => {});
+    setIsSpeakingReply(false);
+  }, []);
+
+  const cleanupTempVoiceFile = useCallback(async (uri: string | null | undefined) => {
+    const cleanUri = typeof uri === 'string' ? uri.trim() : '';
+    if (!cleanUri || Platform.OS === 'web') return;
+    try {
+      const tempFile = new File(cleanUri);
+      if (tempFile.exists) {
+        tempFile.delete();
+      }
+    } catch {
+      // Ignore cleanup errors on OS temp directory
+    }
+  }, []);
+
+  const inspectTempVoiceFileSize = useCallback(async (uri: string): Promise<number> => {
+    if (Platform.OS === 'web') {
+      const blob = await fetch(uri).then((r) => r.blob());
+      return blob.size;
+    }
+    const audioFile = new File(uri);
+    return audioFile.exists ? audioFile.size : 0;
+  }, []);
+
+  const cancelVoiceRecording = useCallback(async () => {
+    voiceSessionIdRef.current += 1;
+    voiceCancelledRef.current = true;
+    clearRecordingTimer();
+    await stopAssistantSpeech();
+
+    const wasActive =
+      recordingPhaseRef.current === 'recording' ||
+      recordingPhaseRef.current === 'starting' ||
+      voiceIsRecordingRef.current ||
+      audioRecorder.isRecording;
+
+    if (!wasActive) {
+      if (recordingPhaseRef.current !== 'transcribing') {
+        recordingPhaseRef.current = 'idle';
+      }
+      setVoiceState('idle');
+      setVoiceError(null);
+      return;
+    }
+
+    recordingPhaseRef.current = 'stopping';
+    try {
+      await audioRecorder.stop();
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      }).catch(() => {});
+      await cleanupTempVoiceFile(audioRecorder.uri);
+      setVoiceState('idle');
+      setVoiceError(null);
+    } catch {
+      setVoiceState('idle');
+    } finally {
+      recordingStartedAtRef.current = 0;
+      recordingPhaseRef.current = 'idle';
+    }
+  }, [audioRecorder, cleanupTempVoiceFile, clearRecordingTimer, stopAssistantSpeech]);
+
+  const stopAndTranscribeVoice = useCallback(async () => {
+    if (recordingPhaseRef.current !== 'recording') return;
+    recordingPhaseRef.current = 'stopping';
+    clearRecordingTimer();
+
+    const sessionId = voiceSessionIdRef.current;
+    const elapsedMs =
+      recordingStartedAtRef.current > 0
+        ? Date.now() - recordingStartedAtRef.current
+        : 0;
+
+    try {
+      await audioRecorder.stop();
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      }).catch(() => {});
+
+      const recordingUri = audioRecorder.uri;
+      if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
+        await cleanupTempVoiceFile(recordingUri);
+        setVoiceState('idle');
+        return;
+      }
+
+      if (elapsedMs < MIN_VOICE_RECORDING_MS) {
+        await cleanupTempVoiceFile(recordingUri);
+        setVoiceState('error');
+        setVoiceError(
+          'Recording was too short. Tap to Speak, finish speaking, then tap Stop.'
+        );
+        return;
+      }
+
+      recordingPhaseRef.current = 'transcribing';
+      await runVoiceTranscriptionFlow({
+        uri: recordingUri,
+        durationMillis: elapsedMs,
+        inspectAudioFileSize: inspectTempVoiceFileSize,
+        uploadAudio: (uri) => vybeApi.transcribeAssistantAudio(uri),
+        onTranscriptReady: async (transcript) => {
+          if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
+            return;
+          }
+          setVoiceError(null);
+          setAssistantPrompt(transcript);
+          const replyText = await askAssistantRef.current(transcript);
+          if (
+            replyText &&
+            !voiceCancelledRef.current &&
+            voiceSessionIdRef.current === sessionId &&
+            modeRef.current === 'assistant'
+          ) {
+            await speakStylistReply({
+              replyText,
+              speechDriver: Speech,
+              onSpeakingChange: setIsSpeakingReply,
+              onSpeechError: () =>
+                setVoiceError(
+                  'Spoken playback failed on this device. Your text reply is above.'
+                ),
+            });
+          }
+        },
+        deleteTempFile: cleanupTempVoiceFile,
+        onStateChange: setVoiceState,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not transcribe voice note. Please try again or type below.';
+      setVoiceState('error');
+      setVoiceError(msg);
+    } finally {
+      recordingStartedAtRef.current = 0;
+      recordingPhaseRef.current = 'idle';
+    }
+  }, [
+    audioRecorder,
+    cleanupTempVoiceFile,
+    clearRecordingTimer,
+    inspectTempVoiceFileSize,
+  ]);
+
+  const startVoiceRecording = useCallback(async () => {
+    if (
+      recordingPhaseRef.current !== 'idle' ||
+      assistantSubmittingRef.current ||
+      assistantLoading
+    ) {
+      return;
+    }
+
+    const sessionId = ++voiceSessionIdRef.current;
+    recordingPhaseRef.current = 'starting';
+    voiceCancelledRef.current = false;
+    clearRecordingTimer();
+    setVoiceError(null);
+
+    try {
+      await stopAssistantSpeech();
+
+      const permission = await requestRecordingPermissionsAsync();
+      if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
+        recordingPhaseRef.current = 'idle';
+        setVoiceState('idle');
+        return;
+      }
+      if (!permission?.granted) {
+        recordingPhaseRef.current = 'idle';
+        setVoiceState('error');
+        setVoiceError(
+          'Microphone permission is required for voice input. Grant access in settings or type your request.'
+        );
+        return;
+      }
+
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+      if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
+        recordingPhaseRef.current = 'idle';
+        setVoiceState('idle');
+        return;
+      }
+
+      await audioRecorder.prepareToRecordAsync();
+      if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
+        recordingPhaseRef.current = 'idle';
+        setVoiceState('idle');
+        return;
+      }
+
+      audioRecorder.record();
+      recordingStartedAtRef.current = Date.now();
+      recordingPhaseRef.current = 'recording';
+      setVoiceState('recording');
+
+      maxDurationTimerRef.current = setTimeout(() => {
+        if (recordingPhaseRef.current === 'recording') {
+          void stopAndTranscribeRef.current();
+        }
+      }, MAX_VOICE_RECORDING_MS);
+    } catch {
+      clearRecordingTimer();
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      }).catch(() => {});
+      recordingStartedAtRef.current = 0;
+      recordingPhaseRef.current = 'idle';
+      setVoiceState('error');
+      setVoiceError(
+        'Could not start microphone recording. Check device audio access or type below.'
+      );
+    }
+  }, [
+    assistantLoading,
+    audioRecorder,
+    clearRecordingTimer,
+    stopAssistantSpeech,
+  ]);
+
+  const handleVoicePress = () => {
+    if (recordingPhaseRef.current === 'recording' || voiceState === 'recording') {
+      void stopAndTranscribeVoice();
+      return;
+    }
+    if (recordingPhaseRef.current === 'idle') {
+      void startVoiceRecording();
+    }
+  };
+
+  useEffect(() => {
+    stopAndTranscribeRef.current = stopAndTranscribeVoice;
+  }, [stopAndTranscribeVoice]);
+
+  useEffect(() => {
+    handleScreenLeaveRef.current = async () => {
+      clearRecordingTimer();
+      await stopAssistantSpeech();
+      if (
+        recordingPhaseRef.current === 'recording' ||
+        recordingPhaseRef.current === 'starting' ||
+        voiceIsRecordingRef.current
+      ) {
+        await cancelVoiceRecording();
+      } else {
+        voiceSessionIdRef.current += 1;
+      }
+    };
+  }, [cancelVoiceRecording, clearRecordingTimer, stopAssistantSpeech]);
+
+  useEffect(() => {
+    if (mode !== 'assistant') {
+      void handleScreenLeaveRef.current();
+    }
+  }, [mode]);
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        void handleScreenLeaveRef.current();
+      };
+    }, [])
+  );
+
   const handleAskAssistant = async (
     customPrompt?: string,
     explicitOccasion?: string
-  ) => {
-    if (assistantSubmittingRef.current) return;
+  ): Promise<string | null> => {
+    if (assistantSubmittingRef.current) return null;
     const query = (customPrompt ?? assistantPrompt).trim();
     if (!query && !explicitOccasion) {
       Alert.alert(
         'Describe your event',
         'Tell VYBE what event or style you are dressing for.'
       );
-      return;
+      return null;
     }
 
     try {
+      void Speech.stop().catch(() => {});
+      setIsSpeakingReply(false);
       assistantSubmittingRef.current = true;
       setAssistantLoading(true);
       setAssistantError(null);
@@ -501,15 +844,23 @@ export default function OutfitsScreen() {
       setAssistantResult(res);
       setSelectedAlternativeIndex(null);
       setAssistantPrompt('');
+      return typeof res.reply === 'string' && res.reply.trim()
+        ? res.reply.trim()
+        : null;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Please try again.';
       setAssistantError(msg);
       Alert.alert('Assistant unavailable', msg);
+      return null;
     } finally {
       assistantSubmittingRef.current = false;
       setAssistantLoading(false);
     }
   };
+
+  useEffect(() => {
+    askAssistantRef.current = handleAskAssistant;
+  });
 
   const resetStyleCheckConfirmations = () => {
     setPhotoConsentGranted(false);
@@ -1045,17 +1396,145 @@ export default function OutfitsScreen() {
                 value={assistantPrompt}
                 onChangeText={setAssistantPrompt}
                 multiline
+                editable={
+                  voiceState !== 'recording' && voiceState !== 'transcribing'
+                }
                 accessibilityLabel="Styling prompt input"
               />
+
+              {/* Minimal Tap-to-Talk Voice Control */}
+              <View style={styles.voiceActionRow}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.voiceBtn,
+                    voiceState === 'recording' && styles.voiceBtnRecording,
+                    (assistantLoading || voiceState === 'transcribing') &&
+                      styles.disabled,
+                    pressed &&
+                      !assistantLoading &&
+                      voiceState !== 'transcribing' &&
+                      styles.pressed,
+                  ]}
+                  onPress={handleVoicePress}
+                  disabled={assistantLoading || voiceState === 'transcribing'}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    voiceState === 'recording'
+                      ? 'Stop voice recording and send to stylist'
+                      : voiceState === 'transcribing'
+                        ? 'Transcribing voice request'
+                        : 'Tap to speak styling request'
+                  }
+                >
+                  {voiceState === 'transcribing' ? (
+                    <ActivityIndicator size="small" color={VybeColors.atelierOlive} />
+                  ) : (
+                    <AppIcon
+                      name={voiceState === 'recording' ? 'stop.circle' : 'mic'}
+                      size={16}
+                      active={voiceState === 'recording'}
+                      color={
+                        voiceState === 'recording'
+                          ? VybeColors.white
+                          : VybeColors.atelierOlive
+                      }
+                    />
+                  )}
+                  <Text
+                    style={[
+                      styles.voiceBtnText,
+                      voiceState === 'recording' && styles.voiceBtnTextRecording,
+                    ]}
+                  >
+                    {voiceState === 'recording'
+                      ? `Stop · ${formatRecordingDuration(recorderState.durationMillis)} / 0:45`
+                      : voiceState === 'transcribing'
+                        ? 'Transcribing...'
+                        : 'Tap to Speak'}
+                  </Text>
+                </Pressable>
+
+                {voiceState === 'recording' ? (
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.voiceCancelBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => void cancelVoiceRecording()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel voice recording"
+                  >
+                    <Text style={styles.voiceCancelText}>Cancel</Text>
+                  </Pressable>
+                ) : isSpeakingReply ? (
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.speakingStopBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => void stopAssistantSpeech()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop spoken stylist reply"
+                  >
+                    <AppIcon
+                      name="speaker"
+                      size={14}
+                      active
+                      color={VybeColors.atelierOlive}
+                    />
+                    <Text style={styles.speakingStopText}>Speaking · Stop</Text>
+                  </Pressable>
+                ) : (
+                  <Text style={styles.voiceHintText}>
+                    {voiceState === 'transcribing'
+                      ? 'Converting speech'
+                      : 'Voice · up to 45s'}
+                  </Text>
+                )}
+              </View>
+
+              {voiceError ? (
+                <View style={styles.voiceErrorBanner}>
+                  <AppIcon
+                    name="warning"
+                    size={15}
+                    color={VybeColors.error}
+                  />
+                  <Text style={styles.voiceErrorText}>{voiceError}</Text>
+                  <Pressable
+                    onPress={() => {
+                      setVoiceError(null);
+                      if (voiceState === 'error') {
+                        setVoiceState('idle');
+                      }
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Dismiss voice error"
+                  >
+                    <Text style={styles.voiceErrorDismiss}>Dismiss</Text>
+                  </Pressable>
+                </View>
+              ) : null}
 
               <Pressable
                 style={({ pressed }) => [
                   styles.askBtn,
-                  assistantLoading && styles.disabled,
-                  pressed && !assistantLoading && styles.pressed,
+                  (assistantLoading ||
+                    voiceState === 'recording' ||
+                    voiceState === 'transcribing') &&
+                    styles.disabled,
+                  pressed &&
+                    !assistantLoading &&
+                    voiceState !== 'recording' &&
+                    voiceState !== 'transcribing' &&
+                    styles.pressed,
                 ]}
                 onPress={() => void handleAskAssistant()}
-                disabled={assistantLoading}
+                disabled={
+                  assistantLoading ||
+                  voiceState === 'recording' ||
+                  voiceState === 'transcribing'
+                }
                 accessibilityRole="button"
                 accessibilityLabel={
                   activeConversation
@@ -2011,6 +2490,92 @@ const styles = StyleSheet.create({
   removeSavedText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12.5,
+    color: VybeColors.error,
+  },
+  voiceActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: VybeSpacing.sm,
+    marginBottom: VybeSpacing.sm,
+  },
+  voiceBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    minHeight: 40,
+    paddingHorizontal: VybeSpacing.md,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.champagneSoft,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
+  },
+  voiceBtnRecording: {
+    backgroundColor: VybeColors.error,
+    borderColor: VybeColors.error,
+  },
+  voiceBtnText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12.5,
+    color: VybeColors.atelierOlive,
+  },
+  voiceBtnTextRecording: {
+    color: VybeColors.white,
+  },
+  voiceCancelBtn: {
+    minHeight: 40,
+    paddingHorizontal: VybeSpacing.sm + 2,
+    borderRadius: VybeRadii.pill,
+    borderWidth: 1,
+    borderColor: VybeColors.inputBorder,
+    backgroundColor: VybeColors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceCancelText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 12,
+    color: VybeColors.slateInk,
+  },
+  speakingStopBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 36,
+    paddingHorizontal: VybeSpacing.sm + 2,
+    borderRadius: VybeRadii.pill,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
+    backgroundColor: VybeColors.sageMist,
+  },
+  speakingStopText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 11.5,
+    color: VybeColors.atelierOlive,
+  },
+  voiceHintText: {
+    fontFamily: VybeFonts.monoRegular,
+    fontSize: 10.5,
+    color: VybeColors.mutedStone,
+  },
+  voiceErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.xs,
+    backgroundColor: VybeColors.errorBg,
+    borderRadius: VybeRadii.md,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.xs + 2,
+    marginBottom: VybeSpacing.sm,
+  },
+  voiceErrorText: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.error,
+    flex: 1,
+  },
+  voiceErrorDismiss: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 11.5,
     color: VybeColors.error,
   },
 });

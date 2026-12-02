@@ -54,6 +54,9 @@ const ICON_PAIRS: Record<string, { default: IoniconName; active: IoniconName }> 
   photo_library: { default: 'images-outline', active: 'images' },
   'camera.fill': { default: 'camera-outline', active: 'camera' },
   photo_camera: { default: 'camera-outline', active: 'camera' },
+  mic: { default: 'mic-outline', active: 'mic' },
+  'stop.circle': { default: 'stop-circle-outline', active: 'stop-circle' },
+  speaker: { default: 'volume-high-outline', active: 'volume-high' },
 
   // Feedback & status
   'hand.thumbsup': { default: 'thumbs-up-outline', active: 'thumbs-up' },
