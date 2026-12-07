@@ -99,8 +99,8 @@ const NEUTRAL_COLORS = new Set([
 
 const HARMONIOUS_COLOR_PAIRS = {
   navy: ['white', 'cream', 'ivory', 'beige', 'khaki', 'grey', 'gray', 'light blue', 'blue', 'tan', 'brown', 'olive', 'pink', 'teal', 'coral', 'mustard'],
-  blue: ['white', 'black', 'grey', 'gray', 'beige', 'khaki', 'navy', 'tan', 'brown', 'olive', 'orange', 'coral', 'ivory'],
-  'light blue': ['navy', 'beige', 'khaki', 'grey', 'gray', 'charcoal', 'white', 'ivory', 'brown', 'tan', 'coral'],
+  blue: ['white', 'black', 'grey', 'gray', 'beige', 'khaki', 'navy', 'light blue', 'tan', 'brown', 'olive', 'orange', 'coral', 'ivory'],
+  'light blue': ['navy', 'blue', 'beige', 'khaki', 'grey', 'gray', 'charcoal', 'white', 'ivory', 'brown', 'tan', 'coral'],
   olive: ['white', 'cream', 'ivory', 'beige', 'black', 'navy', 'tan', 'brown', 'khaki', 'grey', 'gray', 'denim', 'mustard', 'coral'],
   green: ['white', 'cream', 'ivory', 'beige', 'black', 'navy', 'tan', 'brown', 'khaki'],
   maroon: ['white', 'cream', 'ivory', 'beige', 'black', 'navy', 'grey', 'gray', 'charcoal', 'tan'],
@@ -375,7 +375,52 @@ const evaluateSingleColorPair = (a, b, rawA, rawB) => {
   return { score: -2, reason: `${rawA} and ${rawB} is a bolder contrast combination` };
 };
 
-export const evaluateColorPair = (colorA, colorB) => {
+const BLUE_DENIM_TOKENS = new Set(['blue', 'light blue', 'navy', 'denim']);
+const NON_CLEAN_DENIM_FINISH_REGEX =
+  /\b(?:neon|acid(?:[-\s]?wash(?:ed)?)?|acidwash|distressed|ripped|shredded|bleached|torn|frayed|patchwork|splatter|tie[-\s]?dye)\b/i;
+const PATTERN_OR_MULTICOLOR_DENIM_REGEX =
+  /\b(?:multi[-\s]?colou?r(?:ed)?|multicolou?r(?:ed)?|multi|printed|patterned|plaid|check(?:ed|ered)?|striped?|floral|camo(?:uflage)?|color[-\s]?block(?:ed)?)\b/i;
+
+const isCleanBlueDenimGarment = (garment, tokens = []) => {
+  if (!garment || typeof garment !== 'object') return false;
+  if (resolveEffectiveCategory(garment) !== 'jeans') return false;
+
+  const normalizedColor = normalizeText(garment.color);
+  if (!normalizedColor) return false;
+  if (/[,/&+]|\band\b/i.test(normalizedColor)) return false;
+
+  const garmentTokens = extractColorTokens(garment.color);
+  if (
+    garmentTokens.length === 0 ||
+    !garmentTokens.every((token) => BLUE_DENIM_TOKENS.has(token))
+  ) {
+    return false;
+  }
+
+  if (
+    !Array.isArray(tokens) ||
+    tokens.length === 0 ||
+    !tokens.every((token) => BLUE_DENIM_TOKENS.has(token))
+  ) {
+    return false;
+  }
+
+  const descriptor = `${normalizeText(garment.name)} ${normalizedColor} ${normalizeText(garment.pattern)}`.trim();
+  if (
+    NON_CLEAN_DENIM_FINISH_REGEX.test(descriptor) ||
+    PATTERN_OR_MULTICOLOR_DENIM_REGEX.test(descriptor)
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+export const evaluateColorPair = (colorA, colorB, options = {}) => {
+  const safeOptions = options && typeof options === 'object' ? options : {};
+  const garmentA = safeOptions.garmentA ?? null;
+  const garmentB = safeOptions.garmentB ?? null;
+
   const tokensA = extractColorTokens(colorA);
   const tokensB = extractColorTokens(colorB);
 
@@ -391,6 +436,18 @@ export const evaluateColorPair = (colorA, colorB) => {
         bestEval = candidateEval;
       }
     }
+  }
+
+  if (
+    bestEval &&
+    bestEval.score < 0 &&
+    (isCleanBlueDenimGarment(garmentA, tokensA) ||
+      isCleanBlueDenimGarment(garmentB, tokensB))
+  ) {
+    return {
+      score: 0,
+      reason: `Pairing ${colorA} with ${colorB} works neutrally because classic blue denim grounds the palette`,
+    };
   }
 
   return bestEval;
@@ -486,7 +543,10 @@ const scoreShoeForOutfit = (shoe, coreGarments = [], occasion = 'Casual') => {
   let score = getRotationScore(shoe) + scoreOccasionFit(shoe, occasion);
   for (const piece of coreGarments) {
     if (piece?.color) {
-      score += evaluateColorPair(shoe.color, piece.color).score;
+      score += evaluateColorPair(shoe.color, piece.color, {
+        garmentA: shoe,
+        garmentB: piece,
+      }).score;
     }
   }
   if (['Formal', 'Interview', 'Office', 'Wedding'].includes(occasion)) {
@@ -573,7 +633,10 @@ const selectCompatibleAccessoriesForOutfit = (
       let colorSum = 0;
       for (const base of baseGarments) {
         if (base?.color) {
-          colorSum += evaluateColorPair(acc.color, base.color).score;
+          colorSum += evaluateColorPair(acc.color, base.color, {
+            garmentA: acc,
+            garmentB: base,
+          }).score;
         }
       }
       const kind = getAccessoryKind(acc);
@@ -1335,8 +1398,12 @@ const ensureUniqueCandidateTitles = (candidates) => {
 };
 
 const isOuterwearSuitable = (outerwear, top, bottom, occasion) => {
-  const topEval = top ? evaluateColorPair(outerwear.color, top.color) : { score: 0 };
-  const bottomEval = bottom ? evaluateColorPair(outerwear.color, bottom.color) : { score: 0 };
+  const topEval = top
+    ? evaluateColorPair(outerwear.color, top.color, { garmentA: outerwear, garmentB: top })
+    : { score: 0 };
+  const bottomEval = bottom
+    ? evaluateColorPair(outerwear.color, bottom.color, { garmentA: outerwear, garmentB: bottom })
+    : { score: 0 };
   const occasionFit = scoreOccasionFit(outerwear, occasion);
   const outerStyle = normalizeText(outerwear.style);
 
@@ -1352,8 +1419,12 @@ const isOuterwearSuitable = (outerwear, top, bottom, occasion) => {
 };
 
 const scoreOuterwearForOutfit = (outerwear, top, bottom, occasion) => {
-  const topEval = top ? evaluateColorPair(outerwear.color, top.color) : { score: 0 };
-  const bottomEval = bottom ? evaluateColorPair(outerwear.color, bottom.color) : { score: 0 };
+  const topEval = top
+    ? evaluateColorPair(outerwear.color, top.color, { garmentA: outerwear, garmentB: top })
+    : { score: 0 };
+  const bottomEval = bottom
+    ? evaluateColorPair(outerwear.color, bottom.color, { garmentA: outerwear, garmentB: bottom })
+    : { score: 0 };
   const occasionFit = scoreOccasionFit(outerwear, occasion);
   const rotation = getRotationScore(outerwear);
 
@@ -1405,7 +1476,12 @@ const normalizeColorHarmonyPoints = (colorEvalScore, outerwear = null, top = nul
   if (outerwear && (top || bottom)) {
     const scores = [top, bottom]
       .filter(Boolean)
-      .map((piece) => evaluateColorPair(outerwear.color, piece.color).score);
+      .map((piece) =>
+        evaluateColorPair(outerwear.color, piece.color, {
+          garmentA: outerwear,
+          garmentB: piece,
+        }).score
+      );
     if (scores.every((s) => s >= 8)) outerwearBonus = 2;
     else if (scores.every((s) => s >= 0)) outerwearBonus = 1;
   }
@@ -1585,7 +1661,13 @@ export const generateRuleBasedCandidates = (
         const tradColorPoints = shoe
           ? Math.round(
               clampScore(
-                16 + (evaluateColorPair(trad.color, shoe.color).score >= 8 ? 4 : 1),
+                16 +
+                  (evaluateColorPair(trad.color, shoe.color, {
+                    garmentA: trad,
+                    garmentB: shoe,
+                  }).score >= 8
+                    ? 4
+                    : 1),
                 0,
                 22
               )
@@ -1657,7 +1739,10 @@ export const generateRuleBasedCandidates = (
         const anchorGarment = coreGarments[0];
         const colorEval =
           top && bottom
-            ? evaluateColorPair(top.color, bottom.color)
+            ? evaluateColorPair(top.color, bottom.color, {
+                garmentA: top,
+                garmentB: bottom,
+              })
             : {
                 score: 4,
                 reason: `${anchorGarment.name} provides a clean ${anchorGarment.color || 'neutral'} base while you complete the remaining piece.`,

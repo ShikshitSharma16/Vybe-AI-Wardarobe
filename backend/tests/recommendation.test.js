@@ -15,6 +15,7 @@ import {
   selectBestOutfitForContext,
 } from '../src/services/recommendationEngine.js';
 import { parseStylingPrompt } from '../src/services/assistantService.js';
+import { computePersonalizationDelta } from '../src/services/personalizationService.js';
 import { enrichMissingItemsWithShoppingGuidance } from '../src/services/shoppingService.js';
 
 const USER_SAMPLE_WARDROBE = [
@@ -843,6 +844,186 @@ test('Traditional structure, occasion shoe compatibility, outerwear/accessory ru
   const fSlots = fLook.missingItems.map((m) => m.slot);
   assert.deepEqual(fSlots, ['top', 'outerwear']);
   assert.equal(new Set(fSlots).size, fSlots.length);
+});
+
+test('RULE-L3-01: Analogous light-blue harmony, conservative blue Jeans neutrality, and regression boundaries', () => {
+  // 1 & 2. Light blue + blue and symmetric blue + light blue (including extracted 'medium blue')
+  const lbBlue = evaluateColorPair('Light Blue', 'Blue');
+  const blueLb = evaluateColorPair('Blue', 'Light Blue');
+  const lbMedBlue = evaluateColorPair('light blue', 'medium blue');
+  assert.equal(lbBlue.score, 9);
+  assert.equal(blueLb.score, 9);
+  assert.equal(lbMedBlue.score, 9);
+  assert.deepEqual(Object.keys(lbBlue).sort(), ['reason', 'score']);
+
+  // 3. Existing negative chromatic combinations remain negative
+  assert.equal(evaluateColorPair('Red', 'Green').score, -2);
+  assert.equal(evaluateColorPair('Pink', 'Light Blue').score, -2);
+  assert.equal(evaluateColorPair('Purple', 'Yellow').score, -2);
+  assert.equal(evaluateColorPair('Burgundy', 'Green').score, -2);
+
+  // 4. Existing positive color combinations remain positive
+  assert.equal(evaluateColorPair('Teal', 'Coral').score, 9);
+  assert.equal(evaluateColorPair('Orange', 'Blue').score, 9);
+  assert.equal(evaluateColorPair('White', 'Navy').score, 12);
+  assert.equal(evaluateColorPair('Mustard', 'Denim').score, 10);
+
+  // 5. Burgundy + ordinary blue garment stays -2 (both 2-arg and non-Jeans garment context)
+  assert.equal(evaluateColorPair('Burgundy', 'Blue').score, -2);
+  const burgundyShirt = { _id: 'b-shirt', name: 'Burgundy Shirt', category: 'Shirt', color: 'Burgundy', style: 'Casual' };
+  const blueTrousers = { _id: 'b-tr', name: 'Blue Chinos', category: 'Trousers', color: 'Blue', style: 'Casual' };
+  assert.equal(
+    evaluateColorPair(burgundyShirt.color, blueTrousers.color, {
+      garmentA: burgundyShirt,
+      garmentB: blueTrousers,
+    }).score,
+    -2
+  );
+
+  // 6. Burgundy + clean blue Jeans gains neutral denim grounding (score 0), staying below genuine harmony/neutral trousers
+  const darkBlueJeans = { _id: 'b-jeans', name: 'Dark Blue Slim Jeans', category: 'Jeans', color: 'Dark Blue', style: 'Casual' };
+  const denimEval = evaluateColorPair(burgundyShirt.color, darkBlueJeans.color, {
+    garmentA: burgundyShirt,
+    garmentB: darkBlueJeans,
+  });
+  assert.equal(denimEval.score, 0);
+  assert.deepEqual(Object.keys(denimEval).sort(), ['reason', 'score']);
+
+  const denimReversed = evaluateColorPair(darkBlueJeans.color, burgundyShirt.color, {
+    garmentA: darkBlueJeans,
+    garmentB: burgundyShirt,
+  });
+  assert.equal(denimReversed.score, 0);
+
+  // Neutral denim score (0) must never outrank harmonious (9) or neutral trouser (10) pairings
+  assert.ok(denimEval.score < evaluateColorPair('Light Blue', 'Blue').score);
+  assert.ok(denimEval.score < evaluateColorPair('Orange', 'Blue').score);
+  assert.ok(denimEval.score < evaluateColorPair('Burgundy', 'Charcoal').score);
+
+  const charcoalTrousers = { _id: 'c-tr', name: 'Charcoal Casual Chinos', category: 'Chinos', color: 'Charcoal', style: 'Casual', wearCount: 0 };
+  const rankedCompare = generateRuleBasedCandidates(
+    [burgundyShirt, { ...darkBlueJeans, wearCount: 0 }, charcoalTrousers],
+    { occasion: 'Casual', limit: 4 }
+  );
+  assert.equal(rankedCompare.outfits.length, 2);
+  assert.equal(
+    rankedCompare.outfits[0].items.find((i) => i.slot === 'bottom').garment.name,
+    'Charcoal Casual Chinos'
+  );
+
+  // Strict non-clean denim and non-blue boundaries remain negative (-2)
+  for (const invalidDenim of [
+    { _id: 'r-jeans', name: 'Ripped Blue Jeans', category: 'Jeans', color: 'Blue', style: 'Streetwear' },
+    { _id: 'shred-jeans', name: 'Shredded Light Blue Jeans', category: 'Jeans', color: 'Light Blue', style: 'Streetwear' },
+    { _id: 'dist-jeans', name: 'Distressed Medium Blue Jeans', category: 'Jeans', color: 'Medium Blue Distressed', style: 'Streetwear' },
+    { _id: 'acid-dash', name: 'Acid-Wash Blue Jeans', category: 'Jeans', color: 'Blue', style: 'Streetwear' },
+    { _id: 'acid-nospace', name: 'Acidwash Blue Jeans', category: 'Jeans', color: 'Blue', style: 'Streetwear' },
+    { _id: 'neon-jeans', name: 'Neon Blue Jeans', category: 'Jeans', color: 'Neon Blue', style: 'Streetwear' },
+    { _id: 'plaid-jeans', name: 'Purple and Blue Plaid Jeans', category: 'Jeans', color: 'Purple and Blue', style: 'Streetwear' },
+    { _id: 'multi-print-jeans', name: 'Multi-Colour Printed Jeans', category: 'Jeans', color: 'Blue', style: 'Streetwear' },
+    { _id: 'blue-multi-jeans', name: 'Patterned Denim Jeans', category: 'Jeans', color: 'Blue Multi', style: 'Streetwear' },
+    { _id: 'no-cat-jeans', name: 'Classic Blue Slim Jeans', color: 'Blue', style: 'Casual' },
+    { _id: 'no-color-jeans', name: 'Unknown Wash Jeans', category: 'Jeans', style: 'Casual' },
+  ]) {
+    assert.equal(
+      evaluateColorPair(burgundyShirt.color, invalidDenim.color || 'Blue', {
+        garmentA: burgundyShirt,
+        garmentB: invalidDenim,
+      }).score,
+      -2,
+      `Expected -2 for non-clean/incomplete denim: ${invalidDenim.name}`
+    );
+  }
+
+  // Clean classic washes (e.g., Dark Wash / Light Blue) still qualify for neutral 0
+  const darkWashJeans = { _id: 'dw-jeans', name: 'Dark Wash Blue Jeans', category: 'Jeans', color: 'Dark Blue', style: 'Casual' };
+  assert.equal(
+    evaluateColorPair(burgundyShirt.color, darkWashJeans.color, {
+      garmentA: burgundyShirt,
+      garmentB: darkWashJeans,
+    }).score,
+    0
+  );
+
+  // Optional third argument safety (omitted, undefined, null, empty, partial, incomplete)
+  assert.equal(evaluateColorPair('Burgundy', 'Blue').score, -2);
+  assert.equal(evaluateColorPair('Burgundy', 'Blue', undefined).score, -2);
+  assert.equal(evaluateColorPair('Burgundy', 'Blue', null).score, -2);
+  assert.equal(evaluateColorPair('Burgundy', 'Blue', {}).score, -2);
+  assert.equal(
+    evaluateColorPair('Burgundy', 'Blue', { garmentA: burgundyShirt }).score,
+    -2
+  );
+  assert.equal(
+    evaluateColorPair('Burgundy', 'Blue', { garmentB: darkBlueJeans }).score,
+    0
+  );
+  assert.equal(
+    evaluateColorPair('Burgundy', 'Blue', { garmentA: {}, garmentB: { category: 'Jeans' } }).score,
+    -2
+  );
+
+  const redJeans = { _id: 'red-jeans', name: 'Red Dyed Jeans', category: 'Jeans', color: 'Red', style: 'Casual' };
+  const greenShirt = { _id: 'g-shirt', name: 'Green Shirt', category: 'Shirt', color: 'Green', style: 'Casual' };
+  assert.equal(
+    evaluateColorPair(greenShirt.color, redJeans.color, {
+      garmentA: greenShirt,
+      garmentB: redJeans,
+    }).score,
+    -2
+  );
+
+  // 7. Existing two-argument calls preserve extractColorTokens + score contract
+  assert.deepEqual(extractColorTokens('Dark Blue'), ['blue']);
+  assert.equal(evaluateColorPair('burgundy', 'dark blue').score, -2);
+
+  // 8. Missing, null, and unrecognized colors still return neutral 0 without error
+  for (const [a, b] of [
+    ['', null],
+    [null, 'White'],
+    ['camouflage', 'Black'],
+    ['dark taupe', 'White'],
+    ['striped', 'check'],
+  ]) {
+    const res = evaluateColorPair(a, b);
+    assert.equal(res.score, 0);
+    assert.equal(res.reason, 'Neutral pairing potential');
+  }
+
+  // 9. Unrelated occasion fit, Formal Jeans guards, and personalization remain unchanged
+  assert.equal(scoreOccasionFit(darkBlueJeans, 'Formal'), -16);
+  assert.equal(scoreOccasionFit(burgundyShirt, 'Casual'), 18);
+
+  const whiteSneakers = { _id: 'w-snk', name: 'White Sneakers', category: 'Sneakers', color: 'White', style: 'Casual', wearCount: 0 };
+  const casualJeansLook = generateRuleBasedCandidates([burgundyShirt, darkBlueJeans, whiteSneakers], {
+    occasion: 'Casual',
+    limit: 4,
+  });
+  assert.ok(casualJeansLook.outfits.length > 0);
+  assert.ok(
+    casualJeansLook.outfits[0].reasons.some((r) => r.includes('blue denim grounds the palette')),
+    'End-to-end Casual generation should surface blue denim grounding rationale'
+  );
+
+  const formalJeansLook = generateRuleBasedCandidates([burgundyShirt, darkBlueJeans, whiteSneakers], {
+    occasion: 'Formal',
+    limit: 4,
+  });
+  assert.ok(formalJeansLook.outfits[0].title.includes('Closest Available'));
+  assert.ok(formalJeansLook.outfits[0].baseScore <= 72);
+
+  const delta = computePersonalizationDelta({
+    candidate: casualJeansLook.outfits[0],
+    profile: {
+      personalizationEnabled: true,
+      favoriteColors: ['Burgundy'],
+      dislikedColors: [],
+      stylePreferences: ['Casual'],
+      preferredOccasions: ['Casual'],
+      learnedSignals: {},
+    },
+  });
+  assert.equal(delta.delta, 8);
 });
 
 

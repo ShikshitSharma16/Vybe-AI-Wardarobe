@@ -25,7 +25,8 @@ const evaluateMetadataOutfitStyling = ({
 }) => {
   const photoSupplied = Boolean(hasPhoto);
   const roles = garments.map((g) => getGarmentRole(g.category));
-  const colors = garments.map((g) => g.color).filter(Boolean);
+  const colorTaggedGarments = garments.filter((g) => g && g.color);
+  const colors = colorTaggedGarments.map((g) => g.color);
   const trimmedNotes = typeof notes === 'string' ? notes.trim() : '';
 
   const feedbackAreas = [];
@@ -33,7 +34,10 @@ const evaluateMetadataOutfitStyling = ({
 
   // 1. Color coordination check (strictly from saved garment color metadata)
   if (colors.length >= 2) {
-    const pairResult = evaluateColorPair(colors[0], colors[1]);
+    const pairResult = evaluateColorPair(colors[0], colors[1], {
+      garmentA: colorTaggedGarments[0],
+      garmentB: colorTaggedGarments[1],
+    });
     if (pairResult.score >= 8) {
       score += 8;
       feedbackAreas.push({

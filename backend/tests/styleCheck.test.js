@@ -768,3 +768,95 @@ test('17: Logs emit only controlled error codes/provider/operation and never lea
     resetVisionClientForTests();
   }
 });
+
+test('18: Style Check propagates garment context consistently for clean blue denim without penalizing Burgundy Shirt + Blue Jeans', async () => {
+  const { generateRuleBasedCandidates } = await import('../src/services/recommendationEngine.js');
+
+  const burgundyShirt = {
+    _id: 'sc-burgundy-shirt',
+    name: 'Burgundy Oxford Shirt',
+    category: 'Shirt',
+    color: 'Burgundy',
+    style: 'Casual',
+    wearCount: 0,
+  };
+  const cleanBlueJeans = {
+    _id: 'sc-blue-jeans',
+    name: 'Classic Blue Slim Jeans',
+    category: 'Jeans',
+    color: 'Blue',
+    style: 'Casual',
+    wearCount: 0,
+  };
+  const blueChinos = {
+    _id: 'sc-blue-chinos',
+    name: 'Blue Chinos',
+    category: 'Trousers',
+    color: 'Blue',
+    style: 'Casual',
+    wearCount: 0,
+  };
+  const distressedJeans = {
+    _id: 'sc-dist-jeans',
+    name: 'Distressed Medium Blue Jeans',
+    category: 'Jeans',
+    color: 'Medium Blue Distressed',
+    style: 'Streetwear',
+    wearCount: 0,
+  };
+  const beltNoColor = {
+    _id: 'sc-belt',
+    name: 'Everyday Leather Belt',
+    category: 'Belt',
+  };
+
+  // Recommendation engine recognizes clean blue denim neutrality instead of bold contrast clash
+  const recJeans = generateRuleBasedCandidates([burgundyShirt, cleanBlueJeans], {
+    occasion: 'Casual',
+    limit: 2,
+  });
+  assert.ok(recJeans.outfits.length > 0);
+  assert.ok(
+    recJeans.outfits[0].reasons.some((r) => r.includes('blue denim grounds the palette'))
+  );
+
+  // Style Check receives the same garments and avoids the negative -4 contrast penalty
+  const styleJeans = await evaluateOutfitStyling({
+    userId: 'style-denim-user',
+    garments: [burgundyShirt, cleanBlueJeans],
+    occasion: 'Casual',
+  });
+  const styleChinos = await evaluateOutfitStyling({
+    userId: 'style-denim-user',
+    garments: [burgundyShirt, blueChinos],
+    occasion: 'Casual',
+  });
+  const styleDistressed = await evaluateOutfitStyling({
+    userId: 'style-denim-user',
+    garments: [burgundyShirt, distressedJeans],
+    occasion: 'Casual',
+  });
+  const styleHarmonious = await evaluateOutfitStyling({
+    userId: 'style-denim-user',
+    garments: [STYLE_GARMENTS[0], STYLE_GARMENTS[1]], // White Shirt + Navy Trousers (+8 color bonus)
+    occasion: 'Casual',
+  });
+
+  assert.equal(styleJeans.stylingScore, 90);
+  assert.equal(styleChinos.stylingScore, 83);
+  assert.equal(styleDistressed.stylingScore, 83);
+  assert.equal(styleHarmonious.stylingScore, 95);
+  assert.ok(styleJeans.stylingScore > styleChinos.stylingScore);
+  assert.ok(styleHarmonious.stylingScore > styleJeans.stylingScore);
+  assert.match(styleJeans.feedbackAreas[0].observation, /approachable combination/i);
+  assert.match(styleChinos.feedbackAreas[0].observation, /high-contrast mix/i);
+
+  // Leading garment lacking .color metadata must still align colorTaggedGarments to colors[]
+  const styleWithUncoloredPrefix = await evaluateOutfitStyling({
+    userId: 'style-denim-user',
+    garments: [beltNoColor, burgundyShirt, cleanBlueJeans],
+    occasion: 'Casual',
+  });
+  assert.equal(styleWithUncoloredPrefix.stylingScore, 90);
+  assert.match(styleWithUncoloredPrefix.feedbackAreas[0].observation, /approachable combination/i);
+});
