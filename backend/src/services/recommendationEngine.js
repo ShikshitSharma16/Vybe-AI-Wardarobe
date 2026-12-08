@@ -1519,6 +1519,124 @@ const getSeasonScoreAdjustment = (garments = [], seasonHint = null) => {
   return clampScore(adjustment, -10, 6);
 };
 
+const WEATHER_BREATHABLE_TERMS = [
+  'linen',
+  'cotton',
+  'breathable',
+  'lightweight',
+  'mesh',
+  'summer',
+];
+
+const WEATHER_HEAVY_WARM_TERMS = [
+  'wool',
+  'fleece',
+  'knit',
+  'puffer',
+  'thermal',
+  'heavy',
+  'sweater',
+  'hoodie',
+  'coat',
+  'jacket',
+];
+
+const WEATHER_RAIN_LAYER_TERMS = [
+  'rain',
+  'waterproof',
+  'water-resistant',
+  'windbreaker',
+  'trench',
+  'monsoon',
+];
+
+const WEATHER_SUEDE_OPEN_TERMS = [
+  'suede',
+  'sandal',
+  'sandals',
+  'flip-flop',
+  'slipper',
+];
+
+const getGarmentMetadataBlob = (g) =>
+  `${normalizeText(g?.name)} ${normalizeText(g?.category)} ${normalizeText(
+    g?.style
+  )} ${normalizeText(g?.season)} ${normalizeText(g?.notes)}`.trim();
+
+/**
+ * Adjusts base outfit score deterministically using live Open-Meteo weather metrics
+ * (temperature bands, feels-like, wind, humidity, rain probability) and garment fabrics.
+ * Returns 0 when weatherContext is absent so baseline behavior stays untouched.
+ */
+export const getWeatherScoreAdjustment = (garments = [], weatherContext = null) => {
+  if (!weatherContext || !weatherContext.ok) return 0;
+
+  const flags = weatherContext.flags || {};
+  let delta = 0;
+
+  let hasWarmOuterOrKnit = false;
+  let hasClosedShoes = false;
+  let hasRainLayer = false;
+
+  for (const garment of garments) {
+    const blob = getGarmentMetadataBlob(garment);
+    const cat = normalizeText(garment?.category);
+
+    const isOuterOrWarm =
+      ['coat', 'jacket', 'blazer', 'cardigan', 'waistcoat', 'sweater', 'hoodie'].includes(cat) ||
+      WEATHER_HEAVY_WARM_TERMS.some((t) => blob.includes(t));
+    if (isOuterOrWarm) hasWarmOuterOrKnit = true;
+
+    const isBreathableOrLight =
+      ['t-shirt', 'shirt', 'polo', 'shorts'].includes(cat) ||
+      WEATHER_BREATHABLE_TERMS.some((t) => blob.includes(t));
+
+    if (
+      ['shoes', 'formal shoes', 'boots', 'sneakers', 'derbies', 'oxfords', 'loafers'].includes(
+        cat
+      ) &&
+      !WEATHER_SUEDE_OPEN_TERMS.some((t) => blob.includes(t))
+    ) {
+      hasClosedShoes = true;
+    }
+
+    if (WEATHER_RAIN_LAYER_TERMS.some((t) => blob.includes(t))) {
+      hasRainLayer = true;
+    }
+
+    if (flags.isHot || flags.isHumid) {
+      if (isBreathableOrLight && !isOuterOrWarm) delta += 3;
+      if (isOuterOrWarm || cat === 'coat' || cat === 'sweater' || cat === 'hoodie') {
+        delta -= flags.isHot ? 6 : 3;
+      }
+    }
+
+    if (flags.isVeryCold || flags.isCold) {
+      if (cat === 'shorts') delta -= 8;
+      if (cat === 'coat' || cat === 'sweater' || cat === 'hoodie') delta += 5;
+      else if (cat === 'jacket' || cat === 'blazer') delta += 4;
+      if (WEATHER_HEAVY_WARM_TERMS.some((t) => blob.includes(t))) delta += 2;
+    }
+
+    if (flags.isRainy && WEATHER_SUEDE_OPEN_TERMS.some((t) => blob.includes(t))) {
+      delta -= 8;
+    }
+  }
+
+  if (flags.isVeryCold || flags.isCold) {
+    delta += hasWarmOuterOrKnit ? 6 : -8;
+  } else if (flags.isCool || flags.isWindy) {
+    delta += hasWarmOuterOrKnit ? 5 : flags.isWindy ? -4 : 0;
+  }
+
+  if (flags.isRainy) {
+    if (hasRainLayer || hasWarmOuterOrKnit) delta += 5;
+    if (hasClosedShoes) delta += 3;
+  }
+
+  return clampScore(delta, -16, 14);
+};
+
 const computeNormalizedBaseScore = ({
   occasion,
   rules,
@@ -1532,6 +1650,7 @@ const computeNormalizedBaseScore = ({
   optionalOuterwearIdx = 0,
   colorHint = null,
   seasonHint = null,
+  weatherContext = null,
 }) => {
   const avgCoreFit =
     coreGarments.reduce(
@@ -1550,7 +1669,15 @@ const computeNormalizedBaseScore = ({
   if (!hasShoe) {
     completenessPoints -= 2;
   }
-  if (!rules.expectsOuterwear && selectedOuterwear) {
+  const weatherPrefersLayer = Boolean(
+    weatherContext?.ok &&
+      (weatherContext.flags?.isVeryCold ||
+        weatherContext.flags?.isCold ||
+        weatherContext.flags?.isCool ||
+        weatherContext.flags?.isWindy ||
+        weatherContext.flags?.isRainy)
+  );
+  if (!rules.expectsOuterwear && selectedOuterwear && !weatherPrefersLayer) {
     completenessPoints += optionalOuterwearIdx === 1 ? 0 : -3;
   }
   completenessPoints = clampScore(completenessPoints, 0, 12);
@@ -1558,6 +1685,7 @@ const computeNormalizedBaseScore = ({
   const rotationPoints = normalizeRotationPoints(allGarments);
   const hintPoints = matchesColorHint(allGarments, colorHint) ? 6 : 0;
   const seasonPoints = getSeasonScoreAdjustment(allGarments, seasonHint);
+  const weatherPoints = getWeatherScoreAdjustment(allGarments, weatherContext);
 
   let rawBase = Math.round(
     coreFitPoints +
@@ -1565,7 +1693,8 @@ const computeNormalizedBaseScore = ({
       colorPoints +
       rotationPoints +
       hintPoints +
-      seasonPoints
+      seasonPoints +
+      weatherPoints
   );
 
   // Ensure Closest Available fallbacks stay clearly below fully suitable outfits
@@ -1582,8 +1711,20 @@ const computeNormalizedBaseScore = ({
  */
 export const generateRuleBasedCandidates = (
   garments,
-  { occasion = 'Casual', colorHint = null, seasonHint = null, limit = 12 } = {}
+  {
+    occasion = 'Casual',
+    colorHint = null,
+    seasonHint = null,
+    weatherContext = null,
+    limit = 12,
+  } = {}
 ) => {
+  const effectiveSeasonHint =
+    seasonHint && normalizeText(seasonHint) !== 'all-season'
+      ? seasonHint
+      : weatherContext?.ok && weatherContext.inferredSeason !== 'All-Season'
+        ? weatherContext.inferredSeason
+        : seasonHint;
   const normalizedOccasion = SUPPORTED_OCCASIONS.includes(occasion) ? occasion : 'Casual';
   const rules = OCCASION_RULES[normalizedOccasion] || OCCASION_RULES.Other;
 
@@ -1689,7 +1830,8 @@ export const generateRuleBasedCandidates = (
           hasShoe: Boolean(shoe),
           hasTraditional: true,
           colorHint,
-          seasonHint,
+          seasonHint: effectiveSeasonHint,
+          weatherContext,
         });
 
         const hasSuitableShoe = shoe
@@ -1845,7 +1987,8 @@ export const generateRuleBasedCandidates = (
               selectedOuterwear,
               optionalOuterwearIdx: outerIdx,
               colorHint,
-              seasonHint,
+              seasonHint: effectiveSeasonHint,
+              weatherContext,
             });
 
             const missingItems = buildMissingItems({

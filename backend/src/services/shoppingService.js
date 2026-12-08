@@ -40,10 +40,10 @@ const RETAILER_PRIORITY_MAP = new Map([
 ]);
 
 const SLOT_KEYWORDS_FOR_RELEVANCE = {
-  shoes: ['shoe', 'shoes', 'footwear', 'oxford', 'oxfords', 'derby', 'derbies', 'loafer', 'loafers', 'sneaker', 'sneakers', 'trainer', 'trainers', 'running', 'boot', 'boots', 'brogue', 'brogues', 'jutti', 'juttis', 'mojari', 'mojaris'],
-  outerwear: ['blazer', 'blazers', 'coat', 'coats', 'jacket', 'jackets', 'bandhgala', 'nehru jacket', 'overshirt', 'waistcoat', 'bomber'],
-  accessory: ['tie', 'ties', 'necktie', 'neckties', 'watch', 'watches', 'belt', 'belts', 'pocket square', 'cufflink', 'cufflinks'],
-  top: ['shirt', 'shirts', 't-shirt', 't-shirts', 'tshirt', 'tshirts', 'tee', 'tees', 'polo', 'polos', 'oxford', 'kurta', 'kurtas', 'blouse', 'top', 'tops'],
+  shoes: ['shoe', 'shoes', 'footwear', 'oxford', 'oxfords', 'derby', 'derbies', 'loafer', 'loafers', 'sneaker', 'sneakers', 'trainer', 'trainers', 'running', 'boot', 'boots', 'brogue', 'brogues', 'jutti', 'juttis', 'mojari', 'mojaris', 'waterproof'],
+  outerwear: ['blazer', 'blazers', 'coat', 'coats', 'jacket', 'jackets', 'bandhgala', 'nehru jacket', 'overshirt', 'waistcoat', 'bomber', 'raincoat', 'rain jacket', 'windbreaker', 'trench', 'cardigan', 'parka', 'puffer'],
+  accessory: ['tie', 'ties', 'necktie', 'neckties', 'watch', 'watches', 'belt', 'belts', 'pocket square', 'cufflink', 'cufflinks', 'umbrella', 'sunglasses', 'shades', 'cap', 'hat', 'beanie', 'glove', 'gloves', 'muffler', 'scarf', 'sock', 'socks'],
+  top: ['shirt', 'shirts', 't-shirt', 't-shirts', 'tshirt', 'tshirts', 'tee', 'tees', 'polo', 'polos', 'oxford', 'kurta', 'kurtas', 'blouse', 'top', 'tops', 'sweater', 'sweatshirt', 'hoodie', 'thermal', 'base layer', 'inner'],
   bottom: ['trouser', 'trousers', 'pant', 'pants', 'chino', 'chinos', 'jean', 'jeans', 'trackpant', 'trackpants', 'jogger', 'joggers', 'short', 'shorts'],
   traditional: ['kurta', 'kurtas', 'sherwani', 'ethnic', 'bandhgala', 'saree', 'traditional', 'dhoti'],
 };
@@ -402,13 +402,18 @@ export const validateAndClassifyShoppingUrl = (rawUrl) => {
   return { valid: true, urlType: 'search_link', normalizedUrl: full };
 };
 
+const WEATHER_UTILITY_ITEM_PATTERN =
+  /\b(?:umbrella|sunglass|sunglasses|shades|beanie|muffler|scarf|glove|gloves|mitten|socks?|sock|rain\s*jacket|raincoat|thermal|base\s*layer|sun\s*cap|cap)\b/i;
+
 export const buildRetailerSearchQuery = ({
   slot,
   label,
   occasion,
 }) => {
   const baseLabel = (label || slot || 'clothing').trim();
+  const isWeatherUtility = WEATHER_UTILITY_ITEM_PATTERN.test(baseLabel);
   const occasionHint =
+    !isWeatherUtility &&
     occasion &&
     !baseLabel.toLowerCase().includes(occasion.toLowerCase()) &&
     !['Other', 'Casual'].includes(occasion)
@@ -468,6 +473,14 @@ const ACCESSORY_SEARCH_NOUNS = [
   { keywords: ['pocket square'], noun: 'pocket square' },
   { keywords: ['necktie', 'tie'], noun: 'tie' },
   { keywords: ['watch', 'wristwatch'], noun: 'watch' },
+  { keywords: ['warm socks', 'wool socks', 'thermal socks'], noun: 'wool socks' },
+  { keywords: ['socks', 'sock'], noun: 'socks' },
+  { keywords: ['umbrella'], noun: 'umbrella' },
+  { keywords: ['gloves', 'glove', 'mitten'], noun: 'winter gloves' },
+  { keywords: ['muffler', 'scarf'], noun: 'muffler' },
+  { keywords: ['beanie'], noun: 'beanie' },
+  { keywords: ['sunglass', 'shades', 'eyewear'], noun: 'sunglasses' },
+  { keywords: ['sun cap', 'baseball cap', 'cap', 'sun hat', 'hat', 'visor'], noun: 'cap' },
   { keywords: ['belt'], noun: 'belt' },
   { keywords: ['bag', 'briefcase', 'tote', 'backpack'], noun: 'bag' },
 ];
@@ -521,7 +534,7 @@ export const buildNormalizedCatalogSearchQuery = ({
   }
 
   const rawSegments = rawLabel
-    .split(/\s*(?:,|\/|&|\bor\b)\s*/i)
+    .split(/\s*(?:,|\/|&|\bor\b|\band\b)\s*/i)
     .map((s) => s.trim())
     .filter(Boolean);
 
@@ -565,22 +578,25 @@ export const buildNormalizedCatalogSearchQuery = ({
     }
   }
 
-  // Include occasion modifier ONLY when it helps search specificity and isn't redundant
+  // Include occasion modifier ONLY when it helps search specificity and is not a weather/utility item
   const occLower = safeOccasion.toLowerCase();
   const joinedLower = chosenTokens.join(' ');
+  const isWeatherUtility = WEATHER_UTILITY_ITEM_PATTERN.test(rawLabel) || WEATHER_UTILITY_ITEM_PATTERN.test(joinedLower);
   let occasionPrefix = '';
-  if (occLower === 'gym' && !/\b(?:gym|athletic|training|running|workout|sport)\b/i.test(joinedLower)) {
-    occasionPrefix = 'gym';
-  } else if (occLower === 'formal' && !/\b(?:formal|dress|tailored|professional|suit)\b/i.test(joinedLower)) {
-    occasionPrefix = 'formal';
-  } else if (occLower === 'interview' && !/\b(?:formal|dress|tailored|professional)\b/i.test(joinedLower)) {
-    occasionPrefix = 'formal';
-  } else if (occLower === 'office' && !/\b(?:office|formal|professional|tailored|dress|collared)\b/i.test(joinedLower)) {
-    occasionPrefix = 'formal';
-  } else if (occLower === 'wedding' && !/\b(?:wedding|festive|traditional|ethnic|formal|dress|tailored)\b/i.test(joinedLower)) {
-    occasionPrefix = 'festive';
-  } else if (occLower === 'party' && safeSlot !== 'accessory' && !/\b(?:party|festive|sequin)\b/i.test(joinedLower)) {
-    occasionPrefix = 'party';
+  if (!isWeatherUtility) {
+    if (occLower === 'gym' && !/\b(?:gym|athletic|training|running|workout|sport)\b/i.test(joinedLower)) {
+      occasionPrefix = 'gym';
+    } else if (occLower === 'formal' && !/\b(?:formal|dress|tailored|professional|suit)\b/i.test(joinedLower)) {
+      occasionPrefix = 'formal';
+    } else if (occLower === 'interview' && !/\b(?:formal|dress|tailored|professional)\b/i.test(joinedLower)) {
+      occasionPrefix = 'formal';
+    } else if (occLower === 'office' && !/\b(?:office|formal|professional|tailored|dress|collared)\b/i.test(joinedLower)) {
+      occasionPrefix = 'formal';
+    } else if (occLower === 'wedding' && !/\b(?:wedding|festive|traditional|ethnic|formal|dress|tailored)\b/i.test(joinedLower)) {
+      occasionPrefix = 'festive';
+    } else if (occLower === 'party' && safeSlot !== 'accessory' && !/\b(?:party|festive|sequin)\b/i.test(joinedLower)) {
+      occasionPrefix = 'party';
+    }
   }
 
   const finalWords = deduplicateOrderedWords(
@@ -602,6 +618,12 @@ export const buildBroaderFallbackSearchQuery = ({
   const lowerLabel = String(label || '').toLowerCase();
 
   if (safeSlot === 'top') {
+    if (/\b(?:thermal|base\s*layer|inner\s*layer|innerwear)\b/i.test(lowerLabel)) {
+      return 'thermal innerwear';
+    }
+    if (/\bsweater\b/i.test(lowerLabel)) return 'sweater';
+    if (/\bhoodie\b/i.test(lowerLabel)) return 'hoodie';
+    if (/\bsweatshirt\b/i.test(lowerLabel)) return 'sweatshirt';
     if (/\b(?:t-?shirt|tee)\b/i.test(lowerLabel) && !/\bshirt\b(?!.*\b(?:t-?shirt|tee)\b)/i.test(lowerLabel)) {
       return 't-shirt';
     }
@@ -621,12 +643,15 @@ export const buildBroaderFallbackSearchQuery = ({
   }
 
   if (safeSlot === 'outerwear') {
+    if (/\b(?:rain\s*jacket|raincoat|waterproof)\b/i.test(lowerLabel)) return 'rain jacket';
+    if (/\bwindbreaker\b/i.test(lowerLabel)) return 'windbreaker';
     if (/\bblazer\b/i.test(lowerLabel)) return 'blazer';
     if (/\bcoat\b/i.test(lowerLabel) && !/\bjacket\b/i.test(lowerLabel)) return 'coat';
     return 'jacket';
   }
 
   if (safeSlot === 'shoes') {
+    if (/\b(?:waterproof|rain)\b/i.test(lowerLabel)) return 'waterproof shoes';
     if (/\b(?:sneakers?|trainers?)\b/i.test(lowerLabel)) return 'sneakers';
     if (/\bloafers?\b/i.test(lowerLabel)) return 'loafers';
     return 'shoes';
@@ -637,6 +662,10 @@ export const buildBroaderFallbackSearchQuery = ({
       if (entry.keywords.some((kw) => lowerLabel.includes(kw))) {
         return entry.noun;
       }
+    }
+    const labelTokens = cleanCatalogTokens(lowerLabel).slice(0, 2);
+    if (labelTokens.length > 0 && !/^accessor(?:y|ies)$/.test(lowerLabel.trim())) {
+      return labelTokens.join(' ');
     }
     return 'leather belt';
   }
@@ -715,6 +744,61 @@ const containsTerm = (text, term) => {
   return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}(?:$|[^a-z0-9])`, 'i').test(text);
 };
 
+const SPECIFIC_ITEM_FAMILY_RULES = [
+  {
+    triggers: ['socks', 'sock'],
+    requiredTerms: ['sock', 'socks'],
+  },
+  {
+    triggers: ['umbrella'],
+    requiredTerms: ['umbrella', 'umbrellas', 'parasol'],
+  },
+  {
+    triggers: ['gloves', 'glove', 'mitten'],
+    requiredTerms: ['glove', 'gloves', 'mitten', 'mittens'],
+  },
+  {
+    triggers: ['beanie', 'muffler', 'scarf'],
+    requiredTerms: ['beanie', 'beanies', 'muffler', 'mufflers', 'scarf', 'scarves', 'stole', 'knit cap', 'wool cap'],
+  },
+  {
+    triggers: ['sunglasses', 'sunglass', 'shades'],
+    requiredTerms: ['sunglass', 'sunglasses', 'shades', 'eyewear', 'aviator', 'wayfarer'],
+  },
+  {
+    triggers: ['sun cap', 'baseball cap', 'cap', 'sun hat', 'visor'],
+    requiredTerms: ['cap', 'caps', 'hat', 'hats', 'visor'],
+  },
+  {
+    triggers: ['rain jacket', 'raincoat', 'waterproof'],
+    requiredTerms: ['rain', 'raincoat', 'rainwear', 'waterproof', 'windbreaker', 'poncho'],
+  },
+  {
+    triggers: ['thermal', 'innerwear', 'base layer', 'inner layer'],
+    requiredTerms: ['thermal', 'thermals', 'inner', 'innerwear', 'base layer', 'warmer'],
+  },
+  {
+    triggers: ['tie', 'necktie', 'bowtie'],
+    requiredTerms: ['tie', 'ties', 'necktie', 'neckties', 'bowtie'],
+  },
+  {
+    triggers: ['watch', 'wristwatch'],
+    requiredTerms: ['watch', 'watches', 'wristwatch', 'smartwatch'],
+  },
+  {
+    triggers: ['belt'],
+    requiredTerms: ['belt', 'belts'],
+  },
+  {
+    triggers: ['sweater', 'pullover'],
+    requiredTerms: ['sweater', 'sweaters', 'pullover', 'cardigan', 'knitwear'],
+  },
+  {
+    triggers: ['hoodie', 'sweatshirt'],
+    requiredTerms: ['hoodie', 'hoodies', 'sweatshirt', 'sweatshirts'],
+  },
+];
+
 export const computeProductCategoryRelevance = (
   product,
   { slot = null, label = '' } = {}
@@ -742,6 +826,23 @@ export const computeProductCategoryRelevance = (
     )
   ) {
     return 0;
+  }
+
+  // Enforce exact item-family lock when label names a specific item (e.g. Socks never accepts Belts)
+  const matchedFamilies = SPECIFIC_ITEM_FAMILY_RULES.filter((rule) =>
+    rule.triggers.some((trig) => containsTerm(labelLower, trig) || labelLower.includes(trig))
+  );
+  if (matchedFamilies.length > 0) {
+    const requiredSet = new Set(matchedFamilies.flatMap((rule) => rule.requiredTerms));
+    let exactHits = 0;
+    for (const reqTerm of requiredSet) {
+      if (containsTerm(haystack, reqTerm)) {
+        exactHits += 1;
+      }
+    }
+    if (exactHits === 0) {
+      return 0;
+    }
   }
 
   const targetTerms = new Set(SLOT_KEYWORDS_FOR_RELEVANCE[slot] || []);
@@ -1116,8 +1217,35 @@ export const getBuyingGuidanceForSlot = (
   occasion = 'Casual',
   label = ''
 ) => {
-  const slotGuidance = BUYING_GUIDANCE_BY_SLOT[slot] || {};
   const cleanLabel = String(label || slot || 'clothing item').trim().toLowerCase();
+  if (cleanLabel.includes('umbrella')) {
+    return 'Look for a compact, wind-resistant folding umbrella easy to carry daily.';
+  }
+  if (cleanLabel.includes('rain jacket') || cleanLabel.includes('raincoat')) {
+    return 'Choose a lightweight waterproof, hooded shell with sealed seams for wet commutes.';
+  }
+  if (cleanLabel.includes('thermal')) {
+    return 'A breathable cotton-blend or merino thermal inner top adds warmth without bulk.';
+  }
+  if (cleanLabel.includes('beanie') || cleanLabel.includes('muffler')) {
+    return 'Knit wool or soft fleece headwear/neckwear traps heat effectively in windy chill.';
+  }
+  if (cleanLabel.includes('glove')) {
+    return 'Windproof knit or fleece-lined gloves keep hands comfortable outdoors.';
+  }
+  if (cleanLabel.includes('sunglass')) {
+    return 'Pick UV400 polarized lenses for strong glare and daytime sun protection.';
+  }
+  if (cleanLabel.includes('cap') || cleanLabel.includes('hat')) {
+    return 'A breathable cotton cap shields against direct midday sun.';
+  }
+  if (cleanLabel.includes('sock')) {
+    return cleanLabel.includes('warm') || cleanLabel.includes('wool')
+      ? 'Cushioned merino or thermal wool socks pair cleanly with closed winter shoes.'
+      : 'Breathable cotton ankle or crew socks prevent moisture build-up inside shoes.';
+  }
+
+  const slotGuidance = BUYING_GUIDANCE_BY_SLOT[slot] || {};
   return (
     slotGuidance[occasion] ||
     slotGuidance.default ||
@@ -1134,6 +1262,7 @@ export const enrichMissingItemsWithShoppingGuidance = async (
     categoryBudgetsInr = null,
     pairedColors = [],
     catalogFetcher = null,
+    autoFetched = false,
   } = {}
 ) => {
   return Promise.all(
@@ -1161,7 +1290,9 @@ export const enrichMissingItemsWithShoppingGuidance = async (
         budgetLabel: catalogResult.budgetTier,
         effectiveBudget: catalogResult.effectiveBudget,
         buyingTip,
-        catalogIntegration: catalogResult,
+        catalogIntegration: autoFetched
+          ? { ...catalogResult, autoFetched: true }
+          : catalogResult,
       };
     })
   );

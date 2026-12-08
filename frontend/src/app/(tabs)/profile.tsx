@@ -42,6 +42,11 @@ import {
   TODAY_SEASONS,
   resolveInitialTodaySeason,
 } from '@/utils/todaysPick';
+import {
+  publishProfileDefaultLocation,
+  requestBrowserOrRuntimeLocation,
+  resolveCityFromWeatherResult,
+} from '@/utils/weatherLocation';
 
 const toggleSelection = (list: string[], value: string): string[] => {
   const exists = list.some((item) => item.toLowerCase() === value.toLowerCase());
@@ -88,6 +93,7 @@ export default function ProfileScreen() {
   const [preferredOccasions, setPreferredOccasions] = useState<string[]>([]);
   const [preferredSeason, setPreferredSeason] =
     useState<PreferredSeason>('All-Season');
+  const [defaultLocation, setDefaultLocation] = useState('');
   const [budgetPreference, setBudgetPreference] =
     useState<BudgetPreference>('2000-5000');
   const [overallBudgetText, setOverallBudgetText] = useState('');
@@ -98,6 +104,7 @@ export default function ProfileScreen() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [detectingLocation, setDetectingLocation] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<{
     type: 'success' | 'error';
@@ -112,6 +119,7 @@ export default function ProfileScreen() {
     setDislikedColors(p.dislikedColors || []);
     setPreferredOccasions(p.preferredOccasions || []);
     setPreferredSeason(resolveInitialTodaySeason(p.preferredSeason));
+    setDefaultLocation(p.defaultLocation || '');
     setBudgetPreference(p.budgetPreference || '2000-5000');
     setOverallBudgetText(
       typeof p.overallBudgetInr === 'number' && p.overallBudgetInr > 0
@@ -193,12 +201,14 @@ export default function ProfileScreen() {
         dislikedColors,
         preferredOccasions,
         preferredSeason,
+        defaultLocation: defaultLocation.trim(),
         budgetPreference,
         overallBudgetInr: parsedOverall,
         categoryBudgetsInr: parsedCategoryBudgets,
         personalizationEnabled,
       });
       hydrateState(res.profile);
+      publishProfileDefaultLocation(res.profile.defaultLocation || '');
       setSaveStatus({
         type: 'success',
         message: 'Preferences saved and applied to recommendations.',
@@ -217,6 +227,86 @@ export default function ProfileScreen() {
       Alert.alert('Error', message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDetectCurrentCity = async () => {
+    setDetectingLocation(true);
+    setSaveStatus(null);
+    try {
+      const geo = await requestBrowserOrRuntimeLocation();
+      if (!geo.available || geo.lat === null || geo.lon === null) {
+        setSaveStatus({
+          type: 'error',
+          message:
+            geo.errorCode === 'permission_denied'
+              ? 'Location permission denied. Enter your city manually above.'
+              : 'GPS location is unavailable right now. Enter your city manually above.',
+        });
+        return;
+      }
+
+      const weatherRes = await vybeApi.getCurrentWeather({
+        lat: geo.lat,
+        lon: geo.lon,
+      });
+      const detectedCity = resolveCityFromWeatherResult(weatherRes.weather);
+      if (!detectedCity) {
+        setSaveStatus({
+          type: 'error',
+          message:
+            'Detected your coordinates, but could not determine the city name. Enter it manually above.',
+        });
+        return;
+      }
+
+      const currentManual = defaultLocation.trim();
+      const applyDetected = async () => {
+        setDefaultLocation(detectedCity);
+        setSaveStatus({
+          type: 'success',
+          message: `Detected "${detectedCity}". Tap Save Preferences to keep it.`,
+        });
+      };
+
+      if (
+        currentManual &&
+        currentManual.toLowerCase() !== detectedCity.toLowerCase()
+      ) {
+        if (Platform.OS === 'web' && typeof globalThis.confirm === 'function') {
+          if (
+            globalThis.confirm(
+              `Replace "${currentManual}" with detected city "${detectedCity}"?`
+            )
+          ) {
+            await applyDetected();
+          }
+        } else {
+          Alert.alert(
+            'Replace Saved City?',
+            `Replace "${currentManual}" with detected city "${detectedCity}"?`,
+            [
+              { text: 'Keep Current', style: 'cancel' },
+              {
+                text: 'Replace',
+                onPress: () => {
+                  void applyDetected();
+                },
+              },
+            ]
+          );
+        }
+        return;
+      }
+
+      await applyDetected();
+    } catch {
+      setSaveStatus({
+        type: 'error',
+        message: 'Could not detect current city. Enter your city manually.',
+      });
+    } finally {
+      setDetectingLocation(false);
     }
   };
 
@@ -421,6 +511,38 @@ export default function ProfileScreen() {
             setPreferredSeason(resolveInitialTodaySeason(val));
           }}
         />
+
+        <Text style={styles.fieldLabel}>DEFAULT WEATHER CITY (FALLBACK)</Text>
+        <Text style={styles.sectionHelper}>
+          Used by VYBE Weather-Aware Stylist when device GPS location is unavailable.
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={defaultLocation}
+          onChangeText={(text) => {
+            setSaveStatus(null);
+            setDefaultLocation(text);
+          }}
+          placeholder="e.g. Bengaluru, Mumbai, London"
+          placeholderTextColor={VybeColors.mutedStone}
+          accessibilityLabel="Default weather city"
+        />
+        <Pressable
+          style={({ pressed }) => [
+            styles.detectCityBtn,
+            pressed && styles.resetBtnPressed,
+          ]}
+          onPress={() => void handleDetectCurrentCity()}
+          disabled={detectingLocation}
+          accessibilityRole="button"
+          accessibilityLabel="Detect current city"
+        >
+          <Text style={styles.detectCityText}>
+            {detectingLocation
+              ? 'Detecting current city...'
+              : 'Detect Current City'}
+          </Text>
+        </Pressable>
       </SectionCard>
 
       {/* Section 03: Palette Boundaries */}
@@ -967,6 +1089,21 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: VybeColors.error,
+  },
+  detectCityBtn: {
+    alignSelf: 'flex-start',
+    marginTop: VybeSpacing.xs,
+    paddingHorizontal: VybeSpacing.md,
+    paddingVertical: 8,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.sageMist,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
+  },
+  detectCityText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.atelierOlive,
   },
   footerNote: {
     paddingHorizontal: VybeSpacing.xxs,

@@ -110,11 +110,81 @@ export interface MissingLookItem {
   label: string;
   reason: string;
   priority: string;
+  importance?: 'essential' | 'optional';
+  weatherGap?: boolean;
   budgetTier?: string;
   budgetLabel?: string;
   effectiveBudget?: EffectiveBudgetInfo;
   buyingTip?: string;
   catalogIntegration?: CatalogIntegrationResult;
+}
+
+export interface WeatherHourlyPeriod {
+  period: string;
+  hourLabel: string;
+  temperatureC: number | null;
+  feelsLikeC: number | null;
+  humidityPct: number | null;
+  precipProbPct: number | null;
+  windSpeedKmh: number | null;
+  uvIndex: number | null;
+  conditionLabel: string;
+}
+
+export interface WeatherContextSummary {
+  ok: boolean;
+  source: string;
+  attribution: string;
+  location: {
+    label: string;
+    city?: string | null;
+    reverseGeocoded?: boolean;
+    latitude: number | null;
+    longitude: number | null;
+  };
+  targetDay: string;
+  temperatureC: number;
+  feelsLikeC: number;
+  humidityPct: number | null;
+  windSpeedKmh: number | null;
+  precipProbPct: number | null;
+  precipitationMm: number | null;
+  uvIndex: number | null;
+  conditionLabel: string;
+  summaryText: string;
+  tempBand: string;
+  inferredSeason: string;
+  conditionTags: string[];
+  hourlySummary?: WeatherHourlyPeriod[];
+}
+
+export interface WeatherAdditionItem {
+  key: string;
+  label: string;
+  slot: string;
+  importance: 'essential' | 'optional';
+  owned: boolean;
+  alreadyInOutfit?: boolean;
+  garment?: {
+    _id: string;
+    name: string;
+    category: string;
+    color: string;
+  };
+  reason: string;
+}
+
+export interface WeatherGuidance {
+  tempBand: string;
+  conditionTags: string[];
+  inferredSeason: string;
+  summaryText: string;
+  attribution?: string;
+  layeringGuidance: string;
+  ownedAdditions: WeatherAdditionItem[];
+  missingEssentials: MissingLookItem[];
+  missingOptional: MissingLookItem[];
+  hourlyComfortNote?: string;
 }
 
 export interface OutfitRecommendation {
@@ -130,6 +200,7 @@ export interface OutfitRecommendation {
   score: number;
   source: string;
   rejectedFallback?: boolean;
+  weatherGuidance?: WeatherGuidance | null;
 }
 
 export interface SavedOutfit {
@@ -186,6 +257,7 @@ export interface UserProfile {
   favoriteCategories: string[];
   preferredOccasions: string[];
   preferredSeason?: PreferredSeason;
+  defaultLocation?: string;
   budgetPreference: BudgetPreference;
   overallBudgetInr?: number | null;
   categoryBudgetsInr?: Record<string, number>;
@@ -228,6 +300,9 @@ export interface AssistantResponse {
   reply: string;
   recommendedOutfit: OutfitRecommendation | null;
   alternatives: OutfitRecommendation[];
+  weather?: WeatherContextSummary | null;
+  weatherFallback?: { code: string; message: string } | null;
+  weatherGuidance?: WeatherGuidance | null;
 }
 
 export interface StylingConversationMessage {

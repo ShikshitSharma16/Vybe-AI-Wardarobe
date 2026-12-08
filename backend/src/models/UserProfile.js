@@ -47,6 +47,12 @@ const userProfileSchema = new mongoose.Schema(
       default: 'All-Season',
     },
 
+    defaultLocation: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+
     budgetPreference: {
       type: String,
       enum: ['under-2000', '2000-5000', '5000-plus', 'flexible'],

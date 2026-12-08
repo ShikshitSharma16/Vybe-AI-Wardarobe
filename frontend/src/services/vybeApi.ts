@@ -16,6 +16,7 @@ import {
   UserProfile,
   WardrobeStats,
   WearHistoryEntry,
+  WeatherContextSummary,
 } from '@/types/vybe';
 import {
   inferAudioMimeTypeFromUri,
@@ -81,7 +82,7 @@ async function requestJson<T>(
   } catch (error) {
     if (controller.signal.aborted) {
       if (externalSignal?.aborted) {
-        throw new VybeApiError('Shopping request was cancelled.', {
+        throw new VybeApiError('Request was cancelled.', {
           status: 0,
           code: 'REQUEST_ABORTED',
         });
@@ -220,7 +221,18 @@ export const vybeApi = {
   },
 
   // Outfits & Recommendations
-  recommendOutfits: (occasion = 'Casual', limit = 5, season?: string) => {
+  recommendOutfits: (
+    occasion = 'Casual',
+    limit = 5,
+    season?: string | null,
+    weatherParams?: {
+      lat?: number | null;
+      lon?: number | null;
+      location?: string | null;
+      targetDay?: 'today' | 'tomorrow';
+      departureHour?: number | null;
+    }
+  ) => {
     const query = new URLSearchParams({
       occasion,
       limit: String(limit),
@@ -228,12 +240,34 @@ export const vybeApi = {
     if (season?.trim()) {
       query.set('season', season.trim());
     }
+    if (
+      weatherParams?.lat !== undefined &&
+      weatherParams?.lat !== null &&
+      weatherParams?.lon !== undefined &&
+      weatherParams?.lon !== null
+    ) {
+      query.set('lat', String(weatherParams.lat));
+      query.set('lon', String(weatherParams.lon));
+    } else if (weatherParams?.location?.trim()) {
+      query.set('location', weatherParams.location.trim());
+    }
+    if (weatherParams?.targetDay) {
+      query.set('targetDay', weatherParams.targetDay);
+    }
+    if (
+      weatherParams?.departureHour !== undefined &&
+      weatherParams?.departureHour !== null
+    ) {
+      query.set('departureHour', String(weatherParams.departureHour));
+    }
     return requestJson<{
       success: boolean;
       occasion: string;
       engineMode: string;
       message?: string;
       missingCategories?: string[];
+      weather?: WeatherContextSummary | null;
+      weatherFallback?: { code: string; message: string } | null;
       count: number;
       outfits: OutfitRecommendation[];
     }>(`/api/outfits/recommend?${query.toString()}`);
@@ -357,8 +391,55 @@ export const vybeApi = {
     return data;
   },
 
+  getCurrentWeather: (params?: {
+    lat?: number | null;
+    lon?: number | null;
+    location?: string | null;
+    targetDay?: 'today' | 'tomorrow';
+    departureHour?: number | null;
+    timeOfDay?: string | null;
+  }) => {
+    const query = new URLSearchParams();
+    if (
+      params?.lat !== undefined &&
+      params?.lat !== null &&
+      params?.lon !== undefined &&
+      params?.lon !== null
+    ) {
+      query.set('lat', String(params.lat));
+      query.set('lon', String(params.lon));
+    }
+    if (params?.location?.trim()) {
+      query.set('location', params.location.trim());
+    }
+    if (params?.targetDay) {
+      query.set('targetDay', params.targetDay);
+    }
+    if (params?.departureHour !== undefined && params?.departureHour !== null) {
+      query.set('departureHour', String(params.departureHour));
+    }
+    if (params?.timeOfDay) {
+      query.set('timeOfDay', params.timeOfDay);
+    }
+    const qs = query.toString();
+    return requestJson<{
+      success: boolean;
+      available: boolean;
+      weather: WeatherContextSummary | null;
+      fallbackCode?: string;
+      message?: string;
+      attribution?: string;
+    }>(`/api/weather/current${qs ? `?${qs}` : ''}`, { timeoutMs: 8000 });
+  },
+
   // Assistant (one-shot + persistent multi-turn conversations)
-  askAssistant: (payload: { prompt: string; occasion?: string | null }) =>
+  askAssistant: (payload: {
+    prompt: string;
+    occasion?: string | null;
+    lat?: number | null;
+    lon?: number | null;
+    location?: string | null;
+  }) =>
     requestJson<AssistantResponse>('/api/assistant/recommend', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -372,7 +453,15 @@ export const vybeApi = {
       conversations: StylingConversationState[];
     }>('/api/assistant/conversations'),
 
-  createConversation: (payload: { prompt: string; occasion?: string | null }) =>
+  createConversation: (payload: {
+    prompt: string;
+    occasion?: string | null;
+    lat?: number | null;
+    lon?: number | null;
+    location?: string | null;
+    departureHour?: number | null;
+    targetDay?: 'today' | 'tomorrow';
+  }) =>
     requestJson<ConversationTurnResponse>('/api/assistant/conversations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -389,7 +478,15 @@ export const vybeApi = {
 
   sendConversationMessage: (
     id: string,
-    payload: { prompt: string; occasion?: string | null }
+    payload: {
+      prompt: string;
+      occasion?: string | null;
+      lat?: number | null;
+      lon?: number | null;
+      location?: string | null;
+      departureHour?: number | null;
+      targetDay?: 'today' | 'tomorrow';
+    }
   ) =>
     requestJson<ConversationTurnResponse>(
       `/api/assistant/conversations/${id}/messages`,
@@ -447,7 +544,7 @@ export const vybeApi = {
       method: 'POST',
       body: formData,
       signal,
-      timeoutMs: 20000,
+      timeoutMs: 32000,
     });
 
     const cleanTranscript =

@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -53,7 +54,15 @@ import {
   SavedOutfit,
   StyleCheckEvaluation,
   StylingConversationState,
+  WeatherContextSummary,
 } from '@/types/vybe';
+import {
+  WeatherLocationFlowState,
+  formatWeatherBannerSummary,
+  getPublishedProfileLocationSnapshot,
+  publishProfileDefaultLocation,
+  resolveWeatherLocationFlow,
+} from '@/utils/weatherLocation';
 import {
   TODAY_SEASONS,
   TodaySeasonOption,
@@ -67,30 +76,56 @@ import {
   mapSavedOutfitToRecommendation,
 } from '@/utils/shopping';
 import {
+  DEFAULT_VOICE_VAD_CONFIG,
+  MAX_CONSECUTIVE_PROVIDER_UNAVAILABLE_RECOVERIES,
+  MAX_CONSECUTIVE_TIMEOUT_RECOVERIES,
   MAX_VOICE_RECORDING_MS,
   MIN_VOICE_RECORDING_MS,
+  VOICE_PROVIDER_UNAVAILABLE_MESSAGE,
+  VOICE_SILENCE_RECOVERY_MESSAGE,
+  VOICE_TIMEOUT_RECOVERY_MESSAGE,
+  VoiceActivityTracker,
   VoiceCaptureState,
+  VoiceSessionState,
+  advanceVoiceActivityTracker,
+  createVoiceActivityTracker,
   formatRecordingDuration,
+  getSafeConversationBadges,
+  isProviderUnavailableError,
+  isRequestAbortedError,
+  isTranscriptionTimeoutError,
+  isUnintelligibleSpeechError,
   runVoiceTranscriptionFlow,
+  shouldAnnounceSilenceRecovery,
   speakStylistReply,
+  waitForVoiceEchoGuard,
 } from '@/utils/voiceAssistant';
+
+const VOICE_RECORDING_OPTIONS = {
+  ...RecordingPresets.HIGH_QUALITY,
+  isMeteringEnabled: true,
+  android: {
+    ...RecordingPresets.HIGH_QUALITY.android,
+    audioSource: 'voice_communication' as const,
+  },
+};
 
 type StudioMode = 'generate' | 'assistant' | 'saved';
 
 const ASSISTANT_PRESETS = [
+  'What should I wear today?',
+  'It is very cold outside. Suggest an outfit.',
   'I have a formal event tomorrow. Choose an outfit for me.',
-  'I have a wedding this weekend.',
   'Suggest a smart office outfit in dark colors.',
-  'Casual college outfit for today.',
 ];
 
 const FOLLOWUP_QUICK_CHIPS = [
   'Suggest another option',
+  "What should I add to this outfit for today's weather?",
+  'Will this outfit be comfortable in the afternoon?',
+  'What am I missing for winter?',
   'Make it more formal',
   'Avoid black',
-  'Use my jacket',
-  'Make it suitable for winter',
-  'Show me something casual instead',
 ];
 
 export default function OutfitsScreen() {
@@ -120,6 +155,36 @@ export default function OutfitsScreen() {
   const [assistantError, setAssistantError] = useState<string | null>(null);
   const [assistantResult, setAssistantResult] =
     useState<AssistantResponse | null>(null);
+  const [weatherContext, setWeatherContext] =
+    useState<WeatherContextSummary | null>(null);
+  const [weatherLocationInput, setWeatherLocationInput] = useState('');
+  const [weatherStatusNote, setWeatherStatusNote] = useState<string | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const weatherCoordsRef = useRef<{ lat: number | null; lon: number | null }>({
+    lat: null,
+    lon: null,
+  });
+  const weatherLocationRef = useRef('');
+  const hasHydratedProfileLocationRef = useRef(false);
+  const lastConsumedProfileLocVersionRef = useRef(0);
+  const weatherLocationFlowRef = useRef<WeatherLocationFlowState>({
+    activeLocation: '',
+    savedDefaultLocation: '',
+    coords: { lat: null, lon: null },
+    manualCitySelected: false,
+    permissionDenied: false,
+    hasAttemptedStartupDetect: false,
+  });
+
+  const applyWeatherFlowState = useCallback(
+    (nextState: WeatherLocationFlowState) => {
+      weatherLocationFlowRef.current = nextState;
+      weatherCoordsRef.current = nextState.coords;
+      weatherLocationRef.current = nextState.activeLocation;
+      setWeatherLocationInput(nextState.activeLocation);
+    },
+    []
+  );
   const [selectedAlternativeIndex, setSelectedAlternativeIndex] = useState<
     number | null
   >(null);
@@ -132,10 +197,13 @@ export default function OutfitsScreen() {
     Record<string, boolean>
   >({});
 
-  // Tap-to-talk voice capture & spoken reply state (reuses existing Stylist flow)
-  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const recorderState = useAudioRecorderState(audioRecorder, 250);
+  // Tap-to-talk & continuous hands-free voice capture & spoken reply state (reuses existing Stylist flow)
+  const audioRecorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
+  const recorderState = useAudioRecorderState(audioRecorder, 120);
   const [voiceState, setVoiceState] = useState<VoiceCaptureState>('idle');
+  const [voiceSessionState, setVoiceSessionState] =
+    useState<VoiceSessionState>('idle');
+  const [voiceChatActive, setVoiceChatActive] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [isSpeakingReply, setIsSpeakingReply] = useState(false);
   const recordingPhaseRef = useRef<
@@ -143,8 +211,19 @@ export default function OutfitsScreen() {
   >('idle');
   const recordingStartedAtRef = useRef<number>(0);
   const maxDurationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const echoGuardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const vadTrackerRef = useRef<VoiceActivityTracker | null>(null);
+  const voiceChatActiveRef = useRef(false);
+  const consecutiveVoiceErrorsRef = useRef(0);
   const voiceCancelledRef = useRef(false);
   const voiceIsRecordingRef = useRef(false);
+  const silenceRecoverySpokenRef = useRef(false);
+  const timeoutRecoverySpokenRef = useRef(false);
+  const providerUnavailableSpokenRef = useRef(false);
+  const consecutiveTimeoutErrorsRef = useRef(0);
+  const consecutiveProviderUnavailableRef = useRef(0);
+  const transcriptionAbortControllerRef = useRef<AbortController | null>(null);
+  const inFlightTranscriptionRef = useRef(false);
   const voiceSessionIdRef = useRef<number>(0);
   const modeRef = useRef<StudioMode>(mode);
 
@@ -184,6 +263,25 @@ export default function OutfitsScreen() {
         let activeSeason = explicitSeason ?? selectedSeasonRef.current;
 
         if (!explicitSeason && syncProfileSeason) {
+          const publishedSnap = getPublishedProfileLocationSnapshot();
+          if (
+            publishedSnap.version > lastConsumedProfileLocVersionRef.current
+          ) {
+            lastConsumedProfileLocVersionRef.current = publishedSnap.version;
+            const prevFlow = weatherLocationFlowRef.current;
+            const nextSaved = publishedSnap.defaultLocation;
+            const nextActive =
+              !prevFlow.manualCitySelected && nextSaved
+                ? nextSaved
+                : prevFlow.activeLocation;
+            applyWeatherFlowState({
+              ...prevFlow,
+              savedDefaultLocation: nextSaved,
+              activeLocation: nextActive,
+              coords: nextSaved !== prevFlow.savedDefaultLocation ? { lat: null, lon: null } : prevFlow.coords,
+            });
+          }
+
           try {
             const profileRes = await vybeApi.getProfile();
             const savedSeason = resolveInitialTodaySeason(
@@ -207,6 +305,24 @@ export default function OutfitsScreen() {
               setSelectedSeason(savedSeason);
             }
 
+            hasHydratedProfileLocationRef.current = true;
+            const profileCity =
+              profileRes.profile?.defaultLocation?.trim() || '';
+            const prevFlow = weatherLocationFlowRef.current;
+            if (
+              profileCity !== prevFlow.savedDefaultLocation ||
+              (!prevFlow.activeLocation && profileCity)
+            ) {
+              const nextActive =
+                !prevFlow.manualCitySelected && profileCity
+                  ? profileCity
+                  : prevFlow.activeLocation;
+              applyWeatherFlowState({
+                ...prevFlow,
+                savedDefaultLocation: profileCity,
+                activeLocation: nextActive,
+              });
+            }
             lastSavedProfileSeasonRef.current = savedSeason;
           } catch {
             // Keep existing or default season if profile sync fails transiently
@@ -216,8 +332,17 @@ export default function OutfitsScreen() {
         const res = await vybeApi.recommendOutfits(
           occasion,
           6,
-          resolveSeasonQueryParam(activeSeason)
+          resolveSeasonQueryParam(activeSeason),
+          {
+            lat: weatherCoordsRef.current.lat,
+            lon: weatherCoordsRef.current.lon,
+            location: weatherLocationRef.current || null,
+          }
         );
+        if (res.weather) {
+          setWeatherContext(res.weather);
+          setWeatherStatusNote(null);
+        }
         setRecommendations(res.outfits);
         setEngineMode(res.engineMode);
         setReadinessMessage(res.message || null);
@@ -229,7 +354,7 @@ export default function OutfitsScreen() {
         setLoading(false);
       }
     },
-    []
+    [applyWeatherFlowState]
   );
 
   const loadSaved = useCallback(async () => {
@@ -299,7 +424,10 @@ export default function OutfitsScreen() {
           success: true,
           mode: 'multi-turn-deterministic-assistant',
           intent: {
-            occasion: conv.currentOccasion || 'Casual',
+            occasion:
+              typeof conv.currentOccasion === 'string'
+                ? conv.currentOccasion
+                : '',
             colorHint: conv.constraints?.preferredColors?.[0] || null,
             seasonHint: conv.currentSeason || null,
             timeContext: null,
@@ -314,6 +442,111 @@ export default function OutfitsScreen() {
     }
   }, []);
 
+  const refreshLiveWeather = useCallback(
+    async ({
+      manualCity,
+      locationMode = 'refresh',
+    }: {
+      manualCity?: string;
+      locationMode?: 'startup' | 'refresh' | 'redetect' | 'manual';
+    } = {}) => {
+      setWeatherLoading(true);
+      setWeatherStatusNote(null);
+      try {
+        let currentFlow = {
+          ...weatherLocationFlowRef.current,
+          coords: { ...weatherLocationFlowRef.current.coords },
+        };
+
+        const publishedSnap = getPublishedProfileLocationSnapshot();
+        if (publishedSnap.version > lastConsumedProfileLocVersionRef.current) {
+          lastConsumedProfileLocVersionRef.current = publishedSnap.version;
+          const nextSaved = publishedSnap.defaultLocation;
+          currentFlow = {
+            ...currentFlow,
+            savedDefaultLocation: nextSaved,
+            activeLocation:
+              !currentFlow.manualCitySelected && nextSaved
+                ? nextSaved
+                : currentFlow.activeLocation,
+          };
+        }
+
+        if (!hasHydratedProfileLocationRef.current) {
+          const profileRes = await vybeApi.getProfile().catch(() => null);
+          hasHydratedProfileLocationRef.current = true;
+          const savedCity = profileRes?.profile?.defaultLocation?.trim() || '';
+          if (savedCity) {
+            currentFlow = {
+              ...currentFlow,
+              savedDefaultLocation: savedCity,
+              activeLocation: currentFlow.activeLocation || savedCity,
+            };
+          }
+        }
+
+        const effectiveMode =
+          manualCity !== undefined ? 'manual' : locationMode;
+
+        const confirmOverwrite = (
+          currentCity: string,
+          detectedCity: string
+        ): Promise<boolean> => {
+          if (Platform.OS === 'web' && typeof globalThis.confirm === 'function') {
+            return Promise.resolve(
+              globalThis.confirm(
+                `Replace selected city "${currentCity}" with detected location "${detectedCity}"?`
+              )
+            );
+          }
+          return new Promise((resolve) => {
+            Alert.alert(
+              'Update Saved City?',
+              `Replace your selected city "${currentCity}" with detected location "${detectedCity}"?`,
+              [
+                {
+                  text: 'Keep Current',
+                  style: 'cancel',
+                  onPress: () => resolve(false),
+                },
+                {
+                  text: 'Use Detected',
+                  onPress: () => resolve(true),
+                },
+              ]
+            );
+          });
+        };
+
+        const outcome = await resolveWeatherLocationFlow({
+          mode: effectiveMode,
+          state: currentFlow,
+          manualCity,
+          fetchWeather: (params) => vybeApi.getCurrentWeather(params),
+          saveDefaultLocation: async (city: string) => {
+            await vybeApi.updateProfile({ defaultLocation: city });
+            hasHydratedProfileLocationRef.current = true;
+            publishProfileDefaultLocation(city);
+            lastConsumedProfileLocVersionRef.current =
+              getPublishedProfileLocationSnapshot().version;
+          },
+          confirmOverwrite,
+        });
+
+        applyWeatherFlowState(outcome.nextState);
+        setWeatherContext(outcome.weather);
+        setWeatherStatusNote(outcome.statusNote);
+      } catch {
+        setWeatherStatusNote(
+          'Live weather unavailable right now. Wardrobe styling remains active.'
+        );
+      } finally {
+        setWeatherLoading(false);
+      }
+    },
+    [applyWeatherFlowState]
+  );
+
   useFocusEffect(
     useCallback(() => {
       if (mode === 'generate') {
@@ -321,7 +554,10 @@ export default function OutfitsScreen() {
       } else if (mode === 'saved') {
         void loadSaved();
       } else if (mode === 'assistant') {
-        void loadActiveConversation();
+        if (!voiceChatActiveRef.current) {
+          void loadActiveConversation();
+        }
+        void refreshLiveWeather({ locationMode: 'startup' });
       }
     }, [
       mode,
@@ -329,6 +565,7 @@ export default function OutfitsScreen() {
       loadRecommendations,
       loadSaved,
       loadActiveConversation,
+      refreshLiveWeather,
     ])
   );
 
@@ -475,9 +712,13 @@ export default function OutfitsScreen() {
 
   const handleStartNewConversation = async () => {
     const prevId = activeConversationIdRef.current || activeConversation?._id;
+    voiceChatActiveRef.current = false;
+    setVoiceChatActive(false);
+    vadTrackerRef.current = null;
     voiceSessionIdRef.current += 1;
     void Speech.stop().catch(() => {});
     setIsSpeakingReply(false);
+    setVoiceSessionState('idle');
     activeConversationIdRef.current = null;
     setActiveConversation(null);
     setAssistantResult(null);
@@ -498,6 +739,10 @@ export default function OutfitsScreen() {
     (customPrompt?: string, explicitOccasion?: string) => Promise<string | null>
   >(async () => null);
   const stopAndTranscribeRef = useRef<() => Promise<void>>(async () => {});
+  const discardSilentRecordingRef = useRef<() => Promise<void>>(async () => {});
+  const startVoiceRecordingRef = useRef<
+    (options?: { continuous?: boolean }) => Promise<void>
+  >(async () => {});
   const handleScreenLeaveRef = useRef<() => Promise<void>>(async () => {});
 
   const clearRecordingTimer = useCallback(() => {
@@ -505,9 +750,16 @@ export default function OutfitsScreen() {
       clearTimeout(maxDurationTimerRef.current);
       maxDurationTimerRef.current = null;
     }
+    if (echoGuardTimerRef.current) {
+      clearTimeout(echoGuardTimerRef.current);
+      echoGuardTimerRef.current = null;
+    }
   }, []);
 
+  const isSpeakingRef = useRef(false);
+
   const stopAssistantSpeech = useCallback(async () => {
+    isSpeakingRef.current = false;
     await Speech.stop().catch(() => {});
     setIsSpeakingReply(false);
   }, []);
@@ -537,7 +789,10 @@ export default function OutfitsScreen() {
   const cancelVoiceRecording = useCallback(async () => {
     voiceSessionIdRef.current += 1;
     voiceCancelledRef.current = true;
+    vadTrackerRef.current = null;
     clearRecordingTimer();
+    transcriptionAbortControllerRef.current?.abort();
+    transcriptionAbortControllerRef.current = null;
     await stopAssistantSpeech();
 
     const wasActive =
@@ -551,6 +806,9 @@ export default function OutfitsScreen() {
         recordingPhaseRef.current = 'idle';
       }
       setVoiceState('idle');
+      if (!voiceChatActiveRef.current) {
+        setVoiceSessionState('idle');
+      }
       setVoiceError(null);
       return;
     }
@@ -564,6 +822,9 @@ export default function OutfitsScreen() {
       }).catch(() => {});
       await cleanupTempVoiceFile(audioRecorder.uri);
       setVoiceState('idle');
+      if (!voiceChatActiveRef.current) {
+        setVoiceSessionState('idle');
+      }
       setVoiceError(null);
     } catch {
       setVoiceState('idle');
@@ -573,9 +834,171 @@ export default function OutfitsScreen() {
     }
   }, [audioRecorder, cleanupTempVoiceFile, clearRecordingTimer, stopAssistantSpeech]);
 
-  const stopAndTranscribeVoice = useCallback(async () => {
+  const scheduleContinuousRearm = useCallback(async (sessionId: number) => {
+    const canRearm = await waitForVoiceEchoGuard({
+      durationMs: DEFAULT_VOICE_VAD_CONFIG.postSpeechEchoGuardMs,
+      shouldAbort: () =>
+        !voiceChatActiveRef.current ||
+        voiceCancelledRef.current ||
+        voiceSessionIdRef.current !== sessionId ||
+        modeRef.current !== 'assistant',
+    });
+    if (
+      canRearm &&
+      recordingPhaseRef.current === 'idle' &&
+      !assistantSubmittingRef.current &&
+      !isSpeakingRef.current
+    ) {
+      void startVoiceRecordingRef.current({ continuous: true });
+    }
+  }, []);
+
+  const recoverVoiceListeningPrompt = useCallback(
+    async ({
+      sessionId,
+      message,
+      spokenRef,
+    }: {
+      sessionId: number;
+      message: string;
+      spokenRef: { current: boolean };
+    }) => {
+      if (
+        !voiceChatActiveRef.current ||
+        voiceCancelledRef.current ||
+        voiceSessionIdRef.current !== sessionId ||
+        modeRef.current !== 'assistant'
+      ) {
+        return;
+      }
+
+      setVoiceState('idle');
+      setVoiceError(message);
+
+      if (
+        !shouldAnnounceSilenceRecovery({
+          alreadyAnnounced: spokenRef.current,
+          sessionActive: voiceChatActiveRef.current,
+        })
+      ) {
+        setVoiceSessionState('idle');
+        await scheduleContinuousRearm(sessionId);
+        return;
+      }
+
+      spokenRef.current = true;
+      isSpeakingRef.current = true;
+      setVoiceSessionState('speaking');
+
+      await speakStylistReply({
+        replyText: message,
+        speechDriver: Speech,
+        onSpeakingChange: (speaking) => {
+          isSpeakingRef.current = speaking;
+          setIsSpeakingReply(speaking);
+        },
+        onSpeechError: () => {
+          isSpeakingRef.current = false;
+          if (
+            voiceChatActiveRef.current &&
+            !voiceCancelledRef.current &&
+            voiceSessionIdRef.current === sessionId &&
+            modeRef.current === 'assistant'
+          ) {
+            setVoiceSessionState('idle');
+            void scheduleContinuousRearm(sessionId);
+          }
+        },
+        onComplete: (outcome) => {
+          isSpeakingRef.current = false;
+          if (
+            outcome === 'done' &&
+            voiceChatActiveRef.current &&
+            !voiceCancelledRef.current &&
+            voiceSessionIdRef.current === sessionId &&
+            modeRef.current === 'assistant'
+          ) {
+            void scheduleContinuousRearm(sessionId);
+          } else if (!voiceChatActiveRef.current && outcome !== 'error') {
+            setVoiceSessionState((prev) =>
+              prev === 'speaking' ? 'idle' : prev
+            );
+          }
+        },
+      });
+    },
+    [scheduleContinuousRearm]
+  );
+
+  const recoverFromSilenceOrUnintelligible = useCallback(
+    async (sessionId: number) => {
+      await recoverVoiceListeningPrompt({
+        sessionId,
+        message: VOICE_SILENCE_RECOVERY_MESSAGE,
+        spokenRef: silenceRecoverySpokenRef,
+      });
+    },
+    [recoverVoiceListeningPrompt]
+  );
+
+  const recoverFromTranscriptionTimeout = useCallback(
+    async (sessionId: number) => {
+      await recoverVoiceListeningPrompt({
+        sessionId,
+        message: VOICE_TIMEOUT_RECOVERY_MESSAGE,
+        spokenRef: timeoutRecoverySpokenRef,
+      });
+    },
+    [recoverVoiceListeningPrompt]
+  );
+
+  const recoverFromProviderUnavailable = useCallback(
+    async (sessionId: number) => {
+      await recoverVoiceListeningPrompt({
+        sessionId,
+        message: VOICE_PROVIDER_UNAVAILABLE_MESSAGE,
+        spokenRef: providerUnavailableSpokenRef,
+      });
+    },
+    [recoverVoiceListeningPrompt]
+  );
+
+  const discardSilentVoiceClip = useCallback(async () => {
     if (recordingPhaseRef.current !== 'recording') return;
     recordingPhaseRef.current = 'stopping';
+    vadTrackerRef.current = null;
+    clearRecordingTimer();
+
+    const sessionId = voiceSessionIdRef.current;
+    try {
+      await audioRecorder.stop();
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      }).catch(() => {});
+      await cleanupTempVoiceFile(audioRecorder.uri);
+      setVoiceState('idle');
+    } catch {
+      setVoiceState('idle');
+    } finally {
+      recordingStartedAtRef.current = 0;
+      recordingPhaseRef.current = 'idle';
+    }
+
+    await recoverFromSilenceOrUnintelligible(sessionId);
+  }, [
+    audioRecorder,
+    cleanupTempVoiceFile,
+    clearRecordingTimer,
+    recoverFromSilenceOrUnintelligible,
+  ]);
+
+  const stopAndTranscribeVoice = useCallback(async () => {
+    if (recordingPhaseRef.current !== 'recording' || inFlightTranscriptionRef.current) {
+      return;
+    }
+    recordingPhaseRef.current = 'stopping';
+    vadTrackerRef.current = null;
     clearRecordingTimer();
 
     const sessionId = voiceSessionIdRef.current;
@@ -583,6 +1006,12 @@ export default function OutfitsScreen() {
       recordingStartedAtRef.current > 0
         ? Date.now() - recordingStartedAtRef.current
         : 0;
+
+    let shouldRearmAfterStop = false;
+    let shouldRecoverSilence = false;
+    let shouldRecoverTimeout = false;
+    let shouldRecoverProviderUnavailable = false;
+    const abortController = new AbortController();
 
     try {
       await audioRecorder.stop();
@@ -600,23 +1029,39 @@ export default function OutfitsScreen() {
 
       if (elapsedMs < MIN_VOICE_RECORDING_MS) {
         await cleanupTempVoiceFile(recordingUri);
+        if (voiceChatActiveRef.current) {
+          setVoiceState('idle');
+          shouldRearmAfterStop = true;
+          return;
+        }
         setVoiceState('error');
+        setVoiceSessionState('error');
         setVoiceError(
-          'Recording was too short. Tap to Speak, finish speaking, then tap Stop.'
+          'Recording was too short. Please speak clearly and try again.'
         );
         return;
       }
 
+      inFlightTranscriptionRef.current = true;
+      transcriptionAbortControllerRef.current = abortController;
       recordingPhaseRef.current = 'transcribing';
+      setVoiceSessionState('processing');
       await runVoiceTranscriptionFlow({
         uri: recordingUri,
         durationMillis: elapsedMs,
         inspectAudioFileSize: inspectTempVoiceFileSize,
-        uploadAudio: (uri) => vybeApi.transcribeAssistantAudio(uri),
+        uploadAudio: (uri) =>
+          vybeApi.transcribeAssistantAudio(uri, abortController.signal),
         onTranscriptReady: async (transcript) => {
           if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
             return;
           }
+          consecutiveVoiceErrorsRef.current = 0;
+          consecutiveTimeoutErrorsRef.current = 0;
+          consecutiveProviderUnavailableRef.current = 0;
+          silenceRecoverySpokenRef.current = false;
+          timeoutRecoverySpokenRef.current = false;
+          providerUnavailableSpokenRef.current = false;
           setVoiceError(null);
           setAssistantPrompt(transcript);
           const replyText = await askAssistantRef.current(transcript);
@@ -626,39 +1071,262 @@ export default function OutfitsScreen() {
             voiceSessionIdRef.current === sessionId &&
             modeRef.current === 'assistant'
           ) {
+            isSpeakingRef.current = true;
+            setVoiceSessionState('speaking');
             await speakStylistReply({
               replyText,
               speechDriver: Speech,
-              onSpeakingChange: setIsSpeakingReply,
-              onSpeechError: () =>
+              onSpeakingChange: (speaking) => {
+                isSpeakingRef.current = speaking;
+                setIsSpeakingReply(speaking);
+              },
+              onSpeechError: () => {
+                isSpeakingRef.current = false;
+                voiceChatActiveRef.current = false;
+                setVoiceChatActive(false);
+                setVoiceSessionState('error');
                 setVoiceError(
                   'Spoken playback failed on this device. Your text reply is above.'
-                ),
+                );
+              },
+              onComplete: (outcome) => {
+                isSpeakingRef.current = false;
+                if (
+                  outcome === 'done' &&
+                  voiceChatActiveRef.current &&
+                  !voiceCancelledRef.current &&
+                  voiceSessionIdRef.current === sessionId &&
+                  modeRef.current === 'assistant'
+                ) {
+                  void waitForVoiceEchoGuard({
+                    durationMs: DEFAULT_VOICE_VAD_CONFIG.postSpeechEchoGuardMs,
+                    shouldAbort: () =>
+                      !voiceChatActiveRef.current ||
+                      voiceCancelledRef.current ||
+                      voiceSessionIdRef.current !== sessionId ||
+                      modeRef.current !== 'assistant',
+                  }).then((shouldListen) => {
+                    if (
+                      shouldListen &&
+                      recordingPhaseRef.current === 'idle' &&
+                      !assistantSubmittingRef.current &&
+                      !isSpeakingRef.current
+                    ) {
+                      void startVoiceRecordingRef.current({ continuous: true });
+                    }
+                  });
+                } else if (!voiceChatActiveRef.current && outcome !== 'error') {
+                  setVoiceSessionState((prev) =>
+                    prev === 'speaking' ? 'idle' : prev
+                  );
+                }
+              },
             });
+          } else if (
+            voiceChatActiveRef.current &&
+            !voiceCancelledRef.current &&
+            voiceSessionIdRef.current === sessionId &&
+            modeRef.current === 'assistant'
+          ) {
+            setVoiceSessionState('idle');
+            shouldRearmAfterStop = true;
+          } else {
+            setVoiceSessionState('idle');
           }
         },
         deleteTempFile: cleanupTempVoiceFile,
         onStateChange: setVoiceState,
       });
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Could not transcribe voice note. Please try again or type below.';
-      setVoiceState('error');
-      setVoiceError(msg);
+      if (
+        voiceCancelledRef.current ||
+        voiceSessionIdRef.current !== sessionId ||
+        isRequestAbortedError(err)
+      ) {
+        setVoiceState('idle');
+        if (!voiceChatActiveRef.current) {
+          setVoiceSessionState('idle');
+        }
+      } else if (
+        voiceChatActiveRef.current &&
+        modeRef.current === 'assistant' &&
+        isUnintelligibleSpeechError(err)
+      ) {
+        shouldRecoverSilence = true;
+      } else if (
+        voiceChatActiveRef.current &&
+        modeRef.current === 'assistant' &&
+        isProviderUnavailableError(err) &&
+        consecutiveProviderUnavailableRef.current <
+          MAX_CONSECUTIVE_PROVIDER_UNAVAILABLE_RECOVERIES
+      ) {
+        consecutiveProviderUnavailableRef.current += 1;
+        shouldRecoverProviderUnavailable = true;
+      } else if (
+        voiceChatActiveRef.current &&
+        modeRef.current === 'assistant' &&
+        isTranscriptionTimeoutError(err) &&
+        consecutiveTimeoutErrorsRef.current < MAX_CONSECUTIVE_TIMEOUT_RECOVERIES
+      ) {
+        consecutiveTimeoutErrorsRef.current += 1;
+        shouldRecoverTimeout = true;
+      } else {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Could not transcribe voice note. Please try again or type below.';
+        consecutiveVoiceErrorsRef.current += 1;
+        voiceChatActiveRef.current = false;
+        setVoiceChatActive(false);
+        setVoiceState('error');
+        setVoiceSessionState('error');
+        setVoiceError(msg);
+      }
     } finally {
+      if (transcriptionAbortControllerRef.current === abortController) {
+        transcriptionAbortControllerRef.current = null;
+      }
+      inFlightTranscriptionRef.current = false;
       recordingStartedAtRef.current = 0;
       recordingPhaseRef.current = 'idle';
+    }
+
+    if (shouldRecoverSilence) {
+      await recoverFromSilenceOrUnintelligible(sessionId);
+    } else if (shouldRecoverProviderUnavailable) {
+      await recoverFromProviderUnavailable(sessionId);
+    } else if (shouldRecoverTimeout) {
+      await recoverFromTranscriptionTimeout(sessionId);
+    } else if (shouldRearmAfterStop) {
+      await scheduleContinuousRearm(sessionId);
     }
   }, [
     audioRecorder,
     cleanupTempVoiceFile,
     clearRecordingTimer,
     inspectTempVoiceFileSize,
+    recoverFromProviderUnavailable,
+    recoverFromSilenceOrUnintelligible,
+    recoverFromTranscriptionTimeout,
+    scheduleContinuousRearm,
   ]);
 
-  const startVoiceRecording = useCallback(async () => {
+  const startVoiceRecording = useCallback(
+    async ({ continuous = false }: { continuous?: boolean } = {}) => {
+      if (
+        recordingPhaseRef.current !== 'idle' ||
+        assistantSubmittingRef.current ||
+        isSpeakingRef.current
+      ) {
+        return;
+      }
+      if (continuous && (!voiceChatActiveRef.current || modeRef.current !== 'assistant')) {
+        return;
+      }
+
+      const sessionId = ++voiceSessionIdRef.current;
+      recordingPhaseRef.current = 'starting';
+      voiceCancelledRef.current = false;
+      vadTrackerRef.current = null;
+      clearRecordingTimer();
+      setVoiceError((prev) =>
+        (silenceRecoverySpokenRef.current &&
+          prev === VOICE_SILENCE_RECOVERY_MESSAGE) ||
+        (providerUnavailableSpokenRef.current &&
+          prev === VOICE_PROVIDER_UNAVAILABLE_MESSAGE) ||
+        (timeoutRecoverySpokenRef.current &&
+          prev === VOICE_TIMEOUT_RECOVERY_MESSAGE)
+          ? prev
+          : null
+      );
+
+      try {
+        await stopAssistantSpeech();
+
+        const permission = await requestRecordingPermissionsAsync();
+        if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
+          recordingPhaseRef.current = 'idle';
+          setVoiceState('idle');
+          return;
+        }
+        if (!permission?.granted) {
+          voiceChatActiveRef.current = false;
+          setVoiceChatActive(false);
+          recordingPhaseRef.current = 'idle';
+          setVoiceState('error');
+          setVoiceSessionState('error');
+          setVoiceError(
+            'Microphone permission is required for voice input. Grant access in settings or type your request.'
+          );
+          return;
+        }
+
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
+        });
+        if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
+          await setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+          }).catch(() => {});
+          recordingPhaseRef.current = 'idle';
+          setVoiceState('idle');
+          return;
+        }
+
+        await audioRecorder.prepareToRecordAsync();
+        if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
+          await setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+          }).catch(() => {});
+          recordingPhaseRef.current = 'idle';
+          setVoiceState('idle');
+          return;
+        }
+
+        const startedAtMs = Date.now();
+        if (continuous) {
+          vadTrackerRef.current = createVoiceActivityTracker(
+            startedAtMs,
+            DEFAULT_VOICE_VAD_CONFIG
+          );
+        }
+
+        audioRecorder.record();
+        recordingStartedAtRef.current = startedAtMs;
+        recordingPhaseRef.current = 'recording';
+        setVoiceState('recording');
+        setVoiceSessionState('listening');
+
+        maxDurationTimerRef.current = setTimeout(() => {
+          if (recordingPhaseRef.current === 'recording') {
+            void stopAndTranscribeRef.current();
+          }
+        }, MAX_VOICE_RECORDING_MS);
+      } catch {
+        clearRecordingTimer();
+        vadTrackerRef.current = null;
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
+        recordingStartedAtRef.current = 0;
+        recordingPhaseRef.current = 'idle';
+        voiceChatActiveRef.current = false;
+        setVoiceChatActive(false);
+        setVoiceState('error');
+        setVoiceSessionState('error');
+        setVoiceError(
+          'Could not start microphone recording. Check device audio access or type below.'
+        );
+      }
+    },
+    [audioRecorder, clearRecordingTimer, stopAssistantSpeech]
+  );
+
+  const startVoiceChatSession = useCallback(async () => {
     if (
       recordingPhaseRef.current !== 'idle' ||
       assistantSubmittingRef.current ||
@@ -666,102 +1334,138 @@ export default function OutfitsScreen() {
     ) {
       return;
     }
+    await stopAssistantSpeech();
+    consecutiveVoiceErrorsRef.current = 0;
+    consecutiveTimeoutErrorsRef.current = 0;
+    consecutiveProviderUnavailableRef.current = 0;
+    silenceRecoverySpokenRef.current = false;
+    timeoutRecoverySpokenRef.current = false;
+    providerUnavailableSpokenRef.current = false;
+    voiceCancelledRef.current = false;
+    voiceChatActiveRef.current = true;
+    setVoiceChatActive(true);
+    setVoiceError(null);
+    await startVoiceRecording({ continuous: true });
+  }, [assistantLoading, startVoiceRecording, stopAssistantSpeech]);
 
-    const sessionId = ++voiceSessionIdRef.current;
-    recordingPhaseRef.current = 'starting';
+  const interruptVoiceResponse = useCallback(async () => {
+    const interruptSessionId = ++voiceSessionIdRef.current;
+    silenceRecoverySpokenRef.current = false;
+    timeoutRecoverySpokenRef.current = false;
+    providerUnavailableSpokenRef.current = false;
+    consecutiveTimeoutErrorsRef.current = 0;
+    consecutiveProviderUnavailableRef.current = 0;
     voiceCancelledRef.current = false;
     clearRecordingTimer();
+    transcriptionAbortControllerRef.current?.abort();
+    transcriptionAbortControllerRef.current = null;
+    await stopAssistantSpeech();
+
+    if (
+      recordingPhaseRef.current === 'recording' ||
+      recordingPhaseRef.current === 'starting' ||
+      audioRecorder.isRecording
+    ) {
+      recordingPhaseRef.current = 'stopping';
+      try {
+        await audioRecorder.stop();
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
+        await cleanupTempVoiceFile(audioRecorder.uri);
+      } catch {
+        // Ignore cleanup failure during interrupt reset
+      } finally {
+        recordingStartedAtRef.current = 0;
+        recordingPhaseRef.current = 'idle';
+      }
+    }
+
+    voiceChatActiveRef.current = true;
+    setVoiceChatActive(true);
     setVoiceError(null);
 
-    try {
-      await stopAssistantSpeech();
-
-      const permission = await requestRecordingPermissionsAsync();
-      if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
-        recordingPhaseRef.current = 'idle';
-        setVoiceState('idle');
-        return;
-      }
-      if (!permission?.granted) {
-        recordingPhaseRef.current = 'idle';
-        setVoiceState('error');
-        setVoiceError(
-          'Microphone permission is required for voice input. Grant access in settings or type your request.'
-        );
-        return;
-      }
-
-      await setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-      });
-      if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
-        await setAudioModeAsync({
-          allowsRecording: false,
-          playsInSilentMode: true,
-        }).catch(() => {});
-        recordingPhaseRef.current = 'idle';
-        setVoiceState('idle');
-        return;
-      }
-
-      await audioRecorder.prepareToRecordAsync();
-      if (voiceCancelledRef.current || voiceSessionIdRef.current !== sessionId) {
-        await setAudioModeAsync({
-          allowsRecording: false,
-          playsInSilentMode: true,
-        }).catch(() => {});
-        recordingPhaseRef.current = 'idle';
-        setVoiceState('idle');
-        return;
-      }
-
-      audioRecorder.record();
-      recordingStartedAtRef.current = Date.now();
-      recordingPhaseRef.current = 'recording';
-      setVoiceState('recording');
-
-      maxDurationTimerRef.current = setTimeout(() => {
-        if (recordingPhaseRef.current === 'recording') {
-          void stopAndTranscribeRef.current();
-        }
-      }, MAX_VOICE_RECORDING_MS);
-    } catch {
-      clearRecordingTimer();
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-      }).catch(() => {});
-      recordingStartedAtRef.current = 0;
-      recordingPhaseRef.current = 'idle';
-      setVoiceState('error');
-      setVoiceError(
-        'Could not start microphone recording. Check device audio access or type below.'
-      );
+    const canListen = await waitForVoiceEchoGuard({
+      durationMs: DEFAULT_VOICE_VAD_CONFIG.postSpeechEchoGuardMs,
+      shouldAbort: () =>
+        !voiceChatActiveRef.current ||
+        voiceCancelledRef.current ||
+        voiceSessionIdRef.current !== interruptSessionId ||
+        modeRef.current !== 'assistant',
+    });
+    if (canListen && recordingPhaseRef.current === 'idle' && !isSpeakingRef.current) {
+      void startVoiceRecordingRef.current({ continuous: true });
     }
-  }, [
-    assistantLoading,
-    audioRecorder,
-    clearRecordingTimer,
-    stopAssistantSpeech,
-  ]);
+  }, [audioRecorder, cleanupTempVoiceFile, clearRecordingTimer, stopAssistantSpeech]);
 
-  const handleVoicePress = () => {
-    if (recordingPhaseRef.current === 'recording' || voiceState === 'recording') {
-      void stopAndTranscribeVoice();
+  const endVoiceChatSession = useCallback(async () => {
+    voiceChatActiveRef.current = false;
+    silenceRecoverySpokenRef.current = false;
+    timeoutRecoverySpokenRef.current = false;
+    providerUnavailableSpokenRef.current = false;
+    consecutiveTimeoutErrorsRef.current = 0;
+    consecutiveProviderUnavailableRef.current = 0;
+    setVoiceChatActive(false);
+    vadTrackerRef.current = null;
+    await cancelVoiceRecording();
+    setVoiceSessionState('stopped');
+  }, [cancelVoiceRecording]);
+
+  const toggleVoiceChatSession = useCallback(async () => {
+    if (voiceChatActiveRef.current) {
+      await endVoiceChatSession();
       return;
     }
-    if (recordingPhaseRef.current === 'idle') {
-      void startVoiceRecording();
-    }
-  };
+    await startVoiceChatSession();
+  }, [endVoiceChatSession, startVoiceChatSession]);
 
   useEffect(() => {
     stopAndTranscribeRef.current = stopAndTranscribeVoice;
   }, [stopAndTranscribeVoice]);
 
   useEffect(() => {
+    discardSilentRecordingRef.current = discardSilentVoiceClip;
+  }, [discardSilentVoiceClip]);
+
+  useEffect(() => {
+    startVoiceRecordingRef.current = startVoiceRecording;
+  }, [startVoiceRecording]);
+
+  useEffect(() => {
+    if (
+      !voiceChatActiveRef.current ||
+      recordingPhaseRef.current !== 'recording' ||
+      !recorderState.isRecording ||
+      !vadTrackerRef.current
+    ) {
+      return;
+    }
+
+    const decision = advanceVoiceActivityTracker(
+      vadTrackerRef.current,
+      {
+        meteringDb: recorderState.metering,
+        nowMs: Date.now(),
+      },
+      DEFAULT_VOICE_VAD_CONFIG
+    );
+    vadTrackerRef.current = decision.tracker;
+
+    if (decision.action === 'commit_utterance') {
+      vadTrackerRef.current = null;
+      void stopAndTranscribeRef.current();
+    } else if (decision.action === 'discard_silent') {
+      vadTrackerRef.current = null;
+      void discardSilentRecordingRef.current();
+    }
+  }, [recorderState.isRecording, recorderState.metering, recorderState.durationMillis]);
+
+  useEffect(() => {
     handleScreenLeaveRef.current = async () => {
+      voiceChatActiveRef.current = false;
+      setVoiceChatActive(false);
+      vadTrackerRef.current = null;
       clearRecordingTimer();
       await stopAssistantSpeech();
       if (
@@ -773,8 +1477,20 @@ export default function OutfitsScreen() {
       } else {
         voiceSessionIdRef.current += 1;
       }
+      setVoiceSessionState('idle');
     };
   }, [cancelVoiceRecording, clearRecordingTimer, stopAssistantSpeech]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState !== 'active') {
+        void handleScreenLeaveRef.current();
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (mode !== 'assistant') {
@@ -797,10 +1513,12 @@ export default function OutfitsScreen() {
     if (assistantSubmittingRef.current) return null;
     const query = (customPrompt ?? assistantPrompt).trim();
     if (!query && !explicitOccasion) {
-      Alert.alert(
-        'Describe your event',
-        'Tell VYBE what event or style you are dressing for.'
-      );
+      if (!voiceChatActiveRef.current) {
+        Alert.alert(
+          'Describe your event',
+          'Tell VYBE what event or style you are dressing for.'
+        );
+      }
       return null;
     }
 
@@ -811,6 +1529,16 @@ export default function OutfitsScreen() {
       setAssistantLoading(true);
       setAssistantError(null);
       let res;
+      const weatherPayload = {
+        lat: weatherCoordsRef.current.lat,
+        lon: weatherCoordsRef.current.lon,
+        location:
+          (
+            weatherLocationRef.current ||
+            weatherLocationFlowRef.current.savedDefaultLocation ||
+            weatherLocationInput
+          ).trim() || null,
+      };
       const currentConvId =
         activeConversationIdRef.current || activeConversation?._id;
       if (currentConvId) {
@@ -818,6 +1546,7 @@ export default function OutfitsScreen() {
           res = await vybeApi.sendConversationMessage(currentConvId, {
             prompt: query,
             occasion: explicitOccasion ?? null,
+            ...weatherPayload,
           });
         } catch (err) {
           const msg = err instanceof Error ? err.message.toLowerCase() : '';
@@ -827,6 +1556,7 @@ export default function OutfitsScreen() {
             res = await vybeApi.createConversation({
               prompt: query || explicitOccasion || '',
               occasion: explicitOccasion ?? null,
+              ...weatherPayload,
             });
           } else {
             throw err;
@@ -836,12 +1566,19 @@ export default function OutfitsScreen() {
         res = await vybeApi.createConversation({
           prompt: query || explicitOccasion || '',
           occasion: explicitOccasion ?? null,
+          ...weatherPayload,
         });
       }
 
       activeConversationIdRef.current = res.conversation?._id || null;
       setActiveConversation(res.conversation);
       setAssistantResult(res);
+      if (res.weather) {
+        setWeatherContext(res.weather);
+        setWeatherStatusNote(null);
+      } else if (res.weatherFallback?.message) {
+        setWeatherStatusNote(res.weatherFallback.message);
+      }
       setSelectedAlternativeIndex(null);
       setAssistantPrompt('');
       return typeof res.reply === 'string' && res.reply.trim()
@@ -850,7 +1587,9 @@ export default function OutfitsScreen() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Please try again.';
       setAssistantError(msg);
-      Alert.alert('Assistant unavailable', msg);
+      if (!voiceChatActiveRef.current) {
+        Alert.alert('Assistant unavailable', msg);
+      }
       return null;
     } finally {
       assistantSubmittingRef.current = false;
@@ -1268,40 +2007,142 @@ export default function OutfitsScreen() {
                   : 'Describe your event, dress code, or preferred palette. Every recommendation stays grounded in garments you own.'}
               </Text>
 
-              {activeConversation ? (
-                <View style={styles.contextBadgesRow}>
-                  <View style={styles.contextBadge}>
-                    <Text style={styles.contextBadgeText}>
-                      OCCASION · {activeConversation.currentOccasion.toUpperCase()}
-                    </Text>
-                  </View>
-                  {activeConversation.currentSeason ? (
-                    <View style={styles.contextBadge}>
-                      <Text style={styles.contextBadgeText}>
-                        SEASON · {activeConversation.currentSeason.toUpperCase()}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {(activeConversation.constraints?.avoidColors || []).map(
-                    (c) => (
-                      <View key={`avoid-${c}`} style={styles.contextBadgeWarn}>
-                        <Text style={styles.contextBadgeWarnText}>
-                          AVOID · {c.toUpperCase()}
-                        </Text>
-                      </View>
-                    )
-                  )}
-                  {(activeConversation.constraints?.requiredCategories || []).map(
-                    (cat) => (
-                      <View key={`req-${cat}`} style={styles.contextBadge}>
+              {(() => {
+                const badges = getSafeConversationBadges(activeConversation);
+                if (!badges.hasAnyBadge) return null;
+                return (
+                  <View style={styles.contextBadgesRow}>
+                    {badges.occasionBadge ? (
+                      <View style={styles.contextBadge}>
                         <Text style={styles.contextBadgeText}>
-                          INCLUDE · {cat.toUpperCase()}
+                          {badges.occasionBadge}
                         </Text>
                       </View>
-                    )
-                  )}
+                    ) : null}
+                    {badges.seasonBadge ? (
+                      <View style={styles.contextBadge}>
+                        <Text style={styles.contextBadgeText}>
+                          {badges.seasonBadge}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {badges.avoidBadges.map((colorToken) => (
+                      <View
+                        key={`avoid-${colorToken}`}
+                        style={styles.contextBadgeWarn}
+                      >
+                        <Text style={styles.contextBadgeWarnText}>
+                          AVOID · {colorToken}
+                        </Text>
+                      </View>
+                    ))}
+                    {badges.requiredBadges.map((catToken) => (
+                      <View key={`req-${catToken}`} style={styles.contextBadge}>
+                        <Text style={styles.contextBadgeText}>
+                          INCLUDE · {catToken}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                );
+              })()}
+            </SectionCard>
+
+            {/* Live Weather Summary & Manual Location Fallback */}
+            <SectionCard
+              variant="elevated"
+              padding={VybeSpacing.md}
+              style={styles.weatherStripCard}
+            >
+              <View style={styles.weatherStripHeader}>
+                <View style={styles.flexOne}>
+                  <Text style={styles.weatherStripEyebrow}>
+                    LIVE WEATHER CONTEXT
+                  </Text>
+                  <Text style={styles.weatherStripTitle}>
+                    {weatherContext
+                      ? `${weatherContext.location.label} · ${formatWeatherBannerSummary(
+                          weatherContext
+                        )}`
+                      : 'Location needed for live forecast'}
+                  </Text>
                 </View>
+                <View style={styles.weatherActionGroup}>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.weatherRefreshBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() =>
+                      void refreshLiveWeather({ locationMode: 'redetect' })
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel="Detect current GPS city"
+                  >
+                    <Text style={styles.weatherRefreshText}>
+                      {weatherLoading ? '...' : 'Detect GPS'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.weatherRefreshBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() =>
+                      void refreshLiveWeather({ locationMode: 'refresh' })
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel="Refresh live weather"
+                  >
+                    <Text style={styles.weatherRefreshText}>Refresh</Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              {weatherContext?.hourlySummary &&
+              weatherContext.hourlySummary.length > 0 ? (
+                <Text style={styles.weatherHourlyLine}>
+                  {weatherContext.hourlySummary
+                    .map(
+                      (p) =>
+                        `${p.period} ${Math.round(p.feelsLikeC ?? p.temperatureC ?? 0)}°C`
+                    )
+                    .join(' · ')}
+                </Text>
               ) : null}
+
+              {weatherStatusNote ? (
+                <Text style={styles.weatherStatusNote}>{weatherStatusNote}</Text>
+              ) : null}
+
+              <View style={styles.weatherCityRow}>
+                <TextInput
+                  style={styles.weatherCityInput}
+                  value={weatherLocationInput}
+                  onChangeText={setWeatherLocationInput}
+                  placeholder="City fallback (e.g. Bengaluru, London)"
+                  placeholderTextColor={VybeColors.mutedStone}
+                  accessibilityLabel="Weather city fallback"
+                />
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.weatherApplyBtn,
+                    pressed && styles.pressed,
+                  ]}
+                  onPress={() =>
+                    void refreshLiveWeather({ manualCity: weatherLocationInput })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Check city weather"
+                >
+                  <Text style={styles.weatherApplyText}>Check City</Text>
+                </Pressable>
+              </View>
+
+              <Text style={styles.weatherAttributionText}>
+                {weatherContext?.attribution ||
+                  'Weather data by Open-Meteo.com (CC BY 4.0)'}
+              </Text>
             </SectionCard>
 
             {/* Conversational Timeline */}
@@ -1338,9 +2179,13 @@ export default function OutfitsScreen() {
                         >
                           {isUser
                             ? 'YOU'
-                            : msg.occasion
-                              ? `VYBE · ${msg.occasion.toUpperCase()}${
-                                  msg.season ? ` · ${msg.season.toUpperCase()}` : ''
+                            : typeof msg.occasion === 'string' &&
+                                msg.occasion.trim().length > 0
+                              ? `VYBE · ${msg.occasion.trim().toUpperCase()}${
+                                  typeof msg.season === 'string' &&
+                                  msg.season.trim().length > 0
+                                    ? ` · ${msg.season.trim().toUpperCase()}`
+                                    : ''
                                 }`
                               : 'VYBE STYLIST'}
                         </Text>
@@ -1402,94 +2247,147 @@ export default function OutfitsScreen() {
                 accessibilityLabel="Styling prompt input"
               />
 
-              {/* Minimal Tap-to-Talk Voice Control */}
+              {/* Continuous Hands-Free Voice Chat Control */}
               <View style={styles.voiceActionRow}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.voiceBtn,
-                    voiceState === 'recording' && styles.voiceBtnRecording,
-                    (assistantLoading || voiceState === 'transcribing') &&
-                      styles.disabled,
-                    pressed &&
-                      !assistantLoading &&
-                      voiceState !== 'transcribing' &&
-                      styles.pressed,
-                  ]}
-                  onPress={handleVoicePress}
-                  disabled={assistantLoading || voiceState === 'transcribing'}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    voiceState === 'recording'
-                      ? 'Stop voice recording and send to stylist'
-                      : voiceState === 'transcribing'
-                        ? 'Transcribing voice request'
-                        : 'Tap to speak styling request'
-                  }
-                >
-                  {voiceState === 'transcribing' ? (
-                    <ActivityIndicator size="small" color={VybeColors.atelierOlive} />
-                  ) : (
-                    <AppIcon
-                      name={voiceState === 'recording' ? 'stop.circle' : 'mic'}
-                      size={16}
-                      active={voiceState === 'recording'}
-                      color={
-                        voiceState === 'recording'
-                          ? VybeColors.white
-                          : VybeColors.atelierOlive
-                      }
-                    />
-                  )}
-                  <Text
-                    style={[
-                      styles.voiceBtnText,
-                      voiceState === 'recording' && styles.voiceBtnTextRecording,
-                    ]}
-                  >
-                    {voiceState === 'recording'
-                      ? `Stop · ${formatRecordingDuration(recorderState.durationMillis)} / 0:45`
-                      : voiceState === 'transcribing'
-                        ? 'Transcribing...'
-                        : 'Tap to Speak'}
-                  </Text>
-                </Pressable>
+                {voiceChatActive ? (
+                  <View style={styles.voiceSessionWrap}>
+                    <View style={styles.voiceSessionStatusRow}>
+                      {voiceSessionState === 'processing' ? (
+                        <ActivityIndicator size="small" color={VybeColors.atelierOlive} />
+                      ) : (
+                        <AppIcon
+                          name={
+                            voiceSessionState === 'speaking' || isSpeakingReply
+                              ? 'speaker'
+                              : 'mic'
+                          }
+                          size={16}
+                          active
+                          color={
+                            voiceSessionState === 'listening'
+                              ? VybeColors.error
+                              : VybeColors.atelierOlive
+                          }
+                        />
+                      )}
+                      <Text style={styles.voiceSessionStatusText}>
+                        {voiceSessionState === 'listening'
+                          ? `Listening · ${formatRecordingDuration(recorderState.durationMillis)}`
+                          : voiceSessionState === 'processing'
+                            ? 'Processing...'
+                            : voiceSessionState === 'speaking' || isSpeakingReply
+                              ? 'Speaking...'
+                              : 'Listening...'}
+                      </Text>
+                    </View>
 
-                {voiceState === 'recording' ? (
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.voiceCancelBtn,
-                      pressed && styles.pressed,
-                    ]}
-                    onPress={() => void cancelVoiceRecording()}
-                    accessibilityRole="button"
-                    accessibilityLabel="Cancel voice recording"
-                  >
-                    <Text style={styles.voiceCancelText}>Cancel</Text>
-                  </Pressable>
-                ) : isSpeakingReply ? (
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.speakingStopBtn,
-                      pressed && styles.pressed,
-                    ]}
-                    onPress={() => void stopAssistantSpeech()}
-                    accessibilityRole="button"
-                    accessibilityLabel="Stop spoken stylist reply"
-                  >
-                    <AppIcon
-                      name="speaker"
-                      size={14}
-                      active
-                      color={VybeColors.atelierOlive}
-                    />
-                    <Text style={styles.speakingStopText}>Speaking · Stop</Text>
-                  </Pressable>
+                    <View style={styles.voiceSessionButtons}>
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.voiceChatStopBtn,
+                          pressed && styles.pressed,
+                        ]}
+                        onPress={() => void toggleVoiceChatSession()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Stop Voice Chat"
+                      >
+                        <AppIcon
+                          name="stop.circle"
+                          size={15}
+                          active
+                          color={VybeColors.ink}
+                        />
+                        <Text style={styles.voiceChatStopText}>
+                          Stop Voice Chat
+                        </Text>
+                      </Pressable>
+
+                      {voiceSessionState === 'speaking' || isSpeakingReply ? (
+                        <Pressable
+                          style={({ pressed }) => [
+                            styles.voiceInterruptBtn,
+                            pressed && styles.pressed,
+                          ]}
+                          onPress={() => void interruptVoiceResponse()}
+                          accessibilityRole="button"
+                          accessibilityLabel="Interrupt / Speak Now"
+                        >
+                          <AppIcon
+                            name="mic"
+                            size={14}
+                            active
+                            color={VybeColors.white}
+                          />
+                          <Text style={styles.voiceInterruptText}>
+                            Interrupt / Speak Now
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  </View>
                 ) : (
-                  <Text style={styles.voiceHintText}>
-                    {voiceState === 'transcribing'
-                      ? 'Converting speech'
-                      : 'Voice · up to 45s'}
-                  </Text>
+                  <>
+                    <View style={styles.voiceIdleButtons}>
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.voiceChatStartBtn,
+                          (assistantLoading || voiceState === 'transcribing' || voiceState === 'recording') &&
+                            styles.disabled,
+                          pressed &&
+                            !assistantLoading &&
+                            voiceState !== 'transcribing' &&
+                            voiceState !== 'recording' &&
+                            styles.pressed,
+                        ]}
+                        onPress={() => void toggleVoiceChatSession()}
+                        disabled={
+                          assistantLoading ||
+                          voiceState === 'transcribing' ||
+                          voiceState === 'recording'
+                        }
+                        accessibilityRole="button"
+                        accessibilityLabel="Start Voice Chat"
+                      >
+                        <AppIcon
+                          name="sparkles"
+                          size={15}
+                          active
+                          color={VybeColors.white}
+                        />
+                        <Text style={styles.voiceChatStartText}>
+                          Start Voice Chat
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    {isSpeakingReply ? (
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.speakingStopBtn,
+                          pressed && styles.pressed,
+                        ]}
+                        onPress={() => void stopAssistantSpeech()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Stop spoken stylist reply"
+                      >
+                        <AppIcon
+                          name="speaker"
+                          size={14}
+                          active
+                          color={VybeColors.atelierOlive}
+                        />
+                        <Text style={styles.speakingStopText}>Speaking · Stop</Text>
+                      </Pressable>
+                    ) : voiceSessionState === 'stopped' ? (
+                      <Text style={styles.voiceHintText}>Voice chat stopped</Text>
+                    ) : (
+                      <Text style={styles.voiceHintText}>
+                        {voiceState === 'transcribing'
+                          ? 'Processing speech...'
+                          : 'Hands-free voice chat'}
+                      </Text>
+                    )}
+                  </>
                 )}
               </View>
 
@@ -2494,48 +3392,86 @@ const styles = StyleSheet.create({
   },
   voiceActionRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: VybeSpacing.sm,
     marginBottom: VybeSpacing.sm,
   },
-  voiceBtn: {
+  voiceIdleButtons: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: VybeSpacing.xs + 2,
+  },
+  voiceChatStartBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 6,
     minHeight: 40,
     paddingHorizontal: VybeSpacing.md,
     borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.champagneSoft,
-    borderWidth: 1,
-    borderColor: VybeColors.sageBorder,
+    backgroundColor: VybeColors.atelierOlive,
   },
-  voiceBtnRecording: {
-    backgroundColor: VybeColors.error,
-    borderColor: VybeColors.error,
-  },
-  voiceBtnText: {
+  voiceChatStartText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12.5,
-    color: VybeColors.atelierOlive,
-  },
-  voiceBtnTextRecording: {
     color: VybeColors.white,
   },
-  voiceCancelBtn: {
-    minHeight: 40,
-    paddingHorizontal: VybeSpacing.sm + 2,
+  voiceChatStopBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 38,
+    paddingHorizontal: VybeSpacing.md,
     borderRadius: VybeRadii.pill,
     borderWidth: 1,
     borderColor: VybeColors.inputBorder,
     backgroundColor: VybeColors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  voiceCancelText: {
-    fontFamily: VybeFonts.sansMedium,
+  voiceChatStopText: {
+    fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
-    color: VybeColors.slateInk,
+    color: VybeColors.ink,
+  },
+  voiceSessionWrap: {
+    flex: 1,
+    gap: VybeSpacing.xs + 2,
+    padding: VybeSpacing.sm,
+    borderRadius: VybeRadii.md,
+    backgroundColor: VybeColors.sageMist,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
+  },
+  voiceSessionStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  voiceSessionStatusText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12.5,
+    color: VybeColors.ink,
+  },
+  voiceSessionButtons: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: VybeSpacing.xs + 2,
+  },
+  voiceInterruptBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 38,
+    paddingHorizontal: VybeSpacing.md,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.obsidian,
+  },
+  voiceInterruptText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.white,
   },
   speakingStopBtn: {
     flexDirection: 'row',
@@ -2577,5 +3513,91 @@ const styles = StyleSheet.create({
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 11.5,
     color: VybeColors.error,
+  },
+  weatherStripCard: {
+    marginBottom: VybeSpacing.md,
+  },
+  weatherStripHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: VybeSpacing.sm,
+  },
+  weatherStripEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    color: VybeColors.champagneBronze,
+    letterSpacing: 1.1,
+  },
+  weatherStripTitle: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 13,
+    lineHeight: 18,
+    color: VybeColors.ink,
+    marginTop: 2,
+  },
+  weatherActionGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  weatherRefreshBtn: {
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 6,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.sageMist,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
+  },
+  weatherRefreshText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 11.5,
+    color: VybeColors.atelierOlive,
+  },
+  weatherHourlyLine: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.slateInk,
+    marginTop: 4,
+  },
+  weatherStatusNote: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.warning,
+    marginTop: 4,
+  },
+  weatherCityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.xs,
+    marginTop: VybeSpacing.sm,
+  },
+  weatherCityInput: {
+    flex: 1,
+    height: 38,
+    paddingHorizontal: VybeSpacing.sm,
+    borderRadius: VybeRadii.sm,
+    borderWidth: 1,
+    borderColor: VybeColors.inputBorder,
+    backgroundColor: VybeColors.canvas,
+    color: VybeColors.ink,
+    fontFamily: VybeFonts.sansRegular,
+    fontSize: 12.5,
+  },
+  weatherApplyBtn: {
+    height: 38,
+    paddingHorizontal: VybeSpacing.md,
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.atelierOlive,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weatherApplyText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.white,
+  },
+  weatherAttributionText: {
+    fontFamily: VybeFonts.monoRegular,
+    fontSize: 9.5,
+    color: VybeColors.mutedStone,
+    marginTop: 6,
   },
 });

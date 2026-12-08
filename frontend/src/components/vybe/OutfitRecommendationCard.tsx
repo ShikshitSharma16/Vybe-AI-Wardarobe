@@ -254,6 +254,52 @@ export function OutfitRecommendationCard({
         </View>
       ) : null}
 
+      {/* Weather Layering, Owned Accessories & Missing Protection */}
+      {outfit.weatherGuidance ? (
+        <View style={styles.weatherBox}>
+          <Text style={styles.explanationTitle}>WEATHER LAYERS &amp; ACCESSORIES</Text>
+          <Text style={styles.explanationText}>
+            {outfit.weatherGuidance.layeringGuidance}
+            {outfit.weatherGuidance.hourlyComfortNote
+              ? ` ${outfit.weatherGuidance.hourlyComfortNote}`
+              : ''}
+          </Text>
+
+          {outfit.weatherGuidance.ownedAdditions.length > 0 ? (
+            <View style={styles.weatherListBlock}>
+              <Text style={styles.weatherSubLabel}>IN YOUR WARDROBE</Text>
+              {outfit.weatherGuidance.ownedAdditions.map((item) => (
+                <Text key={item.key} style={styles.weatherOwnedText}>
+                  • {item.garment?.name || item.label} ({item.importance}) — {item.reason}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+
+          {outfit.weatherGuidance.missingEssentials.length > 0 ? (
+            <View style={styles.weatherListBlock}>
+              <Text style={styles.weatherSubLabel}>MISSING ESSENTIALS</Text>
+              {outfit.weatherGuidance.missingEssentials.map((item) => (
+                <Text key={item.label} style={styles.weatherEssentialText}>
+                  • {item.label} — {item.reason}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+
+          {outfit.weatherGuidance.missingOptional.length > 0 ? (
+            <View style={styles.weatherListBlock}>
+              <Text style={styles.weatherSubLabel}>OPTIONAL ADDITIONS</Text>
+              {outfit.weatherGuidance.missingOptional.map((item) => (
+                <Text key={item.label} style={styles.weatherOptionalText}>
+                  • {item.label} — {item.reason}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
       {/* Completing Pieces & Shopping Guidance */}
       {outfit.missingItems && outfit.missingItems.length > 0 ? (
         <View style={styles.missingBox}>
@@ -671,6 +717,39 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     color: VybeColors.warning,
     marginBottom: 4,
+  },
+  weatherBox: {
+    backgroundColor: VybeColors.sageMist,
+    borderRadius: VybeRadii.md,
+    padding: VybeSpacing.sm + 2,
+    marginTop: VybeSpacing.md,
+    borderWidth: 1,
+    borderColor: VybeColors.sageBorder,
+  },
+  weatherListBlock: {
+    marginTop: VybeSpacing.xs,
+  },
+  weatherSubLabel: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 0.7,
+    color: VybeColors.atelierOlive,
+    marginBottom: 2,
+  },
+  weatherOwnedText: {
+    ...VybeTypeScale.caption,
+    lineHeight: 17,
+    color: VybeColors.success,
+  },
+  weatherEssentialText: {
+    ...VybeTypeScale.caption,
+    lineHeight: 17,
+    color: VybeColors.warning,
+  },
+  weatherOptionalText: {
+    ...VybeTypeScale.caption,
+    lineHeight: 17,
+    color: VybeColors.slateInk,
   },
   missingBox: {
     marginTop: VybeSpacing.md,

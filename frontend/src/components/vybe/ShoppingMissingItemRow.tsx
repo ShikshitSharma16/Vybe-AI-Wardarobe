@@ -68,6 +68,21 @@ export function ShoppingMissingItemRow({
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const missingIdentityKey = `${missing.slot}::${missing.label}::${
+    (missing.catalogIntegration as { autoFetched?: boolean } | undefined)
+      ?.autoFetched
+      ? 'auto'
+      : 'idle'
+  }`;
+
+  useEffect(() => {
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
+    inFlightRef.current = false;
+    setFailedProductImages({});
+    setViewState(createInitialShoppingViewState(missing));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingIdentityKey]);
 
   useEffect(() => {
     mountedRef.current = true;

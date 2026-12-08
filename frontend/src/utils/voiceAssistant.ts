@@ -5,6 +5,202 @@ export const MAX_TTS_INPUT_CHARS = 3500; // Safe ceiling within Android expo-spe
 
 export type VoiceCaptureState = 'idle' | 'recording' | 'transcribing' | 'error';
 
+export type VoiceSessionState =
+  | 'idle'
+  | 'listening'
+  | 'processing'
+  | 'speaking'
+  | 'stopped'
+  | 'error';
+
+export interface VoiceVadConfig {
+  baselineSampleWindowMs: number;
+  defaultNoiseFloorDb: number;
+  speechThresholdOffsetDb: number;
+  minSpeechThresholdDb: number;
+  maxSpeechThresholdDb: number;
+  minSpeechOnsetMs: number;
+  silenceTimeoutMs: number;
+  idleNoSpeechTimeoutMs: number;
+  maxUtteranceMs: number;
+  postSpeechEchoGuardMs: number;
+}
+
+export const DEFAULT_VOICE_VAD_CONFIG: Readonly<VoiceVadConfig> = Object.freeze({
+  baselineSampleWindowMs: 300,
+  defaultNoiseFloorDb: -54,
+  speechThresholdOffsetDb: 10,
+  minSpeechThresholdDb: -44,
+  maxSpeechThresholdDb: -18,
+  minSpeechOnsetMs: 180,
+  silenceTimeoutMs: 1200,
+  idleNoSpeechTimeoutMs: 8500,
+  maxUtteranceMs: MAX_VOICE_RECORDING_MS,
+  postSpeechEchoGuardMs: 300,
+});
+
+export interface VoiceActivityTracker {
+  startedAtMs: number;
+  noiseSamplesDb: number[];
+  noiseFloorDb: number;
+  speechThresholdDb: number;
+  baselineLocked: boolean;
+  speechCandidateStartedAtMs: number | null;
+  hasSpeech: boolean;
+  silenceStartedAtMs: number | null;
+}
+
+export type VoiceActivityDecision =
+  | {
+      action: 'continue';
+      tracker: VoiceActivityTracker;
+    }
+  | {
+      action: 'commit_utterance';
+      reason: 'silence_after_speech' | 'max_duration';
+      tracker: VoiceActivityTracker;
+    }
+  | {
+      action: 'discard_silent';
+      reason: 'no_speech_timeout';
+      tracker: VoiceActivityTracker;
+    };
+
+const clampNumber = (val: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, val));
+
+export const createVoiceActivityTracker = (
+  startedAtMs: number,
+  config: VoiceVadConfig = DEFAULT_VOICE_VAD_CONFIG
+): VoiceActivityTracker => {
+  const initialThreshold = clampNumber(
+    config.defaultNoiseFloorDb + config.speechThresholdOffsetDb,
+    config.minSpeechThresholdDb,
+    config.maxSpeechThresholdDb
+  );
+
+  return {
+    startedAtMs,
+    noiseSamplesDb: [],
+    noiseFloorDb: config.defaultNoiseFloorDb,
+    speechThresholdDb: initialThreshold,
+    baselineLocked: false,
+    speechCandidateStartedAtMs: null,
+    hasSpeech: false,
+    silenceStartedAtMs: null,
+  };
+};
+
+/**
+ * Evaluates a single audio metering tick for continuous turn-based voice capture.
+ * Calibrates ambient noise floor during startup, requires sustained speech onset,
+ * and signals end-of-utterance after `silenceTimeoutMs` (~1.2s) of trailing silence.
+ */
+export const advanceVoiceActivityTracker = (
+  tracker: VoiceActivityTracker,
+  {
+    meteringDb,
+    nowMs,
+  }: {
+    meteringDb?: number | null;
+    nowMs: number;
+  },
+  config: VoiceVadConfig = DEFAULT_VOICE_VAD_CONFIG
+): VoiceActivityDecision => {
+  const elapsedMs = Math.max(0, nowMs - tracker.startedAtMs);
+  const next: VoiceActivityTracker = {
+    ...tracker,
+    noiseSamplesDb: [...tracker.noiseSamplesDb],
+  };
+
+  if (elapsedMs >= config.maxUtteranceMs) {
+    return next.hasSpeech
+      ? { action: 'commit_utterance', reason: 'max_duration', tracker: next }
+      : { action: 'discard_silent', reason: 'no_speech_timeout', tracker: next };
+  }
+
+  const hasValidMetering =
+    typeof meteringDb === 'number' && Number.isFinite(meteringDb);
+
+  if (!hasValidMetering) {
+    return { action: 'continue', tracker: next };
+  }
+
+  // Calibrate ambient noise baseline during the opening window before locking threshold.
+  // Cap calibration samples at -32 dBFS and use the lower quartile so early speech in the
+  // opening 300ms cannot poison the threshold high enough to cut off normal speech mid-turn.
+  if (!next.baselineLocked) {
+    if (elapsedMs <= config.baselineSampleWindowMs) {
+      if (meteringDb > -159) {
+        next.noiseSamplesDb.push(clampNumber(meteringDb, -85, -32));
+      }
+      if (next.noiseSamplesDb.length > 0) {
+        const sorted = [...next.noiseSamplesDb].sort((a, b) => a - b);
+        const lowerQuartile =
+          sorted[Math.floor((sorted.length - 1) * 0.25)];
+        next.noiseFloorDb = lowerQuartile;
+        next.speechThresholdDb = clampNumber(
+          lowerQuartile + config.speechThresholdOffsetDb,
+          config.minSpeechThresholdDb,
+          config.maxSpeechThresholdDb
+        );
+      }
+    } else {
+      next.baselineLocked = true;
+    }
+  }
+
+  const isSpeechActive = meteringDb >= next.speechThresholdDb;
+
+  if (!next.hasSpeech) {
+    if (isSpeechActive) {
+      if (next.speechCandidateStartedAtMs === null) {
+        next.speechCandidateStartedAtMs = nowMs;
+      }
+      const speechSustainedMs = nowMs - next.speechCandidateStartedAtMs;
+      if (
+        speechSustainedMs >= config.minSpeechOnsetMs &&
+        elapsedMs >= MIN_VOICE_RECORDING_MS
+      ) {
+        next.hasSpeech = true;
+        next.baselineLocked = true;
+        next.silenceStartedAtMs = null;
+      }
+    } else {
+      next.speechCandidateStartedAtMs = null;
+      if (elapsedMs >= config.idleNoSpeechTimeoutMs) {
+        return {
+          action: 'discard_silent',
+          reason: 'no_speech_timeout',
+          tracker: next,
+        };
+      }
+    }
+
+    return { action: 'continue', tracker: next };
+  }
+
+  if (isSpeechActive) {
+    next.silenceStartedAtMs = null;
+    return { action: 'continue', tracker: next };
+  }
+
+  if (next.silenceStartedAtMs === null) {
+    next.silenceStartedAtMs = nowMs;
+    return { action: 'continue', tracker: next };
+  }
+
+  if (nowMs - next.silenceStartedAtMs >= config.silenceTimeoutMs) {
+    return {
+      action: 'commit_utterance',
+      reason: 'silence_after_speech',
+      tracker: next,
+    };
+  }
+
+  return { action: 'continue', tracker: next };
+};
+
 export type AudioSizeValidationResult =
   | { ok: true; byteSize: number }
   | { ok: false; reason: 'empty' | 'too_large' | 'too_short'; message: string };
@@ -54,7 +250,7 @@ export const validateRecordedAudioClip = ({
     return {
       ok: false,
       reason: 'too_short',
-      message: 'Recording was too short. Tap to Speak, finish speaking, then tap Stop.',
+      message: 'Recording was too short. Please speak clearly and try again.',
     };
   }
 
@@ -186,11 +382,13 @@ export const speakStylistReply = async ({
   speechDriver,
   onSpeakingChange,
   onSpeechError,
+  onComplete,
 }: {
   replyText: string | null | undefined;
   speechDriver: SpeechDriver;
   onSpeakingChange?: (speaking: boolean) => void;
   onSpeechError?: () => void;
+  onComplete?: (outcome: 'done' | 'stopped' | 'error') => void;
 }): Promise<boolean> => {
   const cleanReply = clampSpeechText(
     replyText || '',
@@ -204,10 +402,11 @@ export const speakStylistReply = async ({
     await speechDriver.stop().catch(() => {});
 
     let settled = false;
-    const finish = () => {
+    const finish = (outcome: 'done' | 'stopped' | 'error') => {
       if (!settled) {
         settled = true;
         onSpeakingChange?.(false);
+        onComplete?.(outcome);
       }
     };
 
@@ -216,10 +415,10 @@ export const speakStylistReply = async ({
       rate: 1.0,
       pitch: 1.0,
       onStart: () => onSpeakingChange?.(true),
-      onDone: finish,
-      onStopped: finish,
+      onDone: () => finish('done'),
+      onStopped: () => finish('stopped'),
       onError: () => {
-        finish();
+        finish('error');
         onSpeechError?.();
       },
     });
@@ -227,6 +426,181 @@ export const speakStylistReply = async ({
   } catch {
     onSpeakingChange?.(false);
     onSpeechError?.();
+    onComplete?.('error');
     return false;
   }
 };
+
+/**
+ * Waits for the post-speech echo guard window before rearming the microphone,
+ * returning false immediately if the voice session is aborted or stopped.
+ */
+export const waitForVoiceEchoGuard = async ({
+  durationMs = DEFAULT_VOICE_VAD_CONFIG.postSpeechEchoGuardMs,
+  shouldAbort,
+}: {
+  durationMs?: number;
+  shouldAbort?: () => boolean;
+} = {}): Promise<boolean> => {
+  if (shouldAbort?.()) return false;
+  const safeMs = Math.max(0, Math.round(durationMs));
+  if (safeMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, safeMs));
+  }
+  return !shouldAbort?.();
+};
+
+export interface SafeConversationBadges {
+  occasionBadge: string | null;
+  seasonBadge: string | null;
+  avoidBadges: string[];
+  requiredBadges: string[];
+  hasAnyBadge: boolean;
+}
+
+const normalizeBadgeToken = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed.toUpperCase() : null;
+};
+
+/**
+ * Safely formats nullable StylingConversation header badges without assuming
+ * currentOccasion or currentSeason is a non-null string (e.g. during greetings).
+ */
+export const getSafeConversationBadges = (
+  conversation:
+    | {
+        currentOccasion?: string | null;
+        currentSeason?: string | null;
+        constraints?: {
+          avoidColors?: (string | null | undefined)[] | null;
+          requiredCategories?: (string | null | undefined)[] | null;
+        } | null;
+      }
+    | null
+    | undefined
+): SafeConversationBadges => {
+  const occasionUpper = normalizeBadgeToken(conversation?.currentOccasion);
+  const seasonUpper = normalizeBadgeToken(conversation?.currentSeason);
+  const avoidBadges = (conversation?.constraints?.avoidColors || [])
+    .map(normalizeBadgeToken)
+    .filter((token): token is string => Boolean(token));
+  const requiredBadges = (conversation?.constraints?.requiredCategories || [])
+    .map(normalizeBadgeToken)
+    .filter((token): token is string => Boolean(token));
+
+  const occasionBadge = occasionUpper ? `OCCASION · ${occasionUpper}` : null;
+  const seasonBadge = seasonUpper ? `SEASON · ${seasonUpper}` : null;
+
+  return {
+    occasionBadge,
+    seasonBadge,
+    avoidBadges,
+    requiredBadges,
+    hasAnyBadge: Boolean(
+      occasionBadge ||
+        seasonBadge ||
+        avoidBadges.length > 0 ||
+        requiredBadges.length > 0
+    ),
+  };
+};
+
+export const VOICE_SILENCE_RECOVERY_MESSAGE =
+  "I couldn't hear anything. Please speak clearly and try again.";
+
+export const VOICE_TIMEOUT_RECOVERY_MESSAGE =
+  "Voice transcription timed out. Let's try again—please speak clearly or use a shorter request.";
+
+export const VOICE_PROVIDER_UNAVAILABLE_MESSAGE =
+  'Voice service is busy right now. Please try again in a moment.';
+
+export const MAX_CONSECUTIVE_TIMEOUT_RECOVERIES = 2;
+export const MAX_CONSECUTIVE_PROVIDER_UNAVAILABLE_RECOVERIES = 3;
+
+/**
+ * Identifies intentional client/session aborts so cancelled uploads never trigger
+ * error banners or accidental recovery prompts.
+ */
+export const isRequestAbortedError = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return false;
+  const candidate = err as { code?: unknown; name?: unknown };
+  return (
+    candidate.code === 'REQUEST_ABORTED' || candidate.name === 'AbortError'
+  );
+};
+
+/**
+ * Identifies transient upstream provider unavailability or busy errors (503/502 provider errors)
+ * so Voice Chat displays the provider-busy message and resumes listening cleanly.
+ */
+export const isProviderUnavailableError = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return false;
+  if (isRequestAbortedError(err)) return false;
+  const candidate = err as { code?: unknown; status?: unknown; message?: unknown };
+  if (candidate.code === 'TRANSCRIPTION_NOT_CONFIGURED') return false;
+  if (
+    candidate.code === 'TRANSCRIPTION_PROVIDER_UNAVAILABLE' ||
+    candidate.code === 'TRANSCRIPTION_PROVIDER_HTTP_ERROR' ||
+    candidate.code === 'TRANSCRIPTION_UPSTREAM_RATE_LIMIT' ||
+    candidate.status === 503
+  ) {
+    return true;
+  }
+  const msg = typeof candidate.message === 'string' ? candidate.message : '';
+  return /\b(?:voice service is busy right now|temporarily busy|high demand)\b/i.test(
+    msg
+  );
+};
+
+/**
+ * Identifies backend 504 TRANSCRIPTION_TIMEOUT or client fetch request timeouts so
+ * Voice Chat can distinguish slow/timed-out transcription from genuine user silence.
+ */
+export const isTranscriptionTimeoutError = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return false;
+  if (isRequestAbortedError(err) || isProviderUnavailableError(err)) return false;
+  const candidate = err as { code?: unknown; status?: unknown; message?: unknown };
+  if (candidate.code === 'NO_SPEECH_DETECTED') return false;
+  if (candidate.code === 'TRANSCRIPTION_TIMEOUT' || candidate.status === 504) {
+    return true;
+  }
+  const msg = typeof candidate.message === 'string' ? candidate.message : '';
+  return /\b(?:timed out|timeout)\b/i.test(msg);
+};
+
+/**
+ * Identifies recoverable empty/unintelligible speech errors returned by transcription
+ * or pre-upload silence validation so hands-free Voice Chat can prompt cleanly and resume.
+ */
+export const isUnintelligibleSpeechError = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return false;
+  if (
+    isRequestAbortedError(err) ||
+    isTranscriptionTimeoutError(err) ||
+    isProviderUnavailableError(err)
+  ) {
+    return false;
+  }
+  const candidate = err as { code?: unknown; message?: unknown };
+  if (candidate.code === 'NO_SPEECH_DETECTED') {
+    return true;
+  }
+  const msg = typeof candidate.message === 'string' ? candidate.message : '';
+  return /\b(?:no clear speech was detected|no speech detected|no audio was captured)\b/i.test(
+    msg
+  );
+};
+
+/**
+ * Guards against repeating the spoken silence recovery announcement across
+ * consecutive silent listening cycles until real speech is heard again.
+ */
+export const shouldAnnounceSilenceRecovery = ({
+  alreadyAnnounced,
+  sessionActive,
+}: {
+  alreadyAnnounced: boolean;
+  sessionActive: boolean;
+}): boolean => Boolean(sessionActive && !alreadyAnnounced);

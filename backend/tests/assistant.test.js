@@ -128,11 +128,16 @@ test('Hiking and trekking are recognized honestly as unsupported specialized rul
 
 test('Ambiguous and unsupported requests ask for clarification instead of guessing silently', async () => {
   const ambiguousPrompts = [
-    'What should I wear today?',
     'Suggest something nice.',
     'I have an event.',
     'I am going outside.',
   ];
+
+  // Task 20: "What should I wear today?" now resolves directly as a daily weather-aware query
+  const dailyIntent = parseStylingPrompt('What should I wear today?');
+  assert.equal(dailyIntent.isAmbiguous, false);
+  assert.equal(dailyIntent.clarificationRequired, false);
+  assert.equal(dailyIntent.recognizedContext, 'daily-weather');
 
   for (const prompt of ambiguousPrompts) {
     const intent = parseStylingPrompt(prompt);

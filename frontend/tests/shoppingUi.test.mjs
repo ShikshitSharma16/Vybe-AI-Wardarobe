@@ -658,3 +658,75 @@ test('12. Saved Looks keep unique identities across duplicate titles/garments, r
   assert.match(cardSource, /outfit\.combinationKey \|\| outfit\.title/);
 });
 
+test('16. Weather missing accessories preserve exact item labels, honor autoFetched preloaded results, and reset ShoppingMissingItemRow state on identity changes', () => {
+  const weatherMissingItems = [
+    { slot: 'accessory', label: 'Warm Wool Socks', occasion: 'Casual' },
+    { slot: 'accessory', label: 'Windproof Umbrella', occasion: 'Casual' },
+    { slot: 'accessory', label: 'Winter Gloves', occasion: 'Casual' },
+    { slot: 'accessory', label: 'Wool Muffler', occasion: 'Casual' },
+  ];
+
+  for (const item of weatherMissingItems) {
+    const req = buildShoppingProductsRequest({
+      missing: {
+        slot: item.slot,
+        label: item.label,
+      },
+      occasion: item.occasion,
+      items: [{ slot: 'top', garment: { color: 'Navy' } }],
+    });
+    assert.equal(req.slot, 'accessory');
+    assert.equal(req.label, item.label);
+  }
+
+  const autoFetchedMissing = {
+    ...SAMPLE_MISSING_ITEM,
+    label: 'Warm Wool Socks',
+    slot: 'accessory',
+    catalogIntegration: {
+      integrationStatus: 'configured',
+      provider: 'serpapi',
+      slot: 'accessory',
+      occasion: 'Casual',
+      autoFetched: true,
+      products: [
+        {
+          id: 'socks-auto-1',
+          title: 'Jockey Men Warm Wool Socks',
+          priceInr: 499,
+          formattedPrice: '₹499',
+          priceAvailable: true,
+          currency: 'INR',
+          rating: 4.4,
+          reviews: 120,
+          imageUrl: null,
+          retailer: 'Amazon India',
+          productUrl: 'https://www.amazon.in/dp/B0SOCKS01',
+          urlType: 'direct_product',
+          isDirectProductLink: true,
+          budgetMatch: 'within_budget',
+          exceedsBudgetByInr: 0,
+        },
+      ],
+      aboveBudgetAlternatives: [],
+      searchLinks: SAMPLE_SEARCH_LINKS,
+      note: 'Showing verified socks within budget.',
+    },
+  };
+
+  const preloadedState = createInitialShoppingViewState(autoFetchedMissing);
+  assert.equal(preloadedState.status, 'configured_within_budget');
+  assert.equal(preloadedState.products.length, 1);
+  assert.match(preloadedState.products[0].title, /Socks/);
+
+  const rowSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/ShoppingMissingItemRow.tsx'),
+    'utf8'
+  );
+  assert.match(rowSource, /missingIdentityKey/);
+  assert.match(
+    rowSource,
+    /useEffect\(\(\)\s*=>\s*\{[\s\S]*?activeAbortRef\.current\?\.abort\(\)[\s\S]*?setViewState\(/
+  );
+});
+

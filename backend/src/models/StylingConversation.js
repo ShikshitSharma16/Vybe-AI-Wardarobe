@@ -107,6 +107,7 @@ const stylingConversationSchema = new mongoose.Schema(
       ],
       missingItems: { type: [mongoose.Schema.Types.Mixed], default: [] },
     },
+    lastWeatherContext: { type: mongoose.Schema.Types.Mixed, default: null },
   },
   {
     timestamps: true,

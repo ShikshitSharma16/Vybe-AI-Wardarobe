@@ -8,12 +8,62 @@ import StylingConversation, {
 import { buildUserFilter } from '../middleware/userContext.js';
 import { isLlmConfigured } from '../services/llmStylingService.js';
 import { transcribeAudioClip } from '../services/audioTranscriptionService.js';
+import { getOrCreateUserProfile } from '../services/personalizationService.js';
+import { fetchWeatherContext } from '../services/weatherService.js';
 import {
   handleConversationalStylingTurn,
   handleStylingAssistantRequest,
   hydrateConversationAlternatives,
+  parseDailyWeatherIntent,
   reconcilePersistedMissingItems,
 } from '../services/assistantService.js';
+
+const resolveAssistantLiveWeather = async ({
+  userId,
+  body = {},
+  prompt = '',
+  preloadedProfile = null,
+}) => {
+  if (body?.weatherContext && body.weatherContext.ok) {
+    return body.weatherContext;
+  }
+
+  const hasCoords =
+    body?.lat !== undefined &&
+    body?.lon !== undefined &&
+    body?.lat !== null &&
+    body?.lon !== null &&
+    body?.lat !== '' &&
+    body?.lon !== '';
+
+  let locationName =
+    typeof body?.location === 'string' && body.location.trim()
+      ? body.location.trim()
+      : '';
+
+  if (!hasCoords && !locationName && userId) {
+    const profile =
+      preloadedProfile ||
+      (await getOrCreateUserProfile(userId).catch(() => null));
+    if (profile?.defaultLocation) {
+      locationName = String(profile.defaultLocation).trim();
+    }
+  }
+
+  if (!hasCoords && !locationName) {
+    return null;
+  }
+
+  const promptTiming = parseDailyWeatherIntent(prompt);
+  return fetchWeatherContext({
+    latitude: body?.lat,
+    longitude: body?.lon,
+    locationName: locationName || null,
+    targetDay: body?.targetDay || promptTiming.targetDay || 'today',
+    departureHour: body?.departureHour ?? promptTiming.departureHour ?? null,
+    timeOfDay: body?.timeOfDay ?? promptTiming.timeOfDay ?? null,
+  });
+};
 
 const loadOptionalLlmContext = async (userId) => {
   if (!isLlmConfigured()) {
@@ -76,12 +126,18 @@ export const askStylingAssistant = async (req, res) => {
     }
 
     const garments = await Garment.find(buildUserFilter(req.userId)).lean();
+    const liveWeather = await resolveAssistantLiveWeather({
+      userId: req.userId,
+      body: req.body,
+      prompt: String(prompt),
+    });
 
     const result = await handleStylingAssistantRequest({
       userId: req.userId,
       garments,
       prompt: String(prompt),
       occasion,
+      liveWeather,
     });
 
     res.json({
@@ -112,6 +168,12 @@ export const createConversation = async (req, res) => {
     const garments = await Garment.find(buildUserFilter(req.userId)).lean();
     const { profile, wearHistorySummary } = await loadOptionalLlmContext(req.userId);
     const userDisplayText = trimmedPrompt || `${occasion} outfit`;
+    const liveWeather = await resolveAssistantLiveWeather({
+      userId: req.userId,
+      body: req.body,
+      prompt: userDisplayText,
+      preloadedProfile: profile,
+    });
 
     const turnResult = await handleConversationalStylingTurn({
       userId: req.userId,
@@ -121,6 +183,7 @@ export const createConversation = async (req, res) => {
       previousState: null,
       profile,
       wearHistorySummary,
+      liveWeather,
     });
 
     const conversation = new StylingConversation({
@@ -132,6 +195,7 @@ export const createConversation = async (req, res) => {
       currentSeason: turnResult.nextState.currentSeason,
       constraints: turnResult.nextState.constraints,
       latestRecommendation: turnResult.nextState.latestRecommendation || {},
+      lastWeatherContext: turnResult.nextState.lastWeatherContext || null,
     });
 
     appendTurnMessages(conversation, userDisplayText, turnResult);
@@ -307,6 +371,12 @@ export const sendConversationMessage = async (req, res) => {
     const garments = await Garment.find(buildUserFilter(req.userId)).lean();
     const { profile, wearHistorySummary } = await loadOptionalLlmContext(req.userId);
     const userDisplayText = trimmedPrompt || `Choose ${occasion}`;
+    const liveWeather = await resolveAssistantLiveWeather({
+      userId: req.userId,
+      body: req.body,
+      prompt: userDisplayText,
+      preloadedProfile: profile,
+    });
 
     const turnResult = await handleConversationalStylingTurn({
       userId: req.userId,
@@ -316,6 +386,7 @@ export const sendConversationMessage = async (req, res) => {
       previousState: conversation,
       profile,
       wearHistorySummary,
+      liveWeather,
     });
 
     conversation.currentOccasion = turnResult.nextState.currentOccasion;
@@ -324,6 +395,10 @@ export const sendConversationMessage = async (req, res) => {
     if (turnResult.nextState.latestRecommendation) {
       conversation.latestRecommendation =
         turnResult.nextState.latestRecommendation;
+    }
+    if (turnResult.nextState.lastWeatherContext !== undefined) {
+      conversation.lastWeatherContext =
+        turnResult.nextState.lastWeatherContext || null;
     }
 
     appendTurnMessages(conversation, userDisplayText, turnResult);

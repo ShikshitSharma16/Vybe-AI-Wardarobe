@@ -16,6 +16,7 @@ import {
   personalizeOutfitCandidates,
 } from './personalizationService.js';
 import { enrichMissingItemsWithShoppingGuidance } from './shoppingService.js';
+import { searchSerpApiShoppingProducts } from './catalogProviderService.js';
 import { MAX_CONVERSATION_MESSAGES } from '../models/StylingConversation.js';
 import {
   composeGroundedReplyWithLlm,
@@ -23,6 +24,16 @@ import {
   interpretStylingRequestWithLlm,
   isLlmConfigured,
 } from './llmStylingService.js';
+import {
+  WEATHER_ATTRIBUTION,
+  classifyWeatherConditions,
+  parseDepartureHour,
+} from './weatherService.js';
+import {
+  analyzeWeatherWardrobeNeeds,
+  evaluateOutfitForForecastPeriod,
+  mergeWeatherMissingItems,
+} from './weatherStylingService.js';
 
 /**
  * Conversational / Event-Based Styling Assistant (Structured Prototype)
@@ -31,6 +42,1012 @@ import {
  * weather/season context, color hints, and clarification states without
  * calling external weather APIs or an LLM.
  */
+
+export const parseDailyWeatherIntent = (prompt = '') => {
+  const lower = normalizeText(prompt);
+  if (!lower) {
+    return {
+      isDailyQuery: false,
+      isVeryCold: false,
+      targetDay: 'today',
+      timeOfDay: null,
+      departureHour: null,
+    };
+  }
+
+  const isDailyQuery =
+    /\b(?:what\s+(?:should|can|do)\s+i\s+wear\s+(?:today|tomorrow|tonight|now|right\s+now|this\s+(?:morning|afternoon|evening))|what\s+to\s+wear\s+(?:today|tomorrow|tonight)|today'?s?\s+(?:weather|outfit)|outfit\s+for\s+(?:today|tomorrow|today'?s?\s+weather)|dress\s+for\s+(?:today'?s?\s+)?weather)\b/i.test(
+      lower
+    );
+
+  const isVeryCold = /\b(?:very\s+cold|freezing|subzero|icy|freezing\s+cold)\b/i.test(
+    lower
+  );
+
+  const targetDay = /\btomorrow\b/i.test(lower) ? 'tomorrow' : 'today';
+  let timeOfDay = null;
+  if (/\bafternoon\b/i.test(lower)) timeOfDay = 'afternoon';
+  else if (/\bmorning\b/i.test(lower)) timeOfDay = 'morning';
+  else if (/\bevening\b/i.test(lower)) timeOfDay = 'evening';
+  else if (/\b(?:night|tonight)\b/i.test(lower)) timeOfDay = 'night';
+
+  const timeTokenMatch = /\b(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/i.exec(lower);
+  const departureHour = parseDepartureHour(
+    timeTokenMatch ? timeTokenMatch[1] : null,
+    timeOfDay
+  );
+
+  return {
+    isDailyQuery,
+    isVeryCold,
+    targetDay,
+    timeOfDay,
+    departureHour,
+  };
+};
+
+export const detectWeatherFollowUpQuery = (prompt = '') => {
+  const lower = normalizeText(prompt);
+  if (!lower) return null;
+
+  if (
+    /\b(?:show\s+(?:me\s+)?(?:those|the)\s+products|show\s+(?:me\s+)?products(?:\s+for\s+(?:the\s+)?missing\s+items?)?|show\s+(?:me\s+)?shopping\s+(?:options|suggestions|links)|find\s+products\s+for\s+(?:the\s+)?missing\s+items?|products\s+for\s+(?:the\s+)?missing\s+items?)\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: 'show_missing_products' };
+  }
+
+  if (
+    /\b(?:do\s+i\s+need\s+anything\s+else(?:\s+for\s+(?:today'?s?|tomorrow'?s?|the|this)\s+weather)?|what\s+(?:should|can|else)\s+i\s+add(?:\s+to\s+(?:this|the)\s+(?:outfit|look))?(?:\s+for\s+(?:today'?s?|tomorrow'?s?|the|this)\s+weather)?|add\s+(?:layers?|accessories)\s+for\s+(?:today'?s?|tomorrow'?s?|the)\s+weather)\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: 'weather_additions' };
+  }
+
+  if (
+    /\b(?:do\s+i\s+have\s+(?:anything|clothes|something)(?:\s+suitable)?\s+for\s+(?:today'?s?\s+)?(?:rain|winter|cold|heat|hot\s+weather|weather)|anything\s+suitable\s+for\s+(?:today'?s?\s+)?(?:rain|cold|winter|hot\s+weather))\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: 'weather_inventory_check' };
+  }
+
+  if (
+    /\b(?:what\s+am\s+i\s+missing(?:\s+for\s+(?:winter|rain|monsoon|summer|cold|hot\s+weather|tomorrow'?s?\s+weather|today'?s?\s+weather|the\s+weather))?|am\s+i\s+missing\s+anything(?:\s+for\s+(?:winter|rain|tomorrow'?s?\s+weather|today'?s?\s+weather))?|what\s+else\s+am\s+i\s+missing)\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: 'weather_missing' };
+  }
+
+  if (
+    /\b(?:what\s+(?:should|do)\s+i\s+(?:need\s+to\s+)?buy(?:\s+if\s+(?:something|anything)\s+is\s+missing|\s+to\s+complete(?:\s+(?:this|the)\s+(?:outfit|look))?|\s+for\s+(?:this|the|today'?s?|tomorrow'?s?)\s+(?:outfit|weather))?|what\s+(?:should|can)\s+i\s+buy\s+(?:if\s+something\s+is\s+missing|for\s+(?:this|the)\s+(?:outfit|weather))|what\s+do\s+i\s+need\s+to\s+complete\s+(?:this|the)\s+(?:outfit|look)|should\s+i\s+buy\s+anything)\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: 'shopping_complete_outfit' };
+  }
+
+  if (
+    /\b(?:will\s+(?:this|the|that)\s+(?:outfit|look)\s+be\s+(?:comfortable|warm\s+enough|cool\s+enough|okay|ok|good|fine)(?:\s+in\s+the\s+|\s+this\s+|\s+for\s+the\s+|\s+during\s+the\s+)?(?:morning|afternoon|evening|night|tonight)|comfortable\s+(?:in\s+the\s+|this\s+)(?:morning|afternoon|evening|night|tonight))\b/i.test(
+      lower
+    )
+  ) {
+    let periodName = 'Afternoon';
+    if (/\bmorning\b/i.test(lower)) periodName = 'Morning';
+    else if (/\b(?:evening|night|tonight)\b/i.test(lower)) periodName = 'Evening';
+    return { kind: 'weather_period_comfort', periodName };
+  }
+
+  return null;
+};
+
+export const buildSyntheticWeatherFromIntent = (weatherTag, prompt = '') => {
+  const lower = normalizeText(prompt);
+  const { isVeryCold } = parseDailyWeatherIntent(lower);
+  const tag =
+    weatherTag ||
+    (/\b(?:rain|monsoon|drizzle|wet)\b/i.test(lower)
+      ? 'rain'
+      : /\b(?:winter|cold|chilly|freezing)\b/i.test(lower)
+        ? 'cold'
+        : /\b(?:summer|hot|heat|humid|sun|uv)\b/i.test(lower)
+          ? 'hot'
+          : null);
+
+  if (!tag) return null;
+
+  const syntheticMetrics =
+    tag === 'rain'
+      ? {
+          temperatureC: 21,
+          feelsLikeC: 21,
+          humidityPct: 86,
+          windSpeedKmh: 20,
+          precipProbPct: 80,
+          precipitationMm: 2.5,
+          uvIndex: 2,
+          weatherCode: 63,
+          conditionLabel: 'Moderate rain',
+        }
+      : tag === 'cold'
+        ? {
+            temperatureC: isVeryCold ? 5 : 13,
+            feelsLikeC: isVeryCold ? 3 : 12,
+            humidityPct: 60,
+            windSpeedKmh: isVeryCold ? 24 : 14,
+            precipProbPct: 10,
+            precipitationMm: 0,
+            uvIndex: 2,
+            weatherCode: 2,
+            conditionLabel: isVeryCold ? 'Cold and crisp' : 'Chilly',
+          }
+        : {
+            temperatureC: 33,
+            feelsLikeC: 35,
+            humidityPct: 68,
+            windSpeedKmh: 12,
+            precipProbPct: 5,
+            precipitationMm: 0,
+            uvIndex: 8,
+            weatherCode: 0,
+            conditionLabel: 'Warm and sunny',
+          };
+
+  const classified = classifyWeatherConditions(syntheticMetrics);
+  return {
+    ok: true,
+    source: 'prompt-context',
+    attribution: WEATHER_ATTRIBUTION,
+    location: { label: 'Requested Conditions', latitude: null, longitude: null },
+    targetDay: 'today',
+    summaryText: `${syntheticMetrics.conditionLabel} (~${syntheticMetrics.temperatureC}°C)`,
+    hourlySummary: [],
+    ...syntheticMetrics,
+    ...classified,
+  };
+};
+
+const formatWeatherFollowUpReply = ({
+  followUp,
+  weatherContext,
+  weatherAnalysis,
+  outfit,
+  garments,
+}) => {
+  const weatherPrefix = weatherContext?.summaryText
+    ? `For ${weatherContext.summaryText}: `
+    : '';
+  const owned = weatherAnalysis?.ownedAdditions || [];
+  const missingEss = weatherAnalysis?.missingEssentials || [];
+  const missingOpt = weatherAnalysis?.missingOptional || [];
+
+  if (followUp.kind === 'weather_additions') {
+    const ownedText =
+      owned.length > 0
+        ? `From your wardrobe, pair ${owned
+            .map((a) => `${a.garment.name} (${a.label.toLowerCase()})`)
+            .join(', ')}.`
+        : 'You do not currently have dedicated weather layers or accessories saved in your wardrobe for this condition.';
+    const missingList = [...missingEss, ...missingOpt];
+    const missingText =
+      missingList.length > 0
+        ? ` Consider adding ${missingList
+            .map((m) => m.label.toLowerCase())
+            .join(', ')} (${missingEss.length > 0 ? 'essential weather protection' : 'optional comfort'}).`
+        : ' Your wardrobe covers the weather additions needed right now.';
+    return `${weatherPrefix}${ownedText}${missingText}`.trim();
+  }
+
+  if (followUp.kind === 'weather_inventory_check') {
+    const isRainCheck = Boolean(weatherContext?.flags?.isRainy);
+    const rainMatches = garments.filter((g) =>
+      /\b(?:rain|waterproof|water-resistant|windbreaker|monsoon|umbrella|boot)\b/i.test(
+        `${g?.name || ''} ${g?.category || ''} ${g?.season || ''} ${g?.notes || ''}`
+      )
+    );
+    const matches = isRainCheck ? rainMatches : owned.map((a) => a.garment);
+    if (matches.length > 0) {
+      const names = [...new Set(matches.map((g) => g.name))].slice(0, 5).join(', ');
+      const missingText =
+        missingEss.length > 0
+          ? ` You are still missing ${missingEss.map((m) => m.label.toLowerCase()).join(' and ')}.`
+          : '';
+      return `${weatherPrefix}Yes—from your wardrobe, ${names} ${
+        matches.length === 1 ? 'fits' : 'fit'
+      } best.${missingText}`.trim();
+    }
+    const missingNames = [...missingEss, ...missingOpt]
+      .map((m) => m.label.toLowerCase())
+      .join(', ');
+    return `${weatherPrefix}I did not find dedicated weather-ready pieces saved in your wardrobe${
+      missingNames ? `—you are missing ${missingNames}` : ''
+    }. Stick with closed footwear and check shopping suggestions below if you want to add protection.`.trim();
+  }
+
+  if (followUp.kind === 'weather_missing') {
+    const essText =
+      missingEss.length > 0
+        ? `Missing essentials: ${missingEss.map((m) => m.label.toLowerCase()).join(', ')}.`
+        : 'No essential weather pieces are missing.';
+    const optText =
+      missingOpt.length > 0
+        ? ` Optional additions: ${missingOpt.map((m) => m.label.toLowerCase()).join(', ')}.`
+        : '';
+    const ownedText =
+      owned.length > 0
+        ? ` Already owned: ${owned.map((a) => a.garment.name).join(', ')}.`
+        : '';
+    return `${weatherPrefix}${essText}${optText}${ownedText}`.trim();
+  }
+
+  if (followUp.kind === 'shopping_complete_outfit') {
+    const allMissing = outfit?.missingItems || [];
+    if (allMissing.length === 0) {
+      return `${weatherPrefix}You already have everything needed for this outfit and weather—nothing essential is missing from your wardrobe.`.trim();
+    }
+    const essentials = allMissing.filter(
+      (m) => m.importance === 'essential' || m.priority === 'high'
+    );
+    const optionals = allMissing.filter(
+      (m) => m.importance !== 'essential' && m.priority !== 'high'
+    );
+    const parts = [];
+    if (essentials.length > 0) {
+      parts.push(
+        `Required missing essentials: ${essentials
+          .map((m) => m.label.toLowerCase())
+          .join(', ')}.`
+      );
+    }
+    if (optionals.length > 0) {
+      parts.push(
+        `Optional additions: ${optionals
+          .map((m) => m.label.toLowerCase())
+          .join(', ')}.`
+      );
+    }
+    return `${weatherPrefix}${parts.join(' ')} Tap "Find Products" on any missing item below to browse matching options.`.trim();
+  }
+
+  if (followUp.kind === 'show_missing_products') {
+    const allMissing = outfit?.missingItems || [];
+    if (allMissing.length === 0) {
+      return `${weatherPrefix}No missing items were detected for this outfit, so no purchases are needed.`.trim();
+    }
+    const summaryRows = allMissing.slice(0, 3).map((item) => {
+      const cat = item.catalogIntegration;
+      const topProduct =
+        (cat?.products && cat.products[0]) ||
+        (cat?.aboveBudgetAlternatives && cat.aboveBudgetAlternatives[0]) ||
+        null;
+      if (topProduct) {
+        const priceNote = topProduct.priceAvailable
+          ? ` (${topProduct.formattedPrice})`
+          : '';
+        return `${item.label}: ${topProduct.title}${priceNote} on ${topProduct.retailer}`;
+      }
+      return `${item.label}: shopping links ready below`;
+    });
+    return `${weatherPrefix}Here are the product suggestions for your missing items—${summaryRows.join(
+      '; '
+    )}. Open any card below for full details or "Find Products".`.trim();
+  }
+
+  if (followUp.kind === 'weather_period_comfort') {
+    const verdict = evaluateOutfitForForecastPeriod({
+      outfit,
+      weatherContext,
+      periodName: followUp.periodName || 'Afternoon',
+    });
+    if (verdict) {
+      return verdict;
+    }
+    return `Live hourly ${String(followUp.periodName || 'afternoon').toLowerCase()} forecast data is unavailable without a location. ${
+      weatherAnalysis?.layeringGuidance ||
+      'Light removable layers keep your outfit adaptable if temperatures shift later in the day.'
+    }`.trim();
+  }
+
+  return weatherPrefix.trim();
+};
+
+const hydrateOutfitFromLatestRecommendation = ({
+  previousState,
+  garments,
+  occasion,
+}) => {
+  const recIds = previousState?.latestRecommendation?.garmentIds || [];
+  if (!Array.isArray(recIds) || recIds.length === 0) return null;
+  const byId = new Map(garments.map((g) => [String(g._id), g]));
+  const matchedItems = recIds
+    .map((id) => byId.get(String(id)))
+    .filter(Boolean)
+    .map((garment) => ({
+      slot: getGarmentRole(garment) || 'top',
+      garment,
+    }));
+  if (matchedItems.length === 0) return null;
+
+  return {
+    combinationKey: previousState.latestRecommendation.combinationKey,
+    title: previousState.latestRecommendation.title || `${occasion} Look`,
+    occasion: previousState.latestRecommendation.occasion || occasion,
+    items: matchedItems,
+    missingItems: Array.isArray(previousState.latestRecommendation.missingItems)
+      ? previousState.latestRecommendation.missingItems
+      : [],
+    explanation: `Current ${occasion.toLowerCase()} look (${matchedItems
+      .map((i) => i.garment.name)
+      .join(', ')}).`,
+    score: previousState.latestRecommendation.score || 80,
+  };
+};
+
+const CONVERSATIONAL_PHRASES = [
+  {
+    kind: 'greeting',
+    phrases: [
+      'hello',
+      'hi',
+      'hey',
+      'hi there',
+      'hello there',
+      'hey there',
+      'hi vybe',
+      'hello vybe',
+      'hey vybe',
+      'good morning',
+      'good afternoon',
+      'good evening',
+      'howdy',
+      'namaste',
+    ],
+    reply: 'Hey! How can I help you today?',
+  },
+  {
+    kind: 'smalltalk',
+    phrases: [
+      'how are you',
+      'how are you doing',
+      'how r u',
+      'whats up',
+      "what's up",
+      'what is up',
+      'hows it going',
+      "how's it going",
+      'how is it going',
+    ],
+    reply:
+      "I'm doing great, thanks! Tell me what occasion, season, or color you want to dress for today.",
+  },
+  {
+    kind: 'help',
+    phrases: [
+      'help',
+      'what can you do',
+      'how can you help',
+      'how does this work',
+      'who are you',
+    ],
+    reply:
+      "I'm your VYBE stylist. Tell me your occasion, color, or season, and I'll build outfits from your wardrobe.",
+  },
+  {
+    kind: 'closing',
+    phrases: [
+      'thanks',
+      'thank you',
+      'thanks a lot',
+      'thank you very much',
+      'thx',
+      'ok thanks',
+      'okay thanks',
+      'cool thanks',
+      'great thanks',
+      'bye',
+      'goodbye',
+    ],
+    reply:
+      "You're welcome! Let me know anytime when you want another outfit or a quick tweak.",
+  },
+];
+
+export const detectConversationalPrompt = (prompt = '') => {
+  const cleaned = normalizeText(prompt)
+    .replace(/['’]/g, "'")
+    .replace(/[.,!?;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+
+  for (const group of CONVERSATIONAL_PHRASES) {
+    if (group.phrases.includes(cleaned)) {
+      return { kind: group.kind, reply: group.reply };
+    }
+  }
+  return null;
+};
+
+/**
+ * Recognizes meta-questions about an active recommendation ("Is this the best available?",
+ * "Can we improve this?", "Can we change something?", "Is there a better combination?",
+ * "What other options do I have?") when no concrete styling change has been requested yet.
+ */
+const isPreviousRecommendationMetaReply = (previousState = null) => {
+  const messages = Array.isArray(previousState?.messages) ? previousState.messages : [];
+  if (messages.length === 0) return false;
+  const lastAssistantMessage = [...messages]
+    .reverse()
+    .find((msg) => msg?.role === 'assistant' && typeof msg?.text === 'string');
+  if (!lastAssistantMessage) return false;
+
+  return /\b(?:strongest\s+(?:[a-z]+\s+)?outfit recommendation|based on the clothes currently in your wardrobe|still improve it depending on your taste|as mentioned,\s*it'?s my strongest|just tell me the exact adjustment|pull other\s+(?:[a-z]+\s+)?pairings from your wardrobe|just say "suggest another option" to see the next)\b/i.test(
+    lastAssistantMessage.text
+  );
+};
+
+export const detectRecommendationMetaQuestion = (
+  prompt = '',
+  previousState = null
+) => {
+  const cleaned = normalizeText(prompt)
+    .replace(/['’]/g, "'")
+    .replace(/[.,!?;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+
+  const asksBest =
+    /\b(?:(?:is|so\s+(?:you\s+mean|it\s+means))\s+(?:this|it|that)\s+(?:is\s+)?(?:the|your|our)?\s*best|(?:your|our)\s+best\s+(?:recommendation|option|outfit|combination|look)|(?:the\s+)?best\s+(?:available|possible|recommendation)|better\s+(?:combination|outfit|option|look|pairing|choice)|anything\s+better|any\s+better\s+(?:option|outfit|combination|look|recommendation))\b/i.test(
+      cleaned
+    );
+  const asksChangeOrImprove =
+    /\b(?:(?:can|could)\s+(?:we|i|you)\s+(?:change|improve|modify|adjust|tweak|swap|update|edit|refine)\b|(?:can|could)\s+(?:we|i|you)\s+make\s+(?:this|it)(?:\s+(?:outfit|look|combination|pairing|option))?\s+better|(?:we|you)\s+can\s+(?:change|improve|make)\s+(?:something|anything|this|it)(?:\s+better)?|(?:change|improve|modify|adjust|tweak|refine)\s+(?:something|anything|this|it)(?:\s+(?:outfit|look|combination|pairing|option))?|(?:make|improve)\s+(?:this|it)(?:\s+(?:outfit|look|combination|pairing|option))?\s+better|what\s+can\s+(?:we|i)\s+(?:change|improve))\b/i.test(
+      cleaned
+    );
+  const asksOtherOptions =
+    /\b(?:what\s+other\s+(?:options|outfits|looks|combinations)\s+(?:do\s+i\s+have|are\s+there)|what\s+else\s+(?:do\s+i\s+have|can\s+(?:we|i)\s+(?:try|wear))|are\s+there\s+(?:other|any\s+other|more)\s+(?:options|combinations|outfits|looks)|any\s+other\s+(?:options|combinations|outfits|looks))\b/i.test(
+      cleaned
+    );
+
+  if (!asksBest && !asksChangeOrImprove && !asksOtherOptions) {
+    return null;
+  }
+
+  const prevOccasion = previousState?.currentOccasion || null;
+  const hasExistingRecommendation = Boolean(
+    previousState?.latestRecommendation?.garmentIds?.length > 0 || prevOccasion
+  );
+
+  if (!hasExistingRecommendation) {
+    return {
+      kind: 'meta-no-active-outfit',
+      reply:
+        'We have not built an outfit look yet. Tell me your occasion, preferred colors, or season first, and then we can adjust any piece or compare options.',
+    };
+  }
+
+  const occasionPhrase = prevOccasion ? `${prevOccasion.toLowerCase()} ` : '';
+  const isRepeatMeta = isPreviousRecommendationMetaReply(previousState);
+
+  if (isRepeatMeta) {
+    if (asksBest) {
+      return {
+        kind: asksChangeOrImprove ? 'meta-best-and-change' : 'meta-best',
+        reply: `Yes—as mentioned, it's my strongest ${occasionPhrase}match for your active preferences right now, though we can change it anytime. Just tell me whether you want it more formal, different colours, or a specific item replaced.`,
+      };
+    }
+
+    if (asksChangeOrImprove) {
+      return {
+        kind: 'meta-change',
+        reply: `Sure—just tell me the exact adjustment you want for this ${occasionPhrase}outfit, such as making it more formal, switching colours, or replacing one item.`,
+      };
+    }
+
+    return {
+      kind: 'meta-other-options',
+      reply: `Just say "suggest another option" to see the next ${occasionPhrase}combination, or name the colour or piece you want to change.`,
+    };
+  }
+
+  if (asksBest && asksChangeOrImprove) {
+    return {
+      kind: 'meta-best-and-change',
+      reply: `Yes, this is my strongest ${occasionPhrase}outfit recommendation based on the clothes currently in your wardrobe and your active preferences, and we can still improve it depending on your taste—I can make it more formal, more comfortable, change the colour combination, or replace a particular item.`,
+    };
+  }
+
+  if (asksBest) {
+    return {
+      kind: 'meta-best',
+      reply: `Yes, this is my strongest ${occasionPhrase}outfit recommendation based on the clothes currently in your wardrobe and your active preferences. We can still improve it depending on your taste—I can make it more formal, change the colour combination, or replace a particular item.`,
+    };
+  }
+
+  if (asksChangeOrImprove) {
+    return {
+      kind: 'meta-change',
+      reply: `Yes, we can still improve this ${occasionPhrase}outfit depending on your taste—I can make it more formal or comfortable, change the colour combination, or replace a particular item.`,
+    };
+  }
+
+  return {
+    kind: 'meta-other-options',
+    reply: `I can pull other ${occasionPhrase}pairings from your wardrobe while keeping your active preferences. Say "suggest another option" for the next combination, or ask for more formal, more comfortable, different colours, or swapping a piece.`,
+  };
+};
+
+const ADVICE_ITEM_TERMS = [
+  { term: 'formal shoes', role: 'shoes', label: 'formal shoes', plural: true },
+  { term: 'dress shoes', role: 'shoes', label: 'dress shoes', plural: true },
+  { term: 'running shoes', role: 'shoes', label: 'running sneakers', plural: true },
+  { term: 'sneakers', role: 'shoes', label: 'sneakers', keyword: 'sneaker', plural: true },
+  { term: 'sneaker', role: 'shoes', label: 'sneakers', keyword: 'sneaker', plural: true },
+  { term: 'loafers', role: 'shoes', label: 'loafers', keyword: 'loafer', plural: true },
+  { term: 'oxfords', role: 'shoes', label: 'oxfords', keyword: 'oxford', plural: true },
+  { term: 'boots', role: 'shoes', label: 'boots', keyword: 'boot', plural: true },
+  { term: 'sandals', role: 'shoes', label: 'sandals', keyword: 'sandal', plural: true },
+  { term: 'shoes', role: 'shoes', label: 'shoes', keyword: 'shoe', plural: true },
+  { term: 'umbrella', role: 'accessory', label: 'umbrella', keyword: 'umbrella' },
+  { term: 'raincoat', role: 'outerwear', label: 'rain jacket', keyword: 'rain' },
+  { term: 'rain jacket', role: 'outerwear', label: 'rain jacket', keyword: 'rain' },
+  { term: 'jacket', role: 'outerwear', label: 'jacket', keyword: 'jacket' },
+  { term: 'blazer', role: 'outerwear', label: 'blazer', keyword: 'blazer' },
+  { term: 'hoodie', role: 'outerwear', label: 'hoodie', keyword: 'hoodie' },
+  { term: 'sweater', role: 'outerwear', label: 'sweater', keyword: 'sweater' },
+  { term: 'cardigan', role: 'outerwear', label: 'cardigan', keyword: 'cardigan' },
+  { term: 'coat', role: 'outerwear', label: 'coat', keyword: 'coat' },
+  { term: 'cap', role: 'accessory', label: 'cap', keyword: 'cap' },
+  { term: 'hat', role: 'accessory', label: 'hat', keyword: 'hat' },
+  { term: 'beanie', role: 'accessory', label: 'beanie', keyword: 'beanie' },
+  { term: 'muffler', role: 'accessory', label: 'muffler', keyword: 'muffler' },
+  { term: 'scarf', role: 'accessory', label: 'scarf', keyword: 'scarf' },
+  { term: 'sunglasses', role: 'accessory', label: 'sunglasses', keyword: 'sunglass', plural: true },
+  { term: 'watch', role: 'accessory', label: 'watch', keyword: 'watch' },
+  { term: 'belt', role: 'accessory', label: 'belt', keyword: 'belt' },
+  { term: 'tie', role: 'accessory', label: 'tie', keyword: 'tie' },
+  { term: 'socks', role: 'accessory', label: 'socks', keyword: 'sock', plural: true },
+  { term: 'jeans', role: 'bottom', label: 'jeans', keyword: 'jeans', plural: true },
+  { term: 'trousers', role: 'bottom', label: 'trousers', keyword: 'trouser', plural: true },
+  { term: 'chinos', role: 'bottom', label: 'chinos', keyword: 'chino', plural: true },
+  { term: 'shorts', role: 'bottom', label: 'shorts', keyword: 'short', plural: true },
+  { term: 'shirt', role: 'top', label: 'shirt', keyword: 'shirt' },
+  { term: 't-shirt', role: 'top', label: 't-shirt', keyword: 't-shirt' },
+  { term: 'layers', role: 'outerwear', label: 'layers', plural: true },
+  { term: 'layer', role: 'outerwear', label: 'layer' },
+];
+
+const extractAdviceTargetItem = (cleanedLower) => {
+  for (const entry of ADVICE_ITEM_TERMS) {
+    if (matchesKeyword(cleanedLower, entry.term)) {
+      return entry;
+    }
+  }
+  return null;
+};
+
+const extractAdviceOccasion = (cleanedLower) => {
+  for (const matcher of CONTEXT_MATCHERS) {
+    if (matcher.test) {
+      if (matcher.test(cleanedLower)) return matcher.occasion;
+    } else if (
+      matcher.occasionSupported &&
+      matcher.words.some((w) => matchesKeyword(cleanedLower, w))
+    ) {
+      return matcher.occasion;
+    }
+  }
+  return null;
+};
+
+const extractAdviceColor = (cleanedLower) => {
+  for (const c of COLOR_KEYWORDS) {
+    if (c === 'dark') continue;
+    if (matchesKeyword(cleanedLower, c)) return c;
+  }
+  return null;
+};
+
+const findOwnedGarmentsMatchingAdviceItem = (
+  garments = [],
+  { term, role, keyword },
+  colorFilter = null
+) => {
+  const matches = [];
+  for (const g of garments) {
+    const gRole = getGarmentRole(g);
+    const haystack = normalizeText(
+      `${g?.name || ''} ${g?.category || ''} ${g?.notes || ''}`
+    );
+    const keywordMatched = keyword
+      ? haystack.includes(normalizeText(keyword))
+      : haystack.includes(normalizeText(term)) || (role && gRole === role);
+    if (!keywordMatched) continue;
+    if (role && role !== 'accessory' && gRole && gRole !== role && !haystack.includes(normalizeText(term))) {
+      continue;
+    }
+    if (colorFilter) {
+      const gColor = normalizeText(g?.color || g?.name || '');
+      if (!gColor.includes(normalizeText(colorFilter))) continue;
+    }
+    matches.push(g);
+  }
+  return matches;
+};
+
+/**
+ * Recognizes natural styling advice & evaluation questions ("Should I add a cap also?",
+ * "Will white shoes look good?", "Do I need a jacket?", "Is this suitable for college?",
+ * "Will I feel cold?", "Should I carry an umbrella?", "Is this too much?", "Add it also")
+ * so they get grounded answers WITHOUT mutating or rotating the current outfit.
+ */
+export const detectStylingAdviceQuestion = (
+  prompt = '',
+  previousState = null
+) => {
+  const cleaned = normalizeText(prompt)
+    .replace(/['’]/g, "'")
+    .replace(/[.,!?;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+
+  // Exclude explicit daily weather builds & shopping/option/modification imperatives
+  if (
+    /\b(?:what\s+(?:should|can|do)\s+i\s+wear\s+(?:today|tomorrow|tonight)|what\s+(?:should|do|can)\s+i\s+(?:need\s+to\s+)?buy|show\s+me\s+(?:those|the)\s+products|suggest\s+another|show\s+another|another\s+option|make\s+it\s+more|avoid\s+|use\s+my\s+|do\s+i\s+have\s+(?:a|an|any|formal|dress|black|white|blue|navy))/i.test(
+      cleaned
+    )
+  ) {
+    return null;
+  }
+
+  // 1. Umbrella / rain carriage check
+  if (
+    /\b(?:(?:should|do|would|will)\s+i\s+(?:need\s+to\s+)?(?:carry|bring|take|need)\s+(?:an?\s+)?(?:umbrella|raincoat|rain\s+jacket)|is\s+it\s+going\s+to\s+rain|will\s+it\s+rain)\b/i.test(
+      cleaned
+    )
+  ) {
+    return { kind: 'weather_umbrella', cleaned };
+  }
+
+  // 2. Temperature / warmth / cold check ("Will I feel cold?", "Do I need a jacket?")
+  if (
+    /\b(?:will\s+i\s+(?:feel|be|get)\s+(?:cold|freezing|chilly|cool|warm|hot|sweaty)|is\s+(?:this|it)\s+(?:warm|cool|light)\s+enough|do\s+i\s+need\s+(?:a\s+jacket|layers?|extra\s+layers?|a\s+sweater|a\s+coat))\b/i.test(
+      cleaned
+    )
+  ) {
+    const targetItem = extractAdviceTargetItem(cleaned);
+    return { kind: 'weather_temperature_check', targetItem, cleaned };
+  }
+
+  // 3. Occasion suitability check on current outfit ("Is this suitable for college?", "Will this look good for college?")
+  const targetOccasion = extractAdviceOccasion(cleaned);
+  if (
+    targetOccasion &&
+    /\b(?:(?:is|are|would|will)\s+(?:this|that|it)\s+(?:be\s+)?(?:good|okay|ok|fine|suitable|appropriate|right|fit|work|look\s+good)\s+(?:for|at|in)|suitable\s+for|look\s+good\s+for|work\s+for)\b/i.test(
+      cleaned
+    )
+  ) {
+    return { kind: 'context_suitability', targetOccasion, cleaned };
+  }
+
+  // 4. Anaphoric "add it also" / "wear it" / "use it" referencing recent discussion
+  if (
+    /^(?:add|wear|use|include|pair)\s+(?:it|that|this)(?:\s+(?:also|too))?$/i.test(
+      cleaned
+    )
+  ) {
+    const msgs = Array.isArray(previousState?.messages)
+      ? [...previousState.messages].reverse()
+      : [];
+    const lastUser = msgs.find(
+      (m) => m?.role === 'user' && typeof m?.text === 'string'
+    );
+    const lastAssistant = msgs.find(
+      (m) => m?.role === 'assistant' && typeof m?.text === 'string'
+    );
+    const priorTarget =
+      (lastUser?.text
+        ? extractAdviceTargetItem(normalizeText(lastUser.text))
+        : null) ||
+      (lastAssistant?.text
+        ? extractAdviceTargetItem(
+            normalizeText(lastAssistant.text).replace(/\([^)]*\)/g, ' ')
+          )
+        : null);
+    return { kind: 'anaphoric_add', targetItem: priorTarget, cleaned };
+  }
+
+  // 5. Item or Color+Item evaluation questions ("Should I add a cap also?", "Will white shoes look good?", "What about white shoes?", "What if I wear a hoodie?")
+  const targetItem = extractAdviceTargetItem(cleaned);
+  const targetColor = extractAdviceColor(cleaned);
+  const isItemAdviceQuestion =
+    /\b(?:(?:should|would|could|can)\s+i\s+(?:add|wear|pair|include|keep|try)|what\s+if\s+i\s+(?:wear|add|pair|try|put\s+on)|(?:what|how)\s+about\b|(?:will|would|does|do)\s+(?:a|an|that|this|the|[a-z]+\s+)*(?:look\s+good|go\s+(?:well\s+)?with|match|suit|pair\s+well|work\s+with|fit))\b/i.test(
+      cleaned
+    );
+  if (isItemAdviceQuestion && (targetItem || targetColor)) {
+    return {
+      kind: 'item_color_advice',
+      targetItem,
+      targetColor,
+      cleaned,
+    };
+  }
+
+  // 6. General look critique / excess check / change check
+  if (
+    /\b(?:is\s+(?:this|it|that)\s+(?:too\s+much|over\s+the\s+top|overdressed|underdressed|too\s+casual|too\s+formal)|will\s+(?:this|it|that)(?:\s+(?:outfit|combination|look))?\s+look\s+good|how\s+does\s+(?:this|that|it)(?:\s+(?:outfit|combination|look))?\s+look|should\s+i\s+change\s+(?:it|this|that|anything))\b/i.test(
+      cleaned
+    )
+  ) {
+    const subtype = /\b(?:too\s+much|over\s+the\s+top|overdressed)\b/i.test(cleaned)
+      ? 'too_much'
+      : /\bshould\s+i\s+change\b/i.test(cleaned)
+        ? 'should_change'
+        : 'look_good';
+    return { kind: 'look_critique', subtype, cleaned };
+  }
+
+  // 7. "Anything else?" check
+  if (
+    /^(?:anything\s+else|anything\s+else\s+(?:i\s+(?:should|can)\s+(?:add|wear)|to\s+add)|what\s+else\s+(?:can|should)\s+i\s+add)$/i.test(
+      cleaned
+    )
+  ) {
+    return { kind: 'anything_else', cleaned };
+  }
+
+  return null;
+};
+
+const pickRecommendedAccentColor = (outfitItems = []) => {
+  const colors = outfitItems
+    .map((i) => normalizeText(i?.garment?.color || ''))
+    .filter(Boolean);
+  const hasWhite = colors.some((c) => c.includes('white') || c.includes('ivory'));
+  const hasNavy = colors.some((c) => c.includes('navy') || c.includes('blue'));
+  const hasBlack = colors.some((c) => c.includes('black'));
+  if (!hasNavy && !hasBlack) return 'navy or charcoal';
+  if (hasBlack && !hasWhite) return 'clean white or beige';
+  if (hasNavy && !hasBlack) return 'charcoal, beige, or crisp white';
+  return 'neutral navy, beige, or white';
+};
+
+const buildStylingAdviceReply = ({
+  advice,
+  activeOutfit,
+  garments = [],
+  liveWeather = null,
+  occasion = null,
+  previousState = null,
+}) => {
+  const effectiveOccasion =
+    activeOutfit?.occasion || occasion || previousState?.currentOccasion || 'Casual';
+  const items = Array.isArray(activeOutfit?.items) ? activeOutfit.items : [];
+  const pieceNames = items.map((i) => i?.garment?.name).filter(Boolean).join(', ');
+  const outfitDesc = pieceNames
+    ? `your ${effectiveOccasion.toLowerCase()} outfit (${pieceNames})`
+    : `your ${effectiveOccasion.toLowerCase()} look`;
+
+  const hasLayerInOutfit = items.some((i) =>
+    ['jacket', 'blazer', 'coat', 'sweater', 'hoodie', 'cardigan'].some((kw) =>
+      normalizeText(`${i?.garment?.category || ''} ${i?.garment?.name || ''}`).includes(
+        kw
+      )
+    )
+  );
+
+  // 1. Umbrella advice
+  if (advice.kind === 'weather_umbrella') {
+    const ownedUmbrellas = findOwnedGarmentsMatchingAdviceItem(garments, {
+      term: 'umbrella',
+      role: 'accessory',
+      keyword: 'umbrella',
+    });
+    const umbrellaOwnership =
+      ownedUmbrellas.length > 0
+        ? `You already have ${ownedUmbrellas[0].name} saved in your wardrobe.`
+        : 'You do not currently have an umbrella saved in your wardrobe, so keeping a compact folding one handy is recommended.';
+    if (liveWeather?.ok) {
+      const rainPct = liveWeather.precipProbPct ?? 0;
+      if (liveWeather.flags?.isRainy || rainPct >= 40 || (liveWeather.precipitationMm ?? 0) > 0) {
+        return `Yes—carry an umbrella. ${liveWeather.location?.label || 'Today'} shows ${rainPct}% rain probability (${String(liveWeather.conditionLabel || 'rainy conditions').toLowerCase()}). ${umbrellaOwnership}`;
+      }
+      return `You likely will not need an umbrella today—${liveWeather.location?.label || 'the forecast'} shows low rain risk (${rainPct}%, ${String(liveWeather.conditionLabel || 'clear').toLowerCase()}). ${ownedUmbrellas.length > 0 ? `Still, your ${ownedUmbrellas[0].name} is easy to keep as a backup.` : ''}`.trim();
+    }
+    return `No live weather forecast is loaded yet, so I cannot confirm today's rain chance. ${umbrellaOwnership} Enter your city in Live Weather to check real-time precipitation.`;
+  }
+
+  // 2. Temperature / "Will I feel cold?" / "Do I need a jacket?"
+  if (advice.kind === 'weather_temperature_check') {
+    const ownedLayers = [
+      ...findOwnedGarmentsMatchingAdviceItem(garments, { term: 'jacket', role: 'outerwear', keyword: 'jacket' }),
+      ...findOwnedGarmentsMatchingAdviceItem(garments, { term: 'sweater', role: 'outerwear', keyword: 'sweater' }),
+      ...findOwnedGarmentsMatchingAdviceItem(garments, { term: 'blazer', role: 'outerwear', keyword: 'blazer' }),
+      ...findOwnedGarmentsMatchingAdviceItem(garments, { term: 'hoodie', role: 'outerwear', keyword: 'hoodie' }),
+    ];
+    const uniqueOwnedLayers = [...new Map(ownedLayers.map((g) => [String(g._id), g])).values()];
+
+    if (liveWeather?.ok) {
+      const feels = Math.round(liveWeather.feelsLikeC ?? liveWeather.temperatureC);
+      const needsWarmth =
+        liveWeather.flags?.isVeryCold ||
+        liveWeather.flags?.isCold ||
+        liveWeather.flags?.isCool ||
+        liveWeather.flags?.isWindy ||
+        feels <= 20;
+
+      if (needsWarmth) {
+        if (hasLayerInOutfit) {
+          return `With ${liveWeather.summaryText}, you should stay comfortable because ${outfitDesc} already includes outerwear (${feels}°C feels-like).`;
+        }
+        if (uniqueOwnedLayers.length > 0) {
+          return `Yes, you may feel cool without an extra layer—it is ${feels}°C feels-like (${String(liveWeather.conditionLabel || '').toLowerCase()}). Add ${uniqueOwnedLayers[0].name} from your wardrobe over ${outfitDesc}.`;
+        }
+        return `Yes, you may feel cool at ${feels}°C feels-like since ${outfitDesc} has no outer layer, and you do not currently have a jacket or sweater saved in your wardrobe.`;
+      }
+      return `No, you should not feel cold—${liveWeather.location?.label || 'current weather'} is ${feels}°C feels-like (${String(liveWeather.conditionLabel || 'warm').toLowerCase()}). Skip heavy jackets for ${outfitDesc}${uniqueOwnedLayers.length > 0 ? `, though you can keep ${uniqueOwnedLayers[0].name} optional for indoor AC` : ''}.`;
+    }
+
+    if (hasLayerInOutfit) {
+      return `I do not have live temperature data right now, though ${outfitDesc} already includes outerwear for cooler conditions. Check or set a city above for an exact temperature verdict.`;
+    }
+    return uniqueOwnedLayers.length > 0
+      ? `No live weather is loaded yet to check temperature, though ${outfitDesc} is currently unlayered. If it turns cool outside, pair ${uniqueOwnedLayers[0].name} from your wardrobe.`
+      : `No live weather is loaded yet, and ${outfitDesc} is unlayered with no jacket saved in your wardrobe. Set your city above so I can verify if an outer layer is needed.`;
+  }
+
+  // 3. Occasion suitability ("Is this suitable for college?", "Will this look good for college?")
+  if (advice.kind === 'context_suitability') {
+    const targetOcc = advice.targetOccasion;
+    const isTooFormalTarget = ['Formal', 'Interview', 'Office'].includes(targetOcc);
+    const hasCasualStaples = items.some((i) =>
+      /\b(?:t-shirt|jeans|sneakers|hoodie|shorts|sandals)\b/i.test(
+        `${i?.garment?.category || ''} ${i?.garment?.name || ''} ${i?.garment?.style || ''}`
+      )
+    );
+    const hasStructuredPieces = items.some((i) =>
+      /\b(?:blazer|suit|formal\s*shoes|oxfords|tie)\b/i.test(
+        `${i?.garment?.category || ''} ${i?.garment?.name || ''} ${i?.garment?.style || ''}`
+      )
+    );
+
+    if (targetOcc === 'College' || targetOcc === 'Casual') {
+      if (hasStructuredPieces && items.some((i) => /tie/i.test(i?.garment?.name || ''))) {
+        return `${outfitDesc} is slightly dressed-up for ${targetOcc.toLowerCase()} because of formal tailoring; removing the blazer or tie makes it an easy everyday fit while keeping this session unchanged.`;
+      }
+      return `Yes—${outfitDesc} works well for ${targetOcc.toLowerCase()}: it stays comfortable, put-together, and relaxed without feeling overdone.`;
+    }
+
+    if (isTooFormalTarget && hasCasualStaples && !hasStructuredPieces) {
+      return `${outfitDesc} is a bit too casual for ${targetOcc.toLowerCase()} right now because of its relaxed pieces. Say "Make it more formal" if you want me to rebuild it with structured options from your wardrobe.`;
+    }
+
+    return `Yes, ${outfitDesc} fits a ${targetOcc.toLowerCase()} setting cleanly.`;
+  }
+
+  // 4. Anaphoric "add it also" / "wear it"
+  if (advice.kind === 'anaphoric_add') {
+    const target = advice.targetItem;
+    if (target) {
+      const ownedMatches = findOwnedGarmentsMatchingAdviceItem(garments, target);
+      if (ownedMatches.length > 0) {
+        return `You own ${ownedMatches[0].name} in your wardrobe—it pairs well with ${outfitDesc}. Say "Use my ${target.term}" if you want me to swap it directly into the active recommendation card.`;
+      }
+      return `You do not own a ${target.label} in your wardrobe right now, so I kept ${outfitDesc} unchanged. It stays an optional addition in ${pickRecommendedAccentColor(items)} if you pick one up.`;
+    }
+    const missing = activeOutfit?.missingItems || [];
+    if (missing.length > 0) {
+      return `To round out ${outfitDesc}, look at ${missing.map((m) => m.label.toLowerCase()).join(', ')}—tap "Find Products" below, or name an owned wardrobe piece to swap in.`;
+    }
+    return `${outfitDesc} is already well-balanced as is. Name any specific wardrobe item if you want to add or swap it.`;
+  }
+
+  // 5. Item / Color+Item advice ("Should I add a cap also?", "Will white shoes look good?", "What about white shoes?", "What if I wear a hoodie?")
+  if (advice.kind === 'item_color_advice') {
+    const target = advice.targetItem;
+    const color = advice.targetColor;
+    const labelPhrase = color && target
+      ? `${color} ${target.label}`
+      : target
+        ? target.label
+        : `${color} piece`;
+
+    const ownedExact = target
+      ? findOwnedGarmentsMatchingAdviceItem(garments, target, color)
+      : garments.filter((g) => normalizeText(g?.color || '').includes(normalizeText(color || '')));
+    const ownedAnyColor =
+      target && color && ownedExact.length === 0
+        ? findOwnedGarmentsMatchingAdviceItem(garments, target, null)
+        : [];
+
+    const labelWithArticle = target?.plural
+      ? labelPhrase
+      : `${/^[aeiou]/i.test(labelPhrase) ? 'an' : 'a'} ${labelPhrase}`;
+    const ownershipNote =
+      ownedExact.length > 0
+        ? `You own ${ownedExact[0].name} in your wardrobe.`
+        : ownedAnyColor.length > 0
+          ? `You do not have ${labelWithArticle} in your wardrobe, though you own ${ownedAnyColor[0].name}.`
+          : `You do not currently have ${labelWithArticle} saved in your wardrobe.`;
+
+    // Cap / hat advice
+    if (target && ['cap', 'hat', 'beanie'].includes(target.term)) {
+      const formalOccasion = ['Formal', 'Interview', 'Office', 'Wedding'].includes(effectiveOccasion);
+      if (formalOccasion) {
+        return `I would skip a ${target.label} for ${outfitDesc} since ${effectiveOccasion.toLowerCase()} settings look sharper without casual headwear. ${ownershipNote}`;
+      }
+      const suggestedTone = pickRecommendedAccentColor(items);
+      return `Yes, a ${target.label} suits ${outfitDesc} well for a relaxed ${effectiveOccasion.toLowerCase()} vibe. A ${suggestedTone} ${target.label} keeps the colour palette cohesive without clashing. ${ownershipNote}`;
+    }
+
+    // Hoodie advice
+    if (target?.term === 'hoodie') {
+      const formalOccasion = ['Formal', 'Interview', 'Office', 'Wedding'].includes(effectiveOccasion);
+      if (formalOccasion) {
+        return `A hoodie would feel too casual for ${effectiveOccasion.toLowerCase()} compared to ${outfitDesc}. Stick with structured tops or a blazer for this setting. ${ownershipNote}`;
+      }
+      const weatherNote =
+        liveWeather?.ok && (liveWeather.flags?.isHot || (liveWeather.feelsLikeC ?? 25) >= 29)
+          ? ` However, at ${Math.round(liveWeather.feelsLikeC ?? liveWeather.temperatureC)}°C, a hoodie may feel too warm outdoors.`
+          : '';
+      return `Yes, a hoodie works well for a relaxed ${effectiveOccasion.toLowerCase()} or college look and layers comfortably over basics.${weatherNote} ${ownershipNote}`;
+    }
+
+    // Color + Shoe advice (e.g. "Will white shoes look good?", "What about white shoes?")
+    if (target?.role === 'shoes' || (!target && color)) {
+      const outfitColors = [...new Set(items.map((i) => i?.garment?.color).filter(Boolean))];
+      const paletteText = outfitColors.length > 0 ? outfitColors.join(' and ') : 'your current pieces';
+      const isWhiteShoes = color === 'white' && target?.role === 'shoes';
+      const formalSetting = ['Formal', 'Interview', 'Wedding'].includes(effectiveOccasion);
+
+      if (isWhiteShoes && formalSetting) {
+        return `For ${effectiveOccasion.toLowerCase()}, ${paletteText} pairs much better with dark dress shoes (black or brown leather) than bright white shoes, which read casual. ${ownershipNote}`;
+      }
+      if (isWhiteShoes) {
+        return `Yes—white shoes look sharp with ${outfitDesc}, giving a clean, bright contrast against ${paletteText} while keeping the ${effectiveOccasion.toLowerCase()} look balanced. ${ownershipNote}`;
+      }
+      return `${toTitleCaseWords(labelPhrase)} pairs cleanly with ${paletteText} in ${outfitDesc}${formalSetting && target?.term === 'sneakers' ? '—just keep it clean-minimal if the setting leans formal' : ''}. ${ownershipNote}`;
+    }
+
+    return `${toTitleCaseWords(labelPhrase)} complements ${outfitDesc}${['Formal', 'Interview', 'Office'].includes(effectiveOccasion) ? ' as long as the silhouette stays clean and tailored' : ''}. ${ownershipNote}`;
+  }
+
+  // 6. Look critique ("Is this too much?", "Will it look good?", "Should I change it?")
+  if (advice.kind === 'look_critique') {
+    if (advice.subtype === 'too_much') {
+      const casualWithBlazer =
+        ['Casual', 'College'].includes(effectiveOccasion) &&
+        items.some((i) => /blazer/i.test(`${i?.garment?.name || ''} ${i?.garment?.category || ''}`));
+      if (casualWithBlazer) {
+        return `${outfitDesc} leans slightly dressed-up for ${effectiveOccasion.toLowerCase()} because of the blazer—drop the outerwear if you want something more laid-back, or keep it for smart casual.`;
+      }
+      return `No, ${outfitDesc} is not too much—the pieces and colours stay well-balanced for ${effectiveOccasion.toLowerCase()}.`;
+    }
+
+    if (advice.subtype === 'should_change') {
+      if (activeOutfit?.title?.includes('Closest Available')) {
+        return `${outfitDesc} is currently a closest-available fallback for ${effectiveOccasion.toLowerCase()}, so adding missing essentials below or picking a specific preference (like "Make it more casual" or "Suggest another option") could improve it.`;
+      }
+      return `No changes needed—${outfitDesc} already fits your ${effectiveOccasion.toLowerCase()} preferences cleanly. Tell me if you want to adjust formality, swap colours, or see another option.`;
+    }
+
+    return `Yes, ${outfitDesc} works cohesively for ${effectiveOccasion.toLowerCase()}, with balanced proportions and colour harmony across your pieces.`;
+  }
+
+  // 7. "Anything else?"
+  const missingList = activeOutfit?.missingItems || [];
+  if (missingList.length > 0) {
+    return `For ${outfitDesc}, the remaining items to round out the look are ${missingList
+      .map((m) => m.label.toLowerCase())
+      .join(', ')}. ${liveWeather?.ok ? `Weather in ${liveWeather.location?.label || 'your area'} (${Math.round(liveWeather.feelsLikeC ?? liveWeather.temperatureC)}°C) is also factored in.` : 'Otherwise, the base outfit is ready to wear.'}`.trim();
+  }
+  return `No—${outfitDesc} already covers everything essential from your wardrobe for ${effectiveOccasion.toLowerCase()}.`;
+};
 
 const REQUIREABLE_MULTIWORD_TERMS = [
   'formal shoes',
@@ -313,8 +1330,16 @@ const extractRequiredAndExcludedCategories = (lower, garments = []) => {
   };
 };
 
-const detectAnotherOptionRequest = (lower) =>
-  [
+const detectAnotherOptionRequest = (lower) => {
+  if (
+    /\b(?:what\s+other\s+(?:options|outfits|looks|combinations)\b|are\s+there\s+(?:other|any\s+other|more)\s+(?:options|outfits|looks|combinations)\b|any\s+other\s+(?:options|outfits|looks|combinations)\b)/i.test(
+      lower
+    )
+  ) {
+    return false;
+  }
+
+  return [
     'another option',
     'another outfit',
     'another look',
@@ -329,6 +1354,7 @@ const detectAnotherOptionRequest = (lower) =>
     'something else',
     'other option',
   ].some((phrase) => lower.includes(phrase));
+};
 
 const detectFormalityChange = (lower, currentOccasion) => {
   if (
@@ -599,9 +1625,46 @@ export const resolveFollowUpConversationState = ({
     requestedColorsByCategory,
   } = extractRequiredAndExcludedCategories(lower, garments);
   const wantsAnotherOption = detectAnotherOptionRequest(lower);
+  const dailyWeather = parseDailyWeatherIntent(lower);
+  const weatherFollowUp = detectWeatherFollowUpQuery(lower);
+  const formalityChange = detectFormalityChange(lower, prevOccasion || 'Casual');
+
+  // Recognize styling advice / evaluation questions BEFORE any constraint mutation or outfit rebuild,
+  // while preserving explicit modification commands ("Make it more formal", "Avoid black", "Use my jacket").
+  const isExplicitCommandOrConstraint = Boolean(
+    wantsAnotherOption ||
+      formalityChange.formalityShift ||
+      avoidColors.length > 0 ||
+      removedCategories.length > 0 ||
+      requiredGarmentIds.length > 0 ||
+      availabilityChecks.length > 0 ||
+      /\b(?:use\s+my|include\s+(?:a|an|my)|make\s+it\s+(?:suitable|good)\s+for|switch\s+to|change\s+to|instead)\b/i.test(
+        lower
+      )
+  );
+  if (!isExplicitCommandOrConstraint && !weatherFollowUp && !dailyWeather.isDailyQuery) {
+    const stylingAdvice = detectStylingAdviceQuestion(prompt, previousState);
+    if (stylingAdvice) {
+      return {
+        clarificationRequired: false,
+        clarificationReason: null,
+        conversationalOnly: true,
+        conversationalKind: `advice-${stylingAdvice.kind}`,
+        stylingAdvice,
+        occasion: prevOccasion || null,
+        recognizedContext: null,
+        occasionSupported: true,
+        season: prevSeason,
+        weatherContext: null,
+        wantsAnotherOption: false,
+        constraints: prevConstraints,
+        changedFields: [],
+      };
+    }
+  }
+
   const { weatherContext, seasonHint } = parseWeatherAndSeasonContext(lower);
   const resetSeason = parseExplicitSeasonReset(lower);
-  const formalityChange = detectFormalityChange(lower, prevOccasion || 'Casual');
 
   // Prevent "formal shoes" from hijacking existing occasion context into 'Formal'
   const occasionMatchText = strippedLower.replace(/\b(?:formal|dress)\s+shoes\b/gi, ' shoes ');
@@ -631,6 +1694,8 @@ export const resolveFollowUpConversationState = ({
     matchedOccasion ||
       seasonHint ||
       weatherContext ||
+      dailyWeather.isDailyQuery ||
+      weatherFollowUp ||
       resetSeason ||
       avoidColors.length > 0 ||
       preferredColors.length > 0 ||
@@ -642,6 +1707,44 @@ export const resolveFollowUpConversationState = ({
   );
 
   if (!hasAnySignal) {
+    const conversational = detectConversationalPrompt(prompt);
+    if (conversational) {
+      return {
+        clarificationRequired: false,
+        clarificationReason: null,
+        conversationalOnly: true,
+        conversationalKind: conversational.kind,
+        conversationalReply: conversational.reply,
+        occasion: prevOccasion || null,
+        recognizedContext: null,
+        occasionSupported: true,
+        season: prevSeason,
+        weatherContext: null,
+        wantsAnotherOption: false,
+        constraints: prevConstraints,
+        changedFields: [],
+      };
+    }
+
+    const metaQuestion = detectRecommendationMetaQuestion(prompt, previousState);
+    if (metaQuestion) {
+      return {
+        clarificationRequired: false,
+        clarificationReason: null,
+        conversationalOnly: true,
+        conversationalKind: metaQuestion.kind,
+        conversationalReply: metaQuestion.reply,
+        occasion: prevOccasion || null,
+        recognizedContext: null,
+        occasionSupported: true,
+        season: prevSeason,
+        weatherContext: null,
+        wantsAnotherOption: false,
+        constraints: prevConstraints,
+        changedFields: [],
+      };
+    }
+
     return {
       clarificationRequired: true,
       clarificationReason: prevOccasion ? 'ambiguous-followup' : 'ambiguous-initial',
@@ -740,6 +1843,8 @@ export const resolveFollowUpConversationState = ({
     occasionSupported,
     season: nextSeason,
     weatherContext,
+    dailyWeather,
+    weatherFollowUp,
     wantsAnotherOption,
     availabilityChecks,
     requestedColorsByCategory,
@@ -977,10 +2082,12 @@ const enrichOutfitWithShopping = async (
   outfit,
   occasion,
   profile,
-  requestedMissingContext = null
+  requestedMissingContext = null,
+  weatherAnalysis = null,
+  { autoFetchShopping = false } = {}
 ) => {
   if (!outfit) return null;
-  const combinedMissing = requestedMissingContext
+  let combinedMissing = requestedMissingContext
     ? mergeRequestedMissingItems({
         baseMissingItems: outfit.missingItems || [],
         garments: requestedMissingContext.garments || [],
@@ -990,6 +2097,15 @@ const enrichOutfitWithShopping = async (
         occasion,
       })
     : outfit.missingItems || [];
+
+  if (weatherAnalysis) {
+    combinedMissing = mergeWeatherMissingItems(combinedMissing, weatherAnalysis);
+  }
+
+  const catalogFetcher =
+    autoFetchShopping && process.env.SERPAPI_API_KEY
+      ? searchSerpApiShoppingProducts
+      : null;
 
   const enrichedMissing = await enrichMissingItemsWithShoppingGuidance(
     combinedMissing,
@@ -1001,11 +2117,14 @@ const enrichOutfitWithShopping = async (
       pairedColors: (outfit.items || [])
         .map((i) => i?.garment?.color)
         .filter(Boolean),
+      catalogFetcher,
+      autoFetched: Boolean(catalogFetcher),
     }
   );
   return {
     ...outfit,
     missingItems: enrichedMissing,
+    ...(weatherAnalysis ? { weatherGuidance: weatherAnalysis } : {}),
   };
 };
 
@@ -1270,21 +2389,43 @@ export const handleConversationalStylingTurn = async ({
   rejectedKeys = null,
   wearHistorySummary = [],
   llmClient = null,
+  liveWeather = null,
 }) => {
   const normalizedPrompt = normalizeText(prompt);
+  const dailyWeatherMeta = parseDailyWeatherIntent(prompt);
+  const detectedFollowUp = detectWeatherFollowUpQuery(prompt);
   const isTrivialQuickChip =
     Boolean(explicitOccasion) || normalizedPrompt === 'suggest another option';
   const hasUnsupportedKeyword = UNSUPPORTED_ACTIVITIES.some((w) =>
     matchesKeyword(normalizedPrompt, w)
   );
 
-  let resolution = null;
+  const deterministicPreCheck =
+    !isTrivialQuickChip && !hasUnsupportedKeyword
+      ? resolveFollowUpConversationState({
+          prompt,
+          explicitOccasion,
+          previousState,
+          garments,
+        })
+      : null;
+  const isPureConversational = Boolean(deterministicPreCheck?.conversationalOnly);
+  const bypassLlmForWeatherTurn = Boolean(
+    dailyWeatherMeta.isDailyQuery ||
+      detectedFollowUp ||
+      deterministicPreCheck?.weatherContext ||
+      liveWeather?.ok
+  );
+
+  let resolution = isPureConversational ? deterministicPreCheck : null;
   let usedLlmIntent = false;
   let llmAttempted = false;
 
   if (
     !isTrivialQuickChip &&
     !hasUnsupportedKeyword &&
+    !isPureConversational &&
+    !bypassLlmForWeatherTurn &&
     (llmClient || isLlmConfigured())
   ) {
     llmAttempted = true;
@@ -1314,6 +2455,64 @@ export const handleConversationalStylingTurn = async ({
       previousState,
       garments,
     });
+  }
+
+  if (resolution.conversationalOnly) {
+    const persistedWeather =
+      previousState?.lastWeatherContext?.ok ? previousState.lastWeatherContext : null;
+    const effectiveLiveWeather = liveWeather?.ok ? liveWeather : persistedWeather;
+    const hydratedActiveOutfit = hydrateOutfitFromLatestRecommendation({
+      previousState,
+      garments,
+      occasion: resolution.occasion || 'Casual',
+    });
+
+    const finalReply = resolution.stylingAdvice
+      ? buildStylingAdviceReply({
+          advice: resolution.stylingAdvice,
+          activeOutfit: hydratedActiveOutfit,
+          garments,
+          liveWeather: effectiveLiveWeather,
+          occasion: resolution.occasion,
+          previousState,
+        })
+      : resolution.conversationalReply;
+
+    return {
+      mode: 'multi-turn-conversational-assistant',
+      aiMode: usedLlmIntent
+        ? 'llm-grounded'
+        : llmAttempted
+          ? 'deterministic-fallback'
+          : 'deterministic',
+      llmModel: usedLlmIntent ? getConfiguredStylingModel() : null,
+      weather: effectiveLiveWeather?.ok ? effectiveLiveWeather : null,
+      intent: {
+        occasion: resolution.occasion,
+        recognizedContext: null,
+        occasionSupported: true,
+        isAmbiguous: false,
+        clarificationRequired: false,
+        conversationalOnly: true,
+        colorHint: null,
+        weatherContext: null,
+        seasonHint: resolution.season,
+        timeContext: null,
+      },
+      clarificationRequired: false,
+      clarificationOptions: [],
+      reply: finalReply,
+      recommendedOutfit: hydratedActiveOutfit,
+      alternatives: [],
+      nextState: {
+        currentOccasion: resolution.occasion,
+        currentSeason: resolution.season,
+        constraints: resolution.constraints,
+        lastWeatherContext: effectiveLiveWeather || null,
+        latestRecommendation: previousState?.latestRecommendation || null,
+      },
+      constraintNotices: [],
+    };
   }
 
   if (resolution.clarificationRequired) {
@@ -1375,11 +2574,141 @@ export const handleConversationalStylingTurn = async ({
       ? resolution.season
       : null;
 
+  const persistedWeather =
+    previousState?.lastWeatherContext?.ok ? previousState.lastWeatherContext : null;
+  const effectiveLiveWeather = liveWeather?.ok ? liveWeather : persistedWeather;
+
+  const isWeatherTurn = Boolean(
+    effectiveLiveWeather?.ok ||
+      dailyWeatherMeta.isDailyQuery ||
+      detectedFollowUp ||
+      resolution.weatherContext
+  );
+  const activeWeatherContext = effectiveLiveWeather?.ok
+    ? effectiveLiveWeather
+    : isWeatherTurn
+      ? buildSyntheticWeatherFromIntent(
+          resolution.weatherContext ||
+            (normalizeText(resolution.season) === 'winter'
+              ? 'cold'
+              : normalizeText(resolution.season) === 'monsoon'
+                ? 'rain'
+                : normalizeText(resolution.season) === 'summer'
+                  ? 'hot'
+                  : null),
+          prompt
+        )
+      : null;
+
+  if (detectedFollowUp) {
+    let targetOutfit = hydrateOutfitFromLatestRecommendation({
+      previousState,
+      garments,
+      occasion: resolution.occasion || 'Casual',
+    });
+
+    const ruleFallback = generateRuleBasedCandidates(garments, {
+      occasion: resolution.occasion || 'Casual',
+      colorHint: activeColorHint,
+      seasonHint: activeSeasonHint,
+      weatherContext: activeWeatherContext,
+      limit: 6,
+    });
+
+    if (!targetOutfit && ruleFallback.outfits.length > 0) {
+      targetOutfit = ruleFallback.outfits[0];
+    }
+
+    const followUpWeather =
+      activeWeatherContext || buildSyntheticWeatherFromIntent('cold', prompt);
+    const followUpAnalysis = followUpWeather
+      ? analyzeWeatherWardrobeNeeds({
+          garments,
+          outfit: targetOutfit,
+          weatherContext: followUpWeather,
+        })
+      : null;
+
+    const shouldAutoFetchShopping =
+      detectedFollowUp.kind === 'show_missing_products';
+
+    const enrichedFollowUpOutfit = targetOutfit
+      ? await enrichOutfitWithShopping(
+          targetOutfit,
+          targetOutfit.occasion || resolution.occasion || 'Casual',
+          profile,
+          {
+            garments,
+            requiredCategories: resolution.constraints?.requiredCategories || [],
+          },
+          followUpAnalysis,
+          { autoFetchShopping: shouldAutoFetchShopping }
+        )
+      : null;
+
+    const replyText = formatWeatherFollowUpReply({
+      followUp: detectedFollowUp,
+      weatherContext: followUpWeather,
+      weatherAnalysis: followUpAnalysis,
+      outfit: enrichedFollowUpOutfit,
+      garments,
+    });
+
+    return {
+      mode: 'multi-turn-deterministic-assistant',
+      aiMode: 'deterministic',
+      llmModel: null,
+      weather: effectiveLiveWeather?.ok ? effectiveLiveWeather : null,
+      weatherFallback:
+        liveWeather && !liveWeather.ok && !effectiveLiveWeather?.ok
+          ? { code: liveWeather.code, message: liveWeather.message }
+          : null,
+      weatherGuidance: followUpAnalysis,
+      intent: {
+        occasion: resolution.occasion || 'Casual',
+        recognizedContext: resolution.recognizedContext,
+        occasionSupported: true,
+        isAmbiguous: false,
+        clarificationRequired: false,
+        colorHint: activeColorHint,
+        weatherContext:
+          resolution.weatherContext || followUpWeather?.tempBand || null,
+        seasonHint: activeSeasonHint,
+        timeContext: dailyWeatherMeta.targetDay,
+      },
+      clarificationRequired: false,
+      clarificationOptions: [],
+      reply: replyText,
+      recommendedOutfit: enrichedFollowUpOutfit,
+      alternatives: [],
+      nextState: {
+        currentOccasion: resolution.occasion || 'Casual',
+        currentSeason: resolution.season,
+        constraints: resolution.constraints,
+        lastWeatherContext: effectiveLiveWeather || null,
+        latestRecommendation: enrichedFollowUpOutfit
+          ? {
+              combinationKey: enrichedFollowUpOutfit.combinationKey,
+              title: enrichedFollowUpOutfit.title,
+              occasion: enrichedFollowUpOutfit.occasion,
+              score: enrichedFollowUpOutfit.score,
+              garmentIds: (enrichedFollowUpOutfit.items || []).map(
+                (i) => i.garment._id
+              ),
+              missingItems: enrichedFollowUpOutfit.missingItems,
+            }
+          : previousState?.latestRecommendation || null,
+      },
+      constraintNotices: [],
+    };
+  }
+
   // Generate a generous deterministic pool so follow-up filters can still find owned matches
   const ruleResult = generateRuleBasedCandidates(garments, {
     occasion: resolution.occasion,
     colorHint: activeColorHint,
     seasonHint: activeSeasonHint,
+    weatherContext: activeWeatherContext,
     limit: 30,
   });
 
@@ -1454,12 +2783,22 @@ export const handleConversationalStylingTurn = async ({
     requestedColorsByCategory: resolution.requestedColorsByCategory || {},
   };
 
+  const primaryWeatherAnalysis =
+    isWeatherTurn && activeWeatherContext?.ok
+      ? analyzeWeatherWardrobeNeeds({
+          garments,
+          outfit: pool[0],
+          weatherContext: activeWeatherContext,
+        })
+      : null;
+
   const [primaryOutfit, ...enrichedAlternatives] = await Promise.all([
     enrichOutfitWithShopping(
       pool[0],
       resolution.occasion,
       personalizedResult.profile,
-      requestedMissingContext
+      requestedMissingContext,
+      primaryWeatherAnalysis
     ),
     ...pool
       .slice(1, 4)
@@ -1486,7 +2825,23 @@ export const handleConversationalStylingTurn = async ({
     seasonHint: activeSeasonHint,
   };
   let seasonNote = buildWeatherSeasonNote(garments, intentForSeasonNote);
-  if (!seasonNote && activeSeasonHint) {
+  if (primaryWeatherAnalysis) {
+    const ownedAdditions = primaryWeatherAnalysis.ownedAdditions
+      .filter((a) => !a.alreadyInOutfit)
+      .map((a) => a.garment.name);
+    const ownedPhrase =
+      ownedAdditions.length > 0
+        ? ` Add ${ownedAdditions.slice(0, 3).join(', ')} from your wardrobe.`
+        : '';
+    const livePrefix = liveWeather?.ok
+      ? ` With ${liveWeather.summaryText}:`
+      : '';
+    seasonNote = `${livePrefix} ${primaryWeatherAnalysis.layeringGuidance}${ownedPhrase}${
+      primaryWeatherAnalysis.hourlyComfortNote
+        ? ` ${primaryWeatherAnalysis.hourlyComfortNote}`
+        : ''
+    }`;
+  } else if (!seasonNote && activeSeasonHint) {
     const hasExactSeason = garments.some(
       (g) => normalizeText(g?.season) === normalizeText(activeSeasonHint)
     );
@@ -1555,6 +2910,12 @@ export const handleConversationalStylingTurn = async ({
     allCandidatesRejectedFallback: Boolean(
       personalizedResult.allCandidatesRejectedFallback
     ),
+    weather: liveWeather?.ok ? liveWeather : null,
+    weatherFallback:
+      liveWeather && !liveWeather.ok
+        ? { code: liveWeather.code, message: liveWeather.message }
+        : null,
+    weatherGuidance: primaryWeatherAnalysis,
     intent: {
       occasion: resolution.occasion,
       recognizedContext: resolution.recognizedContext,
@@ -1564,7 +2925,7 @@ export const handleConversationalStylingTurn = async ({
       colorHint: activeColorHint,
       weatherContext: resolution.weatherContext,
       seasonHint: activeSeasonHint,
-      timeContext: null,
+      timeContext: dailyWeatherMeta.isDailyQuery ? dailyWeatherMeta.targetDay : null,
     },
     clarificationRequired: false,
     clarificationOptions: [],
@@ -1575,6 +2936,7 @@ export const handleConversationalStylingTurn = async ({
       currentOccasion: resolution.occasion,
       currentSeason: resolution.season,
       constraints: resolution.constraints,
+      lastWeatherContext: effectiveLiveWeather || null,
       latestRecommendation: {
         combinationKey: normalizedTopKey,
         title: primaryOutfit.title,
@@ -1867,6 +3229,24 @@ export const parseStylingPrompt = (prompt = '', explicitOccasion = null) => {
     };
   }
 
+  const dailyWeather = parseDailyWeatherIntent(lower);
+  const weatherFollowUp = detectWeatherFollowUpQuery(lower);
+  if (dailyWeather.isDailyQuery || weatherFollowUp) {
+    return {
+      occasion: 'Casual',
+      recognizedContext: dailyWeather.isDailyQuery ? 'daily-weather' : 'weather-followup',
+      occasionSupported: true,
+      isAmbiguous: false,
+      clarificationRequired: false,
+      colorHint,
+      weatherContext:
+        weatherContext || (dailyWeather.isVeryCold ? 'cold' : null),
+      seasonHint:
+        seasonHint || (dailyWeather.isVeryCold ? 'Winter' : null),
+      timeContext: dailyWeather.targetDay || timeContext,
+    };
+  }
+
   // Weather/season or color-only prompts still have actionable intent for Casual
   if (weatherContext || seasonHint || colorHint) {
     return {
@@ -1875,6 +3255,26 @@ export const parseStylingPrompt = (prompt = '', explicitOccasion = null) => {
       occasionSupported: true,
       isAmbiguous: false,
       clarificationRequired: false,
+      colorHint,
+      weatherContext,
+      seasonHint,
+      timeContext,
+    };
+  }
+
+  const conversational =
+    detectConversationalPrompt(prompt) ||
+    detectRecommendationMetaQuestion(prompt, null);
+  if (conversational) {
+    return {
+      occasion: 'Casual',
+      recognizedContext: null,
+      occasionSupported: true,
+      isAmbiguous: false,
+      clarificationRequired: false,
+      conversationalOnly: true,
+      conversationalKind: conversational.kind,
+      conversationalReply: conversational.reply,
       colorHint,
       weatherContext,
       seasonHint,
@@ -1934,8 +3334,21 @@ export const handleStylingAssistantRequest = async ({
   profile = null,
   recentKeys = new Set(),
   rejectedKeys = new Set(),
+  liveWeather = null,
 }) => {
   const intent = parseStylingPrompt(prompt, explicitOccasion);
+
+  if (intent.conversationalOnly) {
+    return {
+      mode: 'structured-rule-assistant',
+      intent,
+      clarificationRequired: false,
+      clarificationOptions: [],
+      reply: intent.conversationalReply,
+      recommendedOutfit: null,
+      alternatives: [],
+    };
+  }
 
   if (intent.clarificationRequired) {
     const reply =
@@ -1954,10 +3367,18 @@ export const handleStylingAssistantRequest = async ({
     };
   }
 
+  const dailyMeta = parseDailyWeatherIntent(prompt);
+  const activeWeather = liveWeather?.ok
+    ? liveWeather
+    : dailyMeta.isDailyQuery || intent.weatherContext
+      ? buildSyntheticWeatherFromIntent(intent.weatherContext, prompt)
+      : null;
+
   const ruleResult = generateRuleBasedCandidates(garments, {
     occasion: intent.occasion,
     colorHint: intent.colorHint,
     seasonHint: intent.seasonHint,
+    weatherContext: activeWeather,
     limit: 12,
   });
 
@@ -1992,12 +3413,22 @@ export const handleStylingAssistantRequest = async ({
     requestedColorsByCategory,
   };
 
+  const primaryWeatherAnalysis =
+    activeWeather?.ok && (liveWeather?.ok || dailyMeta.isDailyQuery || intent.weatherContext)
+      ? analyzeWeatherWardrobeNeeds({
+          garments,
+          outfit: personalizedResult.outfits[0],
+          weatherContext: activeWeather,
+        })
+      : null;
+
   const [primaryOutfit, ...enrichedAlternatives] = await Promise.all([
     enrichOutfitWithShopping(
       personalizedResult.outfits[0],
       intent.occasion,
       personalizedResult.profile,
-      requestedMissingContext
+      requestedMissingContext,
+      primaryWeatherAnalysis
     ),
     ...personalizedResult.outfits
       .slice(1, 3)
@@ -2051,6 +3482,8 @@ export const handleStylingAssistantRequest = async ({
   return {
     mode: 'structured-rule-assistant',
     engineMode: personalizedResult.engineMode,
+    weather: liveWeather?.ok ? liveWeather : null,
+    weatherGuidance: primaryWeatherAnalysis,
     intent,
     clarificationRequired: false,
     clarificationOptions: [],

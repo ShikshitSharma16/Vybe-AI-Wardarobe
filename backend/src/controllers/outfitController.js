@@ -18,6 +18,11 @@ import {
 import { enrichMissingItemsWithShoppingGuidance } from '../services/shoppingService.js';
 import { evaluateOutfitStyling } from '../services/outfitFeedbackService.js';
 import { parseStrictBooleanFlag } from '../services/visionStylingService.js';
+import { fetchWeatherContext } from '../services/weatherService.js';
+import {
+  analyzeWeatherWardrobeNeeds,
+  mergeWeatherMissingItems,
+} from '../services/weatherStylingService.js';
 
 export const recommendOutfits = async (req, res) => {
   try {
@@ -31,13 +36,38 @@ export const recommendOutfits = async (req, res) => {
     const garments = await Garment.find(buildUserFilter(req.userId)).lean();
     const profile = await getOrCreateUserProfile(req.userId);
 
+    const hasCoords =
+      req.query.lat !== undefined &&
+      req.query.lon !== undefined &&
+      req.query.lat !== '' &&
+      req.query.lon !== '';
+    const rawLocation =
+      typeof req.query.location === 'string' ? req.query.location.trim() : '';
+    const effectiveLocation = rawLocation || String(profile?.defaultLocation || '').trim();
+    const shouldFetchWeather =
+      req.query.weather !== '0' && Boolean(hasCoords || effectiveLocation);
+    const liveWeather = shouldFetchWeather
+      ? await fetchWeatherContext({
+          latitude: req.query.lat,
+          longitude: req.query.lon,
+          locationName: effectiveLocation || null,
+          targetDay: req.query.targetDay === 'tomorrow' ? 'tomorrow' : 'today',
+          departureHour: req.query.departureHour ?? null,
+          timeOfDay: req.query.timeOfDay ?? null,
+        })
+      : null;
+
     const isAutoOccasion =
       !rawOccasion || rawOccasion.toLowerCase() === 'auto';
     const occasion = isAutoOccasion
       ? resolvePreferredDefaultOccasion({
           garments,
           profile,
-          seasonHint,
+          seasonHint:
+            seasonHint ||
+            (liveWeather?.ok && liveWeather.inferredSeason !== 'All-Season'
+              ? liveWeather.inferredSeason
+              : null),
         })
       : rawOccasion;
 
@@ -45,6 +75,7 @@ export const recommendOutfits = async (req, res) => {
       occasion,
       colorHint,
       seasonHint,
+      weatherContext: liveWeather?.ok ? liveWeather : null,
       limit: Math.max(limit * 3, 12),
     });
 
@@ -69,22 +100,37 @@ export const recommendOutfits = async (req, res) => {
 
     const topOutfits = personalizedResult.outfits.slice(0, limit);
     const enrichedOutfits = await Promise.all(
-      topOutfits.map(async (outfit) => ({
-        ...outfit,
-        missingItems: await enrichMissingItemsWithShoppingGuidance(
-          outfit.missingItems,
-          {
-            occasion: outfit.occasion,
-            budgetPreference: personalizedResult.profile.budgetPreference,
-            overallBudgetInr: personalizedResult.profile.overallBudgetInr ?? null,
-            categoryBudgetsInr:
-              personalizedResult.profile.categoryBudgetsInr ?? null,
-            pairedColors: (outfit.items || [])
-              .map((i) => i?.garment?.color)
-              .filter(Boolean),
-          }
-        ),
-      }))
+      topOutfits.map(async (outfit) => {
+        const weatherGuidance = liveWeather?.ok
+          ? analyzeWeatherWardrobeNeeds({
+              garments,
+              outfit,
+              weatherContext: liveWeather,
+            })
+          : null;
+        const missingWithWeather = weatherGuidance
+          ? mergeWeatherMissingItems(outfit.missingItems || [], weatherGuidance)
+          : outfit.missingItems;
+
+        return {
+          ...outfit,
+          ...(weatherGuidance ? { weatherGuidance } : {}),
+          missingItems: await enrichMissingItemsWithShoppingGuidance(
+            missingWithWeather,
+            {
+              occasion: outfit.occasion,
+              budgetPreference: personalizedResult.profile.budgetPreference,
+              overallBudgetInr:
+                personalizedResult.profile.overallBudgetInr ?? null,
+              categoryBudgetsInr:
+                personalizedResult.profile.categoryBudgetsInr ?? null,
+              pairedColors: (outfit.items || [])
+                .map((i) => i?.garment?.color)
+                .filter(Boolean),
+            }
+          ),
+        };
+      })
     );
 
     res.json({
@@ -95,6 +141,11 @@ export const recommendOutfits = async (req, res) => {
       allCandidatesRejectedFallback: Boolean(
         personalizedResult.allCandidatesRejectedFallback
       ),
+      weather: liveWeather?.ok ? liveWeather : null,
+      weatherFallback:
+        liveWeather && !liveWeather.ok
+          ? { code: liveWeather.code, message: liveWeather.message }
+          : null,
       count: enrichedOutfits.length,
       outfits: enrichedOutfits,
     });

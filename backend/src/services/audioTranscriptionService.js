@@ -7,7 +7,10 @@ import {
 
 export const DEFAULT_AUDIO_PROVIDER = 'gemini';
 export const DEFAULT_AUDIO_MODEL = 'gemini-3.5-flash-lite';
-export const DEFAULT_AUDIO_TIMEOUT_MS = 15000;
+export const DEFAULT_AUDIO_TIMEOUT_MS = 25000;
+export const MAX_TRANSIENT_PROVIDER_RETRIES = 1;
+export const RETRY_BASE_DELAY_MS = 1000;
+export const RETRY_MAX_JITTER_MS = 250;
 export const MAX_TRANSCRIPT_CHARS = 1000;
 export const MAX_PROVIDER_ERROR_MESSAGE_CHARS = 180;
 export const MAX_PROVIDER_STATUS_CHARS = 64;
@@ -27,6 +30,38 @@ export const getConfiguredAudioTimeoutMs = () => {
   return DEFAULT_AUDIO_TIMEOUT_MS;
 };
 
+export const isTransientProviderHttpStatus = (status) =>
+  status === 503 || status === 502 || status === 504 || status === 500;
+
+export const computeTransientRetryDelayMs = (randomFn = Math.random) =>
+  RETRY_BASE_DELAY_MS + Math.floor(Math.max(0, Math.min(0.9999, randomFn())) * RETRY_MAX_JITTER_MS);
+
+const waitWithAbortSignal = (delayMs, signal) =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const abortErr = new Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      reject(abortErr);
+      return;
+    }
+
+    let timerId = null;
+    const onAbort = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      const abortErr = new Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      reject(abortErr);
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+    timerId = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, Math.max(0, delayMs));
+  });
+
 export const setAudioTranscriptionClientForTests = (client) => {
   testAudioClient = client || null;
 };
@@ -42,7 +77,9 @@ export const resetAudioRateLimitsForTests = () => {
 const AUDIO_TRANSCRIPTION_SYSTEM_INSTRUCTION =
   'You are a strict speech-to-text transcription engine for a wardrobe styling assistant. ' +
   'Transcribe the spoken user audio verbatim into plain text without adding commentary, styling advice, prefixes, or speaker labels. ' +
-  'If the recording contains no intelligible speech, set transcript to an empty string. Return valid JSON matching the schema.';
+  'Do not guess, invent, or hallucinate example phrases when speech is absent or unintelligible. ' +
+  'If the recording contains only silence, background noise, or no intelligible speech, always set transcript to an empty string. ' +
+  'Return valid JSON matching the schema.';
 
 const AUDIO_TRANSCRIPTION_RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -204,6 +241,7 @@ export const transcribeAudioClip = async ({
   audioBuffer,
   mimeType,
   clientOverride = null,
+  signal = null,
 }) => {
   const authenticatedUserId = typeof userId === 'string' ? userId.trim() : '';
   if (!authenticatedUserId) {
@@ -275,18 +313,71 @@ export const transcribeAudioClip = async ({
   };
 
   const controller = new AbortController();
+  const startedAtMs = Date.now();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const mapUpstreamFailure = ({ statusCode, providerDiagnostics }) => {
+    if (statusCode === 429) {
+      return buildControlledAudioFailure({
+        statusCode: 429,
+        code: 'TRANSCRIPTION_UPSTREAM_RATE_LIMIT',
+        reason:
+          'Voice transcription quota is temporarily busy. Please try again in a moment.',
+        upstreamStatus: 429,
+        providerDiagnostics,
+      });
+    }
+
+    if (
+      statusCode === 503 ||
+      providerDiagnostics?.providerStatus === 'UNAVAILABLE'
+    ) {
+      return buildControlledAudioFailure({
+        statusCode: 503,
+        code: 'TRANSCRIPTION_PROVIDER_UNAVAILABLE',
+        reason: 'Voice service is busy right now. Please try again in a moment.',
+        upstreamStatus: statusCode,
+        providerDiagnostics,
+      });
+    }
+
+    return buildControlledAudioFailure({
+      statusCode: 502,
+      code: 'TRANSCRIPTION_PROVIDER_HTTP_ERROR',
+      reason:
+        'Voice transcription service returned an upstream error. Please try again or type your prompt.',
+      upstreamStatus: statusCode,
+      providerDiagnostics,
+    });
+  };
 
   try {
     let responseJson = null;
 
-    if (activeClient && typeof activeClient.generateContent === 'function') {
-      responseJson = await activeClient.generateContent(requestBody, {
-        endpoint,
-        model,
-        signal: controller.signal,
-      });
-    } else {
+    for (let attempt = 0; attempt <= MAX_TRANSIENT_PROVIDER_RETRIES; attempt += 1) {
+      if (controller.signal.aborted) {
+        const abortErr = new Error('The operation was aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+
+      if (activeClient && typeof activeClient.generateContent === 'function') {
+        responseJson = await activeClient.generateContent(requestBody, {
+          endpoint,
+          model,
+          signal: controller.signal,
+        });
+        break;
+      }
+
       const fetchFn =
         typeof activeClient === 'function'
           ? activeClient
@@ -307,28 +398,27 @@ export const transcribeAudioClip = async ({
           response,
           apiKey
         );
-        if (response.status === 429) {
-          return buildControlledAudioFailure({
-            statusCode: 429,
-            code: 'TRANSCRIPTION_UPSTREAM_RATE_LIMIT',
-            reason:
-              'Voice transcription quota is temporarily busy. Please try again in a moment.',
-            upstreamStatus: 429,
-            providerDiagnostics,
-          });
+        const canRetry =
+          attempt < MAX_TRANSIENT_PROVIDER_RETRIES &&
+          isTransientProviderHttpStatus(response.status);
+
+        if (canRetry) {
+          const retryDelayMs = computeTransientRetryDelayMs();
+          const remainingMs = timeoutMs - (Date.now() - startedAtMs);
+          if (remainingMs > retryDelayMs + 250) {
+            await waitWithAbortSignal(retryDelayMs, controller.signal);
+            continue;
+          }
         }
 
-        return buildControlledAudioFailure({
-          statusCode: 502,
-          code: 'TRANSCRIPTION_PROVIDER_HTTP_ERROR',
-          reason:
-            'Voice transcription service returned an upstream error. Please try again or type your prompt.',
-          upstreamStatus: response.status,
+        return mapUpstreamFailure({
+          statusCode: response.status,
           providerDiagnostics,
         });
       }
 
       responseJson = await response.json();
+      break;
     }
 
     const rawText = extractGeminiTextFromResponse(responseJson);
@@ -399,5 +489,8 @@ export const transcribeAudioClip = async ({
     });
   } finally {
     clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 };

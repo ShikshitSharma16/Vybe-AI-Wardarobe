@@ -336,10 +336,34 @@ export const formatProductRatingSummary = (
 export const createInitialShoppingViewState = (
   missing: MissingLookItem
 ): ShoppingItemViewState => {
-  const cat = missing.catalogIntegration;
+  const cat = missing.catalogIntegration as
+    | (CatalogIntegrationResult & { autoFetched?: boolean })
+    | undefined;
   const fallbackBudget = cat?.effectiveBudget || missing.effectiveBudget || null;
   const fallbackBudgetLabel =
     fallbackBudget?.label || cat?.budgetTier || missing.budgetLabel || null;
+
+  if (cat?.autoFetched === true && cat?.integrationStatus === 'configured') {
+    return mapShoppingResponseToViewState(
+      {
+        success: true,
+        slot: missing.slot,
+        label: missing.label,
+        occasion: cat.occasion || 'Casual',
+        budgetLabel: fallbackBudgetLabel || '',
+        effectiveBudget: fallbackBudget || {
+          label: fallbackBudgetLabel || 'Flexible budget',
+          tier: missing.budgetTier || 'flexible',
+          source: 'tier',
+          minInr: null,
+          maxInr: null,
+        },
+        buyingTip: missing.buyingTip || '',
+        catalogIntegration: cat,
+      },
+      missing
+    );
+  }
 
   return {
     status: 'idle',

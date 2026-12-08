@@ -35,6 +35,7 @@ export const updateProfile = async (req, res) => {
       'favoriteCategories',
       'preferredOccasions',
       'preferredSeason',
+      'defaultLocation',
       'budgetPreference',
       'personalizationEnabled',
     ];

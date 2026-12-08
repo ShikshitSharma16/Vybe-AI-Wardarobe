@@ -12,8 +12,15 @@ import {
 import {
   AUDIO_RATE_LIMIT,
   DEFAULT_AUDIO_MODEL,
+  DEFAULT_AUDIO_TIMEOUT_MS,
   MAX_PROVIDER_ERROR_MESSAGE_CHARS,
+  MAX_TRANSIENT_PROVIDER_RETRIES,
+  RETRY_BASE_DELAY_MS,
+  RETRY_MAX_JITTER_MS,
+  computeTransientRetryDelayMs,
   getConfiguredAudioModel,
+  getConfiguredAudioTimeoutMs,
+  isTransientProviderHttpStatus,
   resetAudioRateLimitsForTests,
   resetAudioTranscriptionClientForTests,
   setAudioTranscriptionClientForTests,
@@ -535,15 +542,25 @@ test('8. Malformed, empty, or unexpected provider error bodies never throw secon
         mimeType: 'audio/mp4',
       });
 
+      const expectedStatus = badResponse.status === 503 ? 503 : 502;
+      const expectedCode =
+        badResponse.status === 503
+          ? 'TRANSCRIPTION_PROVIDER_UNAVAILABLE'
+          : 'TRANSCRIPTION_PROVIDER_HTTP_ERROR';
       assert.equal(result.ok, false);
-      assert.equal(result.statusCode, 502);
-      assert.equal(result.code, 'TRANSCRIPTION_PROVIDER_HTTP_ERROR');
+      assert.equal(result.statusCode, expectedStatus);
+      assert.equal(result.code, expectedCode);
     }
 
     assert.equal(loggedRecords.length, malformedResponses.length);
-    for (const [prefix, meta] of loggedRecords) {
+    for (const [idx, [prefix, meta]] of loggedRecords.entries()) {
       assert.equal(prefix, '[vybe:voice]');
-      assert.equal(meta.code, 'TRANSCRIPTION_PROVIDER_HTTP_ERROR');
+      assert.equal(
+        meta.code,
+        malformedResponses[idx].status === 503
+          ? 'TRANSCRIPTION_PROVIDER_UNAVAILABLE'
+          : 'TRANSCRIPTION_PROVIDER_HTTP_ERROR'
+      );
       assert.equal(meta.providerMessage, undefined);
       assert.equal(meta.providerStatus, undefined);
       assert.equal(meta.providerCode, undefined);
@@ -608,6 +625,239 @@ test('9. Audio model defaults to gemini-3.5-flash-lite when unset and honors exp
     else process.env.GEMINI_API_KEY = prevKey;
     if (prevModel === undefined) delete process.env.GEMINI_AUDIO_MODEL;
     else process.env.GEMINI_AUDIO_MODEL = prevModel;
+    resetAudioTranscriptionClientForTests();
+    resetAudioRateLimitsForTests();
+  }
+});
+
+test('10. Slow/stalled provider triggers AbortController 504 TRANSCRIPTION_TIMEOUT, defaults to 25000ms, and tightens anti-hallucination prompt', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevTimeout = process.env.AUDIO_TIMEOUT_MS;
+  process.env.GEMINI_API_KEY = 'secret-test-timeout-check';
+  resetAudioRateLimitsForTests();
+  resetAudioTranscriptionClientForTests();
+
+  let sawAbortedSignal = false;
+  let capturedSystemPrompt = '';
+
+  try {
+    delete process.env.AUDIO_TIMEOUT_MS;
+    assert.equal(DEFAULT_AUDIO_TIMEOUT_MS, 25000);
+    assert.equal(getConfiguredAudioTimeoutMs(), 25000);
+
+    // Explicitly set AUDIO_TIMEOUT_MS=1000 (minimum clamped bound) and simulate hung fetch
+    process.env.AUDIO_TIMEOUT_MS = '1000';
+    assert.equal(getConfiguredAudioTimeoutMs(), 1000);
+
+    setAudioTranscriptionClientForTests((_url, init) => {
+      const parsed = JSON.parse(init.body);
+      capturedSystemPrompt = parsed.system_instruction?.parts?.[0]?.text || '';
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          sawAbortedSignal = true;
+          const abortErr = new Error('The operation was aborted');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        });
+      });
+    });
+
+    const timeoutResult = await transcribeAudioClip({
+      userId: 'voice-timeout-real-timer',
+      audioBuffer: FAKE_M4A_BYTES,
+      mimeType: 'audio/mp4',
+    });
+
+    assert.equal(sawAbortedSignal, true);
+    assert.equal(timeoutResult.ok, false);
+    assert.equal(timeoutResult.statusCode, 504);
+    assert.equal(timeoutResult.code, 'TRANSCRIPTION_TIMEOUT');
+    assert.match(capturedSystemPrompt, /do not guess, invent, or hallucinate/i);
+
+    // Subsequent valid speech transcription succeeds cleanly after timeout recovery
+    process.env.AUDIO_TIMEOUT_MS = '25000';
+    setAudioTranscriptionClientForTests(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => wrapGeminiTranscriptResponse('Find a casual linen shirt for summer'),
+    }));
+
+    const recoveryResult = await transcribeAudioClip({
+      userId: 'voice-timeout-real-timer',
+      audioBuffer: FAKE_M4A_BYTES,
+      mimeType: 'audio/mp4',
+    });
+    assert.equal(recoveryResult.ok, true);
+    assert.equal(recoveryResult.transcript, 'Find a casual linen shirt for summer');
+  } finally {
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+    if (prevTimeout === undefined) delete process.env.AUDIO_TIMEOUT_MS;
+    else process.env.AUDIO_TIMEOUT_MS = prevTimeout;
+    resetAudioTranscriptionClientForTests();
+    resetAudioRateLimitsForTests();
+  }
+});
+
+test('11. Bounded transient 503 retry succeeds once, returns 503 unavailable on double 503, skips permanent errors, and cancels cleanly during retry delay', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevTimeout = process.env.AUDIO_TIMEOUT_MS;
+  process.env.GEMINI_API_KEY = 'secret-test-retry-check';
+  delete process.env.AUDIO_TIMEOUT_MS;
+  resetAudioRateLimitsForTests();
+  resetAudioTranscriptionClientForTests();
+
+  try {
+    assert.equal(MAX_TRANSIENT_PROVIDER_RETRIES, 1);
+    assert.equal(RETRY_BASE_DELAY_MS, 1000);
+    assert.equal(isTransientProviderHttpStatus(503), true);
+    assert.equal(isTransientProviderHttpStatus(404), false);
+    assert.equal(isTransientProviderHttpStatus(400), false);
+    assert.equal(isTransientProviderHttpStatus(401), false);
+    assert.equal(isTransientProviderHttpStatus(429), false);
+
+    const lowDelay = computeTransientRetryDelayMs(() => 0);
+    const highDelay = computeTransientRetryDelayMs(() => 0.99);
+    assert.equal(lowDelay, RETRY_BASE_DELAY_MS);
+    assert.ok(highDelay >= RETRY_BASE_DELAY_MS && highDelay < RETRY_BASE_DELAY_MS + RETRY_MAX_JITTER_MS);
+
+    // 1. First 503 followed by successful 200 retry after ~1s + jitter
+    let attemptCount = 0;
+    const timestamps = [];
+    setAudioTranscriptionClientForTests(async () => {
+      attemptCount += 1;
+      timestamps.push(Date.now());
+      if (attemptCount === 1) {
+        return {
+          ok: false,
+          status: 503,
+          json: async () => ({
+            error: {
+              code: 503,
+              status: 'UNAVAILABLE',
+              message: 'This model is currently experiencing high demand.',
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => wrapGeminiTranscriptResponse('Show me smart office looks'),
+      };
+    });
+
+    const recovered = await transcribeAudioClip({
+      userId: 'voice-retry-success',
+      audioBuffer: FAKE_M4A_BYTES,
+      mimeType: 'audio/mp4',
+    });
+    assert.equal(attemptCount, 2);
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.transcript, 'Show me smart office looks');
+    assert.ok(timestamps[1] - timestamps[0] >= 900);
+
+    // 2. Two consecutive 503 UNAVAILABLE responses stop at 1 retry and return distinct 503 error
+    let double503Attempts = 0;
+    setAudioTranscriptionClientForTests(async () => {
+      double503Attempts += 1;
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({
+          error: {
+            code: 503,
+            status: 'UNAVAILABLE',
+            message: 'Model experiencing high demand.',
+          },
+        }),
+      };
+    });
+
+    const failedUnavailable = await transcribeAudioClip({
+      userId: 'voice-double-503',
+      audioBuffer: FAKE_M4A_BYTES,
+      mimeType: 'audio/mp4',
+    });
+    assert.equal(double503Attempts, 2);
+    assert.equal(failedUnavailable.ok, false);
+    assert.equal(failedUnavailable.statusCode, 503);
+    assert.equal(failedUnavailable.code, 'TRANSCRIPTION_PROVIDER_UNAVAILABLE');
+    assert.equal(
+      failedUnavailable.reason,
+      'Voice service is busy right now. Please try again in a moment.'
+    );
+
+    // 3. Permanent errors (400, 401, 404, 429) never retry
+    for (const permanentStatus of [400, 401, 404, 429]) {
+      let permCalls = 0;
+      setAudioTranscriptionClientForTests(async () => {
+        permCalls += 1;
+        return { ok: false, status: permanentStatus, json: async () => ({}) };
+      });
+      const permRes = await transcribeAudioClip({
+        userId: `voice-perm-${permanentStatus}`,
+        audioBuffer: FAKE_M4A_BYTES,
+        mimeType: 'audio/mp4',
+      });
+      assert.equal(permRes.ok, false);
+      assert.equal(permCalls, 1, `Expected zero retries for HTTP ${permanentStatus}`);
+    }
+
+    // 4. Overall deadline & caller signal cancellation abort cleanly during retry delay
+    process.env.AUDIO_TIMEOUT_MS = '1200';
+    let abortRetryCalls = 0;
+    setAudioTranscriptionClientForTests(async () => {
+      abortRetryCalls += 1;
+      // Delay initial 503 response slightly (400ms) so remaining budget (<1s retry) skips doomed retry
+      await new Promise((r) => setTimeout(r, 400));
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({ error: { code: 503, status: 'UNAVAILABLE' } }),
+      };
+    });
+    const deadlineRes = await transcribeAudioClip({
+      userId: 'voice-retry-deadline',
+      audioBuffer: FAKE_M4A_BYTES,
+      mimeType: 'audio/mp4',
+    });
+    assert.equal(abortRetryCalls, 1);
+    assert.equal(deadlineRes.ok, false);
+    assert.equal(deadlineRes.statusCode, 503);
+    assert.equal(deadlineRes.code, 'TRANSCRIPTION_PROVIDER_UNAVAILABLE');
+
+    // Verify caller AbortSignal mid-wait cancels retry delay immediately without launching 2nd attempt
+    delete process.env.AUDIO_TIMEOUT_MS;
+    const cancelController = new AbortController();
+    let midWaitCalls = 0;
+    setAudioTranscriptionClientForTests(async () => {
+      midWaitCalls += 1;
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({ error: { code: 503, status: 'UNAVAILABLE' } }),
+      };
+    });
+    const cancelTimer = setTimeout(() => cancelController.abort(), 150);
+    const tCancelStart = Date.now();
+    const abortedMidWait = await transcribeAudioClip({
+      userId: 'voice-retry-midwait-abort',
+      audioBuffer: FAKE_M4A_BYTES,
+      mimeType: 'audio/mp4',
+      signal: cancelController.signal,
+    });
+    clearTimeout(cancelTimer);
+    assert.equal(midWaitCalls, 1);
+    assert.ok(Date.now() - tCancelStart < 600);
+    assert.equal(abortedMidWait.ok, false);
+    assert.equal(abortedMidWait.statusCode, 504);
+    assert.equal(abortedMidWait.code, 'TRANSCRIPTION_TIMEOUT');
+  } finally {
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+    if (prevTimeout === undefined) delete process.env.AUDIO_TIMEOUT_MS;
+    else process.env.AUDIO_TIMEOUT_MS = prevTimeout;
     resetAudioTranscriptionClientForTests();
     resetAudioRateLimitsForTests();
   }
