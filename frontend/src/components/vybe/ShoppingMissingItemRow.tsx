@@ -45,6 +45,7 @@ export type ShoppingProductLookupFn = (
 type ShoppingMissingItemRowProps = {
   missing: MissingLookItem;
   occasion?: string;
+  outfitKey?: string;
   outfitItems?: readonly OutfitItemSlot[];
   showDivider?: boolean;
   onLookupProducts?: ShoppingProductLookupFn;
@@ -53,6 +54,7 @@ type ShoppingMissingItemRowProps = {
 export function ShoppingMissingItemRow({
   missing,
   occasion,
+  outfitKey,
   outfitItems,
   showDivider = false,
   onLookupProducts = vybeApi.searchShoppingProducts,
@@ -68,7 +70,7 @@ export function ShoppingMissingItemRow({
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const activeAbortRef = useRef<AbortController | null>(null);
-  const missingIdentityKey = `${missing.slot}::${missing.label}::${
+  const missingIdentityKey = `${outfitKey || 'outfit'}::${occasion || 'Casual'}::${missing.slot}::${missing.label}::${missing.searchQuery || ''}::${
     (missing.catalogIntegration as { autoFetched?: boolean } | undefined)
       ?.autoFetched
       ? 'auto'
@@ -301,11 +303,10 @@ export function ShoppingMissingItemRow({
   };
 
   const isLoading = viewState.status === 'loading';
-  const usePrimaryCtaStyle =
-    viewState.status === 'idle' ||
-    (isLoading &&
-      viewState.products.length === 0 &&
-      viewState.aboveBudgetAlternatives.length === 0);
+  const hasLoadedProducts =
+    viewState.products.length > 0 ||
+    viewState.aboveBudgetAlternatives.length > 0;
+  const usePrimaryCtaStyle = !hasLoadedProducts;
   const showResultsHeaderDisclaimer =
     viewState.status === 'configured_within_budget' ||
     viewState.status === 'configured_above_budget';
@@ -317,6 +318,22 @@ export function ShoppingMissingItemRow({
         ? styles.noticeWarning
         : styles.noticeNeutral;
 
+  const isEssentialMissing =
+    missing.requirementType === 'essential' ||
+    missing.requirementType === 'weather_required' ||
+    missing.importance === 'essential' ||
+    missing.priority === 'high';
+  const requirementLabel =
+    missing.requirementType === 'weather_required' ||
+    (missing.weatherGap && isEssentialMissing)
+      ? 'WEATHER NEED'
+      : missing.requirementType === 'essential' ||
+          (!missing.weatherGap && isEssentialMissing)
+        ? 'ESSENTIAL MISSING'
+        : missing.requirementType === 'optional_weather' || missing.weatherGap
+          ? 'OPTIONAL WEATHER'
+          : 'STYLING ADDITION';
+
   return (
     <View style={[styles.missingRow, showDivider && styles.missingRowDivider]}>
       <View style={styles.missingHeader}>
@@ -326,6 +343,28 @@ export function ShoppingMissingItemRow({
             <Text style={styles.budgetText}>{viewState.budgetLabel}</Text>
           </View>
         ) : null}
+      </View>
+
+      <View style={styles.requirementTagRow}>
+        <View
+          style={[
+            styles.requirementTagPill,
+            isEssentialMissing
+              ? styles.requirementTagEssential
+              : styles.requirementTagOptional,
+          ]}
+        >
+          <Text
+            style={[
+              styles.requirementTagText,
+              isEssentialMissing
+                ? styles.requirementTagEssentialText
+                : styles.requirementTagOptionalText,
+            ]}
+          >
+            {requirementLabel}
+          </Text>
+        </View>
       </View>
 
       <Text style={styles.missingReason}>{missing.reason}</Text>
@@ -391,9 +430,9 @@ export function ShoppingMissingItemRow({
                     : styles.refreshProductsBtnText
                 }
               >
-                {viewState.status === 'idle'
-                  ? 'Find Products'
-                  : 'Refresh Product Search'}
+                {hasLoadedProducts
+                  ? 'Refresh Product Search'
+                  : 'Tap to Find Products'}
               </Text>
             </View>
           )}
@@ -556,6 +595,35 @@ const styles = StyleSheet.create({
     color: VybeColors.slateInk,
     marginTop: 4,
   },
+  requirementTagRow: {
+    flexDirection: 'row',
+    marginTop: 4,
+  },
+  requirementTagPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: VybeRadii.xs,
+    borderWidth: 1,
+  },
+  requirementTagEssential: {
+    backgroundColor: VybeColors.sageMist,
+    borderColor: VybeColors.sageBorder,
+  },
+  requirementTagOptional: {
+    backgroundColor: VybeColors.linen,
+    borderColor: VybeColors.hairline,
+  },
+  requirementTagText: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 8.5,
+    letterSpacing: 0.6,
+  },
+  requirementTagEssentialText: {
+    color: VybeColors.atelierOlive,
+  },
+  requirementTagOptionalText: {
+    color: VybeColors.slateInk,
+  },
   buyingTip: {
     ...VybeTypeScale.caption,
     lineHeight: 17,
@@ -564,9 +632,11 @@ const styles = StyleSheet.create({
   },
   lookupActionBar: {
     marginTop: VybeSpacing.sm,
+    width: '100%',
   },
   findProductsBtn: {
-    minHeight: 40,
+    minHeight: 42,
+    width: '100%',
     backgroundColor: VybeColors.obsidian,
     borderRadius: VybeRadii.pill,
     justifyContent: 'center',

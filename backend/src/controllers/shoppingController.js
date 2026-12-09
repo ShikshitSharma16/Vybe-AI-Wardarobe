@@ -96,6 +96,35 @@ const validateAndSanitizeShoppingInput = (body) => {
     }
   }
 
+  let searchQuery = null;
+  if (body.searchQuery !== undefined && body.searchQuery !== null) {
+    if (typeof body.searchQuery !== 'string') {
+      return {
+        ok: false,
+        message: 'searchQuery must be a plain-text search query.',
+      };
+    }
+    const trimmedSearchQuery = body.searchQuery.replace(/\s+/g, ' ').trim();
+    if (trimmedSearchQuery.length > MAX_LABEL_LENGTH) {
+      return {
+        ok: false,
+        message: `searchQuery must be ${MAX_LABEL_LENGTH} characters or fewer.`,
+      };
+    }
+    if (trimmedSearchQuery.length > 0) {
+      if (
+        QUERY_INJECTION_PATTERN.test(trimmedSearchQuery) ||
+        !ALLOWED_LABEL_PATTERN.test(trimmedSearchQuery)
+      ) {
+        return {
+          ok: false,
+          message: 'searchQuery contains unsupported characters or search operators.',
+        };
+      }
+      searchQuery = trimmedSearchQuery;
+    }
+  }
+
   let pairedColors = [];
   if (body.pairedColors !== undefined && body.pairedColors !== null) {
     if (!Array.isArray(body.pairedColors)) {
@@ -139,6 +168,7 @@ const validateAndSanitizeShoppingInput = (body) => {
     value: {
       slot: rawSlot,
       label,
+      searchQuery,
       occasion,
       pairedColors,
     },
@@ -181,7 +211,7 @@ export const searchMissingItemProducts = async (req, res) => {
       });
     }
 
-    const { slot, label, occasion, pairedColors } = validation.value;
+    const { slot, label, searchQuery, occasion, pairedColors } = validation.value;
 
     // Never trust client-supplied userId or client budget overrides
     const loadProfileFn = loadProfileOverride || getOrCreateUserProfile;
@@ -238,6 +268,7 @@ export const searchMissingItemProducts = async (req, res) => {
     const catalogIntegration = await fetchApprovedCatalogProducts({
       slot,
       label,
+      searchQuery,
       occasion,
       pairedColors,
       budgetPreference,

@@ -9,6 +9,14 @@ import { buildUserFilter } from '../middleware/userContext.js';
 import { isLlmConfigured } from '../services/llmStylingService.js';
 import { transcribeAudioClip } from '../services/audioTranscriptionService.js';
 import { getOrCreateUserProfile } from '../services/personalizationService.js';
+import {
+  enrichMissingItemsWithShoppingGuidance,
+  resolveAuthoritativeOutfitPurchaseState,
+} from '../services/shoppingService.js';
+import {
+  analyzeWeatherWardrobeNeeds,
+  mergeWeatherMissingItems,
+} from '../services/weatherStylingService.js';
 import { fetchWeatherContext } from '../services/weatherService.js';
 import {
   handleConversationalStylingTurn,
@@ -279,32 +287,81 @@ export const getConversation = async (req, res) => {
           .map((i) => i?.garment?.color)
           .filter(Boolean);
         const persistedMissing = savedRec.missingItems || [];
-        const needsProfileForEnrichment = persistedMissing.some(
-          (item) =>
-            !item?.buyingTip ||
-            !item?.catalogIntegration ||
-            !Array.isArray(item?.catalogIntegration?.searchLinks)
-        ) || (conversation.constraints?.requiredCategories || []).length > 0;
+        const needsProfileForEnrichment =
+          persistedMissing.some(
+            (item) =>
+              !item?.buyingTip ||
+              !item?.catalogIntegration ||
+              !Array.isArray(item?.catalogIntegration?.searchLinks)
+          ) ||
+          (conversation.constraints?.requiredCategories || []).length > 0 ||
+          Boolean(conversation.lastWeatherContext?.ok);
         const userProfile = needsProfileForEnrichment
           ? await Promise.resolve(UserProfile.findOne({ userId: req.userId }))
               .then((doc) => (doc && typeof doc.toObject === 'function' ? doc.toObject() : doc))
               .catch(() => null)
           : null;
-        const reconciledMissing = await reconcilePersistedMissingItems({
+        const persistedWeather = conversation.lastWeatherContext?.ok
+          ? conversation.lastWeatherContext
+          : null;
+        const outfitOccasion =
+          savedRec.occasion || conversation.currentOccasion || 'Casual';
+
+        const hydratedBaseOutfit = {
+          combinationKey: savedRec.combinationKey || undefined,
+          title: savedRec.title || `${conversation.currentOccasion} Look`,
+          occasion: outfitOccasion,
+          items: hydratedItems,
+        };
+
+        const weatherGuidance = persistedWeather
+          ? analyzeWeatherWardrobeNeeds({
+              garments: ownedGarments,
+              outfit: hydratedBaseOutfit,
+              weatherContext: persistedWeather,
+            })
+          : null;
+
+        const baseReconciledMissing = await reconcilePersistedMissingItems({
           missingItems: persistedMissing,
           garments: ownedGarments,
           requiredCategories: conversation.constraints?.requiredCategories || [],
-          occasion: savedRec.occasion || conversation.currentOccasion || 'Casual',
+          occasion: outfitOccasion,
           profile: userProfile,
           pairedColors,
         });
 
+        const cleanedForWeather = weatherGuidance
+          ? (baseReconciledMissing || []).filter((item) => !item?.weatherGap)
+          : baseReconciledMissing;
+        const mergedWithWeather = weatherGuidance
+          ? mergeWeatherMissingItems(cleanedForWeather, weatherGuidance)
+          : cleanedForWeather;
+        const finalEnrichedMissing =
+          mergedWithWeather.length !== baseReconciledMissing.length || weatherGuidance
+            ? await enrichMissingItemsWithShoppingGuidance(mergedWithWeather, {
+                occasion: outfitOccasion,
+                budgetPreference: userProfile?.budgetPreference || '2000-5000',
+                overallBudgetInr: userProfile?.overallBudgetInr ?? null,
+                categoryBudgetsInr: userProfile?.categoryBudgetsInr ?? null,
+                pairedColors,
+                catalogFetcher: null,
+              })
+            : baseReconciledMissing;
+
+        const authoritativeState = resolveAuthoritativeOutfitPurchaseState({
+          missingItems: finalEnrichedMissing,
+          weatherGuidance,
+          weatherVerified: Boolean(persistedWeather),
+          occasion: outfitOccasion,
+          pairedColors,
+        });
+
         recommendedOutfit = {
-          combinationKey: savedRec.combinationKey || undefined,
-          title: savedRec.title || `${conversation.currentOccasion} Look`,
-          occasion: savedRec.occasion || conversation.currentOccasion,
-          items: hydratedItems,
-          missingItems: reconciledMissing,
+          ...hydratedBaseOutfit,
+          ...(weatherGuidance ? { weatherGuidance } : {}),
+          missingItems: authoritativeState.authoritativeMissingItems,
+          purchaseStatus: authoritativeState.purchaseStatus,
           explanation:
             conversation.messages?.slice(-1)[0]?.text || '',
           score: typeof savedRec.score === 'number' ? savedRec.score : 80,
@@ -317,6 +374,7 @@ export const getConversation = async (req, res) => {
           conversation,
           profile: userProfile,
           primaryCombinationKey: savedRec.combinationKey || null,
+          weatherContext: persistedWeather,
         });
       }
     }

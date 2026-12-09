@@ -758,8 +758,12 @@ const SPECIFIC_ITEM_FAMILY_RULES = [
     requiredTerms: ['glove', 'gloves', 'mitten', 'mittens'],
   },
   {
-    triggers: ['beanie', 'muffler', 'scarf'],
-    requiredTerms: ['beanie', 'beanies', 'muffler', 'mufflers', 'scarf', 'scarves', 'stole', 'knit cap', 'wool cap'],
+    triggers: ['beanie'],
+    requiredTerms: ['beanie', 'beanies', 'knit cap', 'wool cap', 'winter cap'],
+  },
+  {
+    triggers: ['muffler', 'scarf'],
+    requiredTerms: ['muffler', 'mufflers', 'scarf', 'scarves', 'stole'],
   },
   {
     triggers: ['sunglasses', 'sunglass', 'shades'],
@@ -824,6 +828,15 @@ export const computeProductCategoryRelevance = (
     negativeTerms.some(
       (neg) => !containsTerm(labelLower, neg) && containsTerm(haystack, neg)
     )
+  ) {
+    return 0;
+  }
+
+  // Hard invariant: never substitute sock products for any non-sock request (even unlisted accessories)
+  if (
+    !containsTerm(labelLower, 'sock') &&
+    !containsTerm(labelLower, 'socks') &&
+    (containsTerm(haystack, 'sock') || containsTerm(haystack, 'socks'))
   ) {
     return 0;
   }
@@ -1030,6 +1043,7 @@ const sortCatalogProducts = (items) =>
 export const fetchApprovedCatalogProducts = async ({
   slot,
   label = '',
+  searchQuery = null,
   occasion,
   pairedColors = [],
   budgetPreference = '2000-5000',
@@ -1069,11 +1083,22 @@ export const fetchApprovedCatalogProducts = async ({
   }
 
   try {
-    const primaryQuery = buildNormalizedCatalogSearchQuery({
-      slot,
-      label,
-      occasion,
-    });
+    const cleanExplicitQuery =
+      typeof searchQuery === 'string' &&
+      searchQuery.trim().length > 0 &&
+      computeProductCategoryRelevance(
+        { title: searchQuery.trim() },
+        { slot, label }
+      ) > 0
+        ? searchQuery.trim()
+        : null;
+    const primaryQuery =
+      cleanExplicitQuery ||
+      buildNormalizedCatalogSearchQuery({
+        slot,
+        label,
+        occasion,
+      });
     const fallbackQuery = buildBroaderFallbackSearchQuery({
       slot,
       label,
@@ -1253,6 +1278,214 @@ export const getBuyingGuidanceForSlot = (
   );
 };
 
+export const resolveMissingItemRequirementType = (item = {}) => {
+  if (
+    item.requirementType === 'essential' ||
+    item.requirementType === 'weather_required' ||
+    item.requirementType === 'optional_weather' ||
+    item.requirementType === 'styling_improvement'
+  ) {
+    return item.requirementType;
+  }
+
+  const isWeatherGap = Boolean(item.weatherGap);
+  const isEssential =
+    item.importance === 'essential' || item.priority === 'high';
+
+  if (isWeatherGap) {
+    return isEssential ? 'weather_required' : 'optional_weather';
+  }
+  return isEssential ? 'essential' : 'styling_improvement';
+};
+
+export const computeOutfitPurchaseStatus = ({
+  missingItems = [],
+  weatherGuidance = null,
+  weatherVerified = null,
+} = {}) => {
+  const list = Array.isArray(missingItems) ? missingItems : [];
+  let essentialCount = 0;
+  let weatherRequiredCount = 0;
+  let optionalWeatherCount = 0;
+  let stylingImprovementCount = 0;
+
+  const seenMissingKeys = new Set();
+  for (const item of list) {
+    if (!item || !item.label) continue;
+    const normLabel = String(item.label).trim().toLowerCase();
+    seenMissingKeys.add(normLabel);
+    const reqType = resolveMissingItemRequirementType(item);
+    if (reqType === 'weather_required') weatherRequiredCount += 1;
+    else if (reqType === 'optional_weather') optionalWeatherCount += 1;
+    else if (reqType === 'styling_improvement') stylingImprovementCount += 1;
+    else essentialCount += 1;
+  }
+
+  // Include any unmerged weather gaps so dropped items can never produce a false "covered" state
+  for (const wgEss of weatherGuidance?.missingEssentials || []) {
+    const lbl = String(wgEss?.label || '').trim().toLowerCase();
+    if (lbl && !seenMissingKeys.has(lbl)) {
+      seenMissingKeys.add(lbl);
+      weatherRequiredCount += 1;
+    }
+  }
+  for (const wgOpt of weatherGuidance?.missingOptional || []) {
+    const lbl = String(wgOpt?.label || '').trim().toLowerCase();
+    if (lbl && !seenMissingKeys.has(lbl)) {
+      seenMissingKeys.add(lbl);
+      optionalWeatherCount += 1;
+    }
+  }
+
+  const requiredMissingCount = essentialCount + weatherRequiredCount;
+  const isWeatherVerified =
+    weatherVerified !== null ? Boolean(weatherVerified) : Boolean(weatherGuidance);
+
+  let status = 'covered';
+  let headline = 'NO ADDITIONAL PURCHASE NEEDED';
+  let message =
+    'Your wardrobe already covers the pieces needed for this outfit and current conditions.';
+
+  if (requiredMissingCount > 0) {
+    status = 'required_missing';
+    headline = 'REQUIRED ITEMS UNAVAILABLE';
+    message =
+      'One or more required outfit or weather items are not available in your wardrobe.';
+  } else if (optionalWeatherCount > 0) {
+    status = 'optional_available';
+    headline = 'OPTIONAL WEATHER SUGGESTIONS AVAILABLE';
+    message =
+      'Core pieces are owned, and optional weather-suited additions are unavailable in your wardrobe.';
+  } else if (stylingImprovementCount > 0) {
+    status = 'styling_optional';
+    headline = 'OPTIONAL STYLING ADDITIONS AVAILABLE';
+    message =
+      'Required pieces are covered, with optional styling additions suggested to elevate the look.';
+  } else if (!isWeatherVerified) {
+    status = 'unverified';
+    headline = 'CORE OUTFIT COVERED — WEATHER UNVERIFIED';
+    message =
+      'Your wardrobe covers the core outfit garments. Weather-specific accessories could not be verified without active weather conditions.';
+  }
+
+  return {
+    status,
+    hasRequiredMissing: requiredMissingCount > 0,
+    hasOptionalWeather: optionalWeatherCount > 0,
+    hasStylingAdditions: stylingImprovementCount > 0,
+    weatherVerified: isWeatherVerified,
+    counts: {
+      essential: essentialCount,
+      weatherRequired: weatherRequiredCount,
+      optionalWeather: optionalWeatherCount,
+      stylingImprovement: stylingImprovementCount,
+    },
+    reason: status,
+    headline,
+    message,
+  };
+};
+
+/**
+ * Reconciles normalized missingItems against independent weatherGuidance gaps
+ * so missing essentials or optional items are never dropped or duplicated,
+ * and computes authoritative purchaseStatus without allowing contradictory "covered" claims.
+ */
+export const resolveAuthoritativeOutfitPurchaseState = ({
+  missingItems = [],
+  weatherGuidance = null,
+  weatherVerified = null,
+  occasion = 'Casual',
+  pairedColors = [],
+} = {}) => {
+  const normalizedList = [];
+  const indexByKey = new Map();
+  const indexByLabel = new Map();
+
+  const registerItem = (rawItem, fallbackWeatherMeta = null) => {
+    if (!rawItem || !rawItem.label) return;
+    const labelKey = String(rawItem.label).trim().toLowerCase();
+    const needKey = rawItem.key ? String(rawItem.key).trim().toLowerCase() : null;
+    const mergedItem = {
+      ...rawItem,
+      weatherGap: Boolean(rawItem.weatherGap ?? fallbackWeatherMeta?.weatherGap),
+      importance:
+        rawItem.importance ||
+        fallbackWeatherMeta?.importance ||
+        (rawItem.priority === 'high' ? 'essential' : 'optional'),
+    };
+    mergedItem.requirementType = resolveMissingItemRequirementType(mergedItem);
+    if (!mergedItem.searchQuery) {
+      mergedItem.searchQuery = buildNormalizedCatalogSearchQuery({
+        slot: mergedItem.slot || 'accessory',
+        label: mergedItem.label,
+        occasion,
+        pairedColors,
+      });
+    }
+
+    const existingIdx =
+      (needKey && indexByKey.has(needKey) ? indexByKey.get(needKey) : undefined) ??
+      (indexByLabel.has(labelKey) ? indexByLabel.get(labelKey) : undefined);
+
+    if (existingIdx !== undefined) {
+      const existing = normalizedList[existingIdx];
+      // Preserve higher severity when item exists in both sources
+      const existingReq = resolveMissingItemRequirementType(existing);
+      const nextReq = mergedItem.requirementType;
+      const rank = {
+        essential: 4,
+        weather_required: 3,
+        optional_weather: 2,
+        styling_improvement: 1,
+      };
+      if ((rank[nextReq] || 0) > (rank[existingReq] || 0)) {
+        normalizedList[existingIdx] = {
+          ...existing,
+          ...mergedItem,
+          requirementType: nextReq,
+        };
+      }
+      return;
+    }
+
+    const idx = normalizedList.length;
+    normalizedList.push(mergedItem);
+    indexByLabel.set(labelKey, idx);
+    if (needKey) indexByKey.set(needKey, idx);
+  };
+
+  for (const item of Array.isArray(missingItems) ? missingItems : []) {
+    registerItem(item, null);
+  }
+  for (const wgEss of weatherGuidance?.missingEssentials || []) {
+    registerItem(wgEss, { weatherGap: true, importance: 'essential' });
+  }
+  for (const wgOpt of weatherGuidance?.missingOptional || []) {
+    registerItem(wgOpt, { weatherGap: true, importance: 'optional' });
+  }
+
+  const purchaseStatus = computeOutfitPurchaseStatus({
+    missingItems: normalizedList,
+    weatherGuidance,
+    weatherVerified,
+  });
+
+  const weatherMissingCount =
+    (weatherGuidance?.missingEssentials?.length || 0) +
+    (weatherGuidance?.missingOptional?.length || 0);
+
+  return {
+    authoritativeMissingItems: normalizedList,
+    purchaseStatus,
+    normalizedMissingCount: Array.isArray(missingItems) ? missingItems.length : 0,
+    weatherMissingCount,
+    shouldRenderCta: normalizedList.length > 0,
+    suppressionReason:
+      normalizedList.length > 0 ? null : purchaseStatus.status,
+  };
+};
+
 export const enrichMissingItemsWithShoppingGuidance = async (
   missingItems = [],
   {
@@ -1272,6 +1505,23 @@ export const enrichMissingItemsWithShoppingGuidance = async (
         occasion,
         item.label
       );
+      const weatherGap = Boolean(item.weatherGap);
+      const importance =
+        item.importance ||
+        (item.priority === 'high' ? 'essential' : 'optional');
+      const requirementType = resolveMissingItemRequirementType({
+        ...item,
+        weatherGap,
+        importance,
+      });
+      const searchQuery =
+        item.searchQuery ||
+        buildNormalizedCatalogSearchQuery({
+          slot: item.slot,
+          label: item.label,
+          occasion,
+          pairedColors,
+        });
 
       const catalogResult = await fetchApprovedCatalogProducts({
         slot: item.slot,
@@ -1286,6 +1536,10 @@ export const enrichMissingItemsWithShoppingGuidance = async (
 
       return {
         ...item,
+        weatherGap,
+        importance,
+        requirementType,
+        searchQuery,
         budgetTier: budgetPreference,
         budgetLabel: catalogResult.budgetTier,
         effectiveBudget: catalogResult.effectiveBudget,

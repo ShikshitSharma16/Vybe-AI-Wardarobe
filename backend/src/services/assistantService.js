@@ -15,7 +15,11 @@ import {
   normalizeCombinationKey,
   personalizeOutfitCandidates,
 } from './personalizationService.js';
-import { enrichMissingItemsWithShoppingGuidance } from './shoppingService.js';
+import {
+  computeOutfitPurchaseStatus,
+  enrichMissingItemsWithShoppingGuidance,
+  resolveAuthoritativeOutfitPurchaseState,
+} from './shoppingService.js';
 import { searchSerpApiShoppingProducts } from './catalogProviderService.js';
 import { MAX_CONVERSATION_MESSAGES } from '../models/StylingConversation.js';
 import {
@@ -123,7 +127,7 @@ export const detectWeatherFollowUpQuery = (prompt = '') => {
   }
 
   if (
-    /\b(?:what\s+(?:should|do)\s+i\s+(?:need\s+to\s+)?buy(?:\s+if\s+(?:something|anything)\s+is\s+missing|\s+to\s+complete(?:\s+(?:this|the)\s+(?:outfit|look))?|\s+for\s+(?:this|the|today'?s?|tomorrow'?s?)\s+(?:outfit|weather))?|what\s+(?:should|can)\s+i\s+buy\s+(?:if\s+something\s+is\s+missing|for\s+(?:this|the)\s+(?:outfit|weather))|what\s+do\s+i\s+need\s+to\s+complete\s+(?:this|the)\s+(?:outfit|look)|should\s+i\s+buy\s+anything)\b/i.test(
+    /\b(?:what\s+(?:should|do|can|could)\s+i\s+(?:need\s+to\s+)?buy(?:\s+if\s+(?:something|anything)\s+is\s+missing|\s+to\s+(?:complete|improve|elevate|finish)(?:\s+(?:this|the)\s+(?:outfit|look))?|\s+for\s+(?:this|the|today'?s?|tomorrow'?s?)\s+(?:outfit|weather))?|what\s+(?:products?|items?|pieces?)\s+(?:can|could|should)\s+(?:complete|improve|elevate|upgrade)\s+(?:this|the)\s+(?:outfit|look)|what\s+do\s+i\s+need\s+to\s+complete\s+(?:this|the)\s+(?:outfit|look)|should\s+i\s+buy\s+anything|anything\s+(?:else\s+)?i\s+(?:can|should|need\s+to)\s+buy(?:\s+to\s+(?:complete|improve)\s+(?:this|the)\s+(?:outfit|look)|\s+for\s+(?:this|the)\s+(?:outfit|weather))?)\b/i.test(
       lower
     )
   ) {
@@ -286,36 +290,94 @@ const formatWeatherFollowUpReply = ({
   if (followUp.kind === 'shopping_complete_outfit') {
     const allMissing = outfit?.missingItems || [];
     if (allMissing.length === 0) {
-      return `${weatherPrefix}You already have everything needed for this outfit and weather—nothing essential is missing from your wardrobe.`.trim();
+      const hasVerifiedWeather =
+        Boolean(weatherContext?.ok) &&
+        Boolean(weatherAnalysis) &&
+        (weatherAnalysis.missingEssentials || []).length === 0 &&
+        (weatherAnalysis.missingOptional || []).length === 0;
+      if (hasVerifiedWeather) {
+        return `${weatherPrefix}You already have everything needed for this outfit and weather—nothing essential is missing from your wardrobe, and no additional purchase is currently needed.`.trim();
+      }
+      return 'Core pieces in your outfit are covered in your wardrobe, and weather-related needs could not be verified without active weather conditions.';
     }
-    const essentials = allMissing.filter(
-      (m) => m.importance === 'essential' || m.priority === 'high'
+    const outfitEssentials = allMissing.filter(
+      (m) =>
+        m.requirementType === 'essential' ||
+        (!m.requirementType &&
+          !m.weatherGap &&
+          (m.importance === 'essential' || m.priority === 'high'))
     );
-    const optionals = allMissing.filter(
-      (m) => m.importance !== 'essential' && m.priority !== 'high'
+    const weatherRequired = allMissing.filter(
+      (m) =>
+        m.requirementType === 'weather_required' ||
+        (!m.requirementType &&
+          m.weatherGap &&
+          (m.importance === 'essential' || m.priority === 'high'))
+    );
+    const optionalWeather = allMissing.filter(
+      (m) =>
+        m.requirementType === 'optional_weather' ||
+        (!m.requirementType &&
+          m.weatherGap &&
+          m.importance !== 'essential' &&
+          m.priority !== 'high')
+    );
+    const stylingAdditions = allMissing.filter(
+      (m) =>
+        m.requirementType === 'styling_improvement' ||
+        (!m.requirementType &&
+          !m.weatherGap &&
+          m.importance !== 'essential' &&
+          m.priority !== 'high')
     );
     const parts = [];
-    if (essentials.length > 0) {
+    if (outfitEssentials.length > 0) {
       parts.push(
-        `Required missing essentials: ${essentials
+        `Essential missing items: ${outfitEssentials
           .map((m) => m.label.toLowerCase())
           .join(', ')}.`
       );
     }
-    if (optionals.length > 0) {
+    if (weatherRequired.length > 0) {
       parts.push(
-        `Optional additions: ${optionals
+        `Weather-required essentials: ${weatherRequired
           .map((m) => m.label.toLowerCase())
           .join(', ')}.`
       );
     }
-    return `${weatherPrefix}${parts.join(' ')} Tap "Find Products" on any missing item below to browse matching options.`.trim();
+    if (optionalWeather.length > 0) {
+      parts.push(
+        `Optional weather additions: ${optionalWeather
+          .map((m) => m.label.toLowerCase())
+          .join(', ')}.`
+      );
+    }
+    if (stylingAdditions.length > 0) {
+      parts.push(
+        `Optional styling additions: ${stylingAdditions
+          .map((m) => m.label.toLowerCase())
+          .join(', ')}.`
+      );
+    }
+    const relevantPrefix =
+      weatherRequired.length > 0 || optionalWeather.length > 0
+        ? weatherPrefix
+        : '';
+    return `${relevantPrefix}${parts.join(' ')} Tap "Tap to Find Products" on any item below to browse matching options.`.trim();
   }
 
   if (followUp.kind === 'show_missing_products') {
     const allMissing = outfit?.missingItems || [];
     if (allMissing.length === 0) {
-      return `${weatherPrefix}No missing items were detected for this outfit, so no purchases are needed.`.trim();
+      const hasVerifiedWeather =
+        Boolean(weatherContext?.ok) &&
+        Boolean(weatherAnalysis) &&
+        (weatherAnalysis.missingEssentials || []).length === 0 &&
+        (weatherAnalysis.missingOptional || []).length === 0;
+      if (hasVerifiedWeather) {
+        return `${weatherPrefix}No missing items were detected for this outfit, so no additional purchase is currently needed.`.trim();
+      }
+      return 'Core pieces in your outfit are covered, and weather-related accessories could not be verified without active weather conditions.';
     }
     const summaryRows = allMissing.slice(0, 3).map((item) => {
       const cat = item.catalogIntegration;
@@ -328,6 +390,9 @@ const formatWeatherFollowUpReply = ({
           ? ` (${topProduct.formattedPrice})`
           : '';
         return `${item.label}: ${topProduct.title}${priceNote} on ${topProduct.retailer}`;
+      }
+      if (cat?.integrationStatus === 'configured' && cat?.budgetStatus === 'no_matching_products') {
+        return `${item.label}: no verified matching products available right now (search links ready below)`;
       }
       return `${item.label}: shopping links ready below`;
     });
@@ -371,14 +436,22 @@ const hydrateOutfitFromLatestRecommendation = ({
     }));
   if (matchedItems.length === 0) return null;
 
+  const hydratedWeatherGuidance =
+    previousState?.latestRecommendation?.weatherGuidance || null;
+  const hydratedPurchaseStatus =
+    previousState?.latestRecommendation?.purchaseStatus || null;
+  const rawMissing = Array.isArray(previousState.latestRecommendation.missingItems)
+    ? previousState.latestRecommendation.missingItems
+    : [];
+
   return {
     combinationKey: previousState.latestRecommendation.combinationKey,
     title: previousState.latestRecommendation.title || `${occasion} Look`,
     occasion: previousState.latestRecommendation.occasion || occasion,
     items: matchedItems,
-    missingItems: Array.isArray(previousState.latestRecommendation.missingItems)
-      ? previousState.latestRecommendation.missingItems
-      : [],
+    missingItems: rawMissing,
+    ...(hydratedWeatherGuidance ? { weatherGuidance: hydratedWeatherGuidance } : {}),
+    ...(hydratedPurchaseStatus ? { purchaseStatus: hydratedPurchaseStatus } : {}),
     explanation: `Current ${occasion.toLowerCase()} look (${matchedItems
       .map((i) => i.garment.name)
       .join(', ')}).`,
@@ -1106,12 +1179,24 @@ const REQUIREABLE_CATEGORY_TERMS = [
   'watch',
   'belt',
   'bag',
+  'socks',
+  'sock',
+  'cap',
+  'beanie',
+  'gloves',
+  'glove',
+  'muffler',
+  'scarf',
+  'umbrella',
+  'sunglasses',
 ];
 
 const CATEGORY_SYNONYMS = {
   tee: 't-shirt',
   pants: 'trousers',
   accessory: 'accessories',
+  sock: 'socks',
+  glove: 'gloves',
   'dress shoes': 'formal shoes',
   'track pants': 'trackpants',
   oxford: 'oxfords',
@@ -1132,6 +1217,14 @@ const REQUESTED_SLOT_OVERRIDES = {
   'pocket square': 'accessory',
   accessories: 'accessory',
   accessory: 'accessory',
+  socks: 'accessory',
+  cap: 'accessory',
+  beanie: 'accessory',
+  gloves: 'accessory',
+  muffler: 'accessory',
+  scarf: 'accessory',
+  umbrella: 'accessory',
+  sunglasses: 'accessory',
 };
 
 const REQUESTED_LABEL_OVERRIDES = {
@@ -1991,7 +2084,22 @@ const mergeLlmIntentIntoConversationState = ({
   };
 };
 
-const ACCESSORY_KIND_TERMS = ['tie', 'watch', 'belt', 'bag', 'pocket square'];
+const ACCESSORY_KIND_TERMS = [
+  'socks',
+  'sock',
+  'cap',
+  'beanie',
+  'gloves',
+  'muffler',
+  'scarf',
+  'umbrella',
+  'sunglasses',
+  'tie',
+  'watch',
+  'belt',
+  'bag',
+  'pocket square',
+];
 
 const extractAccessoryKind = (value) => {
   const normalized = normalizeText(value);
@@ -2061,7 +2169,8 @@ export const mergeRequestedMissingItems = ({
         slot,
         label: specificLabel,
         reason,
-        priority: merged[matchIndex].priority || 'recommended',
+        priority: 'high',
+        importance: 'essential',
       };
       explicitIndices.add(matchIndex);
     } else {
@@ -2069,7 +2178,8 @@ export const mergeRequestedMissingItems = ({
         slot,
         label: specificLabel,
         reason,
-        priority: 'recommended',
+        priority: 'high',
+        importance: 'essential',
       });
       explicitIndices.add(merged.length - 1);
     }
@@ -2099,7 +2209,21 @@ const enrichOutfitWithShopping = async (
     : outfit.missingItems || [];
 
   if (weatherAnalysis) {
-    combinedMissing = mergeWeatherMissingItems(combinedMissing, weatherAnalysis);
+    const reqCats = new Set(
+      (requestedMissingContext?.requiredCategories || []).map((c) => normalizeText(c))
+    );
+    const cleanedBase = (combinedMissing || []).filter((item) => {
+      if (item?.weatherGap) return false;
+      const lbl = normalizeText(item?.label || '');
+      if (
+        (lbl.includes('wool socks') || lbl.includes('regular socks')) &&
+        !reqCats.has('socks')
+      ) {
+        return false;
+      }
+      return true;
+    });
+    combinedMissing = mergeWeatherMissingItems(cleanedBase, weatherAnalysis);
   }
 
   const catalogFetcher =
@@ -2121,9 +2245,37 @@ const enrichOutfitWithShopping = async (
       autoFetched: Boolean(catalogFetcher),
     }
   );
+  const reconciled = resolveAuthoritativeOutfitPurchaseState({
+    missingItems: enrichedMissing,
+    weatherGuidance: weatherAnalysis || null,
+    weatherVerified: Boolean(weatherAnalysis),
+    occasion,
+    pairedColors: (outfit.items || [])
+      .map((i) => i?.garment?.color)
+      .filter(Boolean),
+  });
+
+  const finalMissing =
+    reconciled.authoritativeMissingItems.length > enrichedMissing.length
+      ? await enrichMissingItemsWithShoppingGuidance(
+          reconciled.authoritativeMissingItems,
+          {
+            occasion,
+            budgetPreference: profile?.budgetPreference || '2000-5000',
+            overallBudgetInr: profile?.overallBudgetInr ?? null,
+            categoryBudgetsInr: profile?.categoryBudgetsInr ?? null,
+            pairedColors: (outfit.items || [])
+              .map((i) => i?.garment?.color)
+              .filter(Boolean),
+            catalogFetcher,
+          }
+        )
+      : reconciled.authoritativeMissingItems;
+
   return {
     ...outfit,
-    missingItems: enrichedMissing,
+    missingItems: finalMissing,
+    purchaseStatus: reconciled.purchaseStatus,
     ...(weatherAnalysis ? { weatherGuidance: weatherAnalysis } : {}),
   };
 };
@@ -2152,6 +2304,9 @@ export const reconcilePersistedMissingItems = async ({
       item &&
       typeof item.buyingTip === 'string' &&
       item.buyingTip.length > 0 &&
+      typeof item.searchQuery === 'string' &&
+      item.searchQuery.length > 0 &&
+      typeof item.requirementType === 'string' &&
       item.catalogIntegration &&
       Array.isArray(item.catalogIntegration.searchLinks)
   );
@@ -2300,6 +2455,7 @@ export const hydrateConversationAlternatives = async ({
   profile = null,
   recentKeys = new Set(),
   rejectedKeys = null,
+  weatherContext = null,
   limit = 3,
 }) => {
   if (!conversation || !Array.isArray(garments) || garments.length === 0) {
@@ -2310,6 +2466,11 @@ export const hydrateConversationAlternatives = async ({
   const season = conversation.currentSeason || null;
   const activeSeasonHint =
     season && normalizeText(season) !== 'all-season' ? season : null;
+  const activeWeather = weatherContext?.ok
+    ? weatherContext
+    : conversation.lastWeatherContext?.ok
+      ? conversation.lastWeatherContext
+      : null;
   const constraints = conversation.constraints || {};
   const preferredColors = constraints.preferredColors || [];
   const activeColorHint =
@@ -2319,6 +2480,7 @@ export const hydrateConversationAlternatives = async ({
     occasion,
     colorHint: activeColorHint,
     seasonHint: activeSeasonHint,
+    weatherContext: activeWeather,
     limit: 30,
   });
 
@@ -2367,14 +2529,22 @@ export const hydrateConversationAlternatives = async ({
   return Promise.all(
     altSource
       .slice(0, limit)
-      .map((alt) =>
-        enrichOutfitWithShopping(
+      .map((alt) => {
+        const altWeatherAnalysis = activeWeather?.ok
+          ? analyzeWeatherWardrobeNeeds({
+              garments,
+              outfit: alt,
+              weatherContext: activeWeather,
+            })
+          : null;
+        return enrichOutfitWithShopping(
           alt,
           occasion,
           personalizedResult.profile,
-          requestedMissingContext
-        )
-      )
+          requestedMissingContext,
+          altWeatherAnalysis
+        );
+      })
   );
 };
 
@@ -2467,10 +2637,32 @@ export const handleConversationalStylingTurn = async ({
       occasion: resolution.occasion || 'Casual',
     });
 
+    const conversationalWeatherAnalysis =
+      hydratedActiveOutfit && effectiveLiveWeather?.ok
+        ? analyzeWeatherWardrobeNeeds({
+            garments,
+            outfit: hydratedActiveOutfit,
+            weatherContext: effectiveLiveWeather,
+          })
+        : hydratedActiveOutfit?.weatherGuidance || null;
+
+    const syncedActiveOutfit = hydratedActiveOutfit
+      ? await enrichOutfitWithShopping(
+          hydratedActiveOutfit,
+          hydratedActiveOutfit.occasion || resolution.occasion || 'Casual',
+          profile,
+          {
+            garments,
+            requiredCategories: resolution.constraints?.requiredCategories || [],
+          },
+          conversationalWeatherAnalysis
+        )
+      : null;
+
     const finalReply = resolution.stylingAdvice
       ? buildStylingAdviceReply({
           advice: resolution.stylingAdvice,
-          activeOutfit: hydratedActiveOutfit,
+          activeOutfit: syncedActiveOutfit || hydratedActiveOutfit,
           garments,
           liveWeather: effectiveLiveWeather,
           occasion: resolution.occasion,
@@ -2487,6 +2679,7 @@ export const handleConversationalStylingTurn = async ({
           : 'deterministic',
       llmModel: usedLlmIntent ? getConfiguredStylingModel() : null,
       weather: effectiveLiveWeather?.ok ? effectiveLiveWeather : null,
+      ...(conversationalWeatherAnalysis ? { weatherGuidance: conversationalWeatherAnalysis } : {}),
       intent: {
         occasion: resolution.occasion,
         recognizedContext: null,
@@ -2502,14 +2695,23 @@ export const handleConversationalStylingTurn = async ({
       clarificationRequired: false,
       clarificationOptions: [],
       reply: finalReply,
-      recommendedOutfit: hydratedActiveOutfit,
+      recommendedOutfit: syncedActiveOutfit,
       alternatives: [],
       nextState: {
         currentOccasion: resolution.occasion,
         currentSeason: resolution.season,
         constraints: resolution.constraints,
         lastWeatherContext: effectiveLiveWeather || null,
-        latestRecommendation: previousState?.latestRecommendation || null,
+        latestRecommendation: syncedActiveOutfit
+          ? {
+              combinationKey: syncedActiveOutfit.combinationKey,
+              title: syncedActiveOutfit.title,
+              occasion: syncedActiveOutfit.occasion,
+              score: syncedActiveOutfit.score,
+              garmentIds: (syncedActiveOutfit.items || []).map((i) => i.garment._id),
+              missingItems: syncedActiveOutfit.missingItems,
+            }
+          : previousState?.latestRecommendation || null,
       },
       constraintNotices: [],
     };
@@ -2620,7 +2822,7 @@ export const handleConversationalStylingTurn = async ({
     }
 
     const followUpWeather =
-      activeWeatherContext || buildSyntheticWeatherFromIntent('cold', prompt);
+      activeWeatherContext || buildSyntheticWeatherFromIntent(null, prompt);
     const followUpAnalysis = followUpWeather
       ? analyzeWeatherWardrobeNeeds({
           garments,
@@ -2802,14 +3004,23 @@ export const handleConversationalStylingTurn = async ({
     ),
     ...pool
       .slice(1, 4)
-      .map((alt) =>
-        enrichOutfitWithShopping(
+      .map((alt) => {
+        const altWeatherAnalysis =
+          isWeatherTurn && activeWeatherContext?.ok
+            ? analyzeWeatherWardrobeNeeds({
+                garments,
+                outfit: alt,
+                weatherContext: activeWeatherContext,
+              })
+            : null;
+        return enrichOutfitWithShopping(
           alt,
           resolution.occasion,
           personalizedResult.profile,
-          requestedMissingContext
-        )
-      ),
+          requestedMissingContext,
+          altWeatherAnalysis
+        );
+      }),
   ]);
   const enrichedMissing = primaryOutfit.missingItems;
 
@@ -3432,14 +3643,23 @@ export const handleStylingAssistantRequest = async ({
     ),
     ...personalizedResult.outfits
       .slice(1, 3)
-      .map((alt) =>
-        enrichOutfitWithShopping(
+      .map((alt) => {
+        const altWeatherAnalysis =
+          activeWeather?.ok && (liveWeather?.ok || dailyMeta.isDailyQuery || intent.weatherContext)
+            ? analyzeWeatherWardrobeNeeds({
+                garments,
+                outfit: alt,
+                weatherContext: activeWeather,
+              })
+            : null;
+        return enrichOutfitWithShopping(
           alt,
           intent.occasion,
           personalizedResult.profile,
-          requestedMissingContext
-        )
-      ),
+          requestedMissingContext,
+          altWeatherAnalysis
+        );
+      }),
   ]);
   const enrichedMissing = primaryOutfit.missingItems;
 

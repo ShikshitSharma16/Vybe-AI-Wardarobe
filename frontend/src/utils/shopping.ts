@@ -140,12 +140,13 @@ export const buildShoppingProductsRequest = ({
   occasion,
   items,
 }: {
-  missing: Pick<MissingLookItem, 'slot' | 'label'>;
+  missing: Pick<MissingLookItem, 'slot' | 'label' | 'searchQuery'>;
   occasion?: string | null;
   items?: readonly Pick<OutfitItemSlot, 'garment'>[] | null;
 }): ShoppingProductsRequest => {
   const slot = normalizeShoppingSlot(missing.slot);
   const label = sanitizeShoppingLabel(missing.label);
+  const searchQuery = sanitizeShoppingLabel(missing.searchQuery);
   const cleanOccasion =
     typeof occasion === 'string' && occasion.trim().length > 0
       ? occasion.trim()
@@ -155,6 +156,7 @@ export const buildShoppingProductsRequest = ({
   return {
     slot,
     ...(label ? { label } : {}),
+    ...(searchQuery ? { searchQuery } : {}),
     occasion: cleanOccasion,
     ...(pairedColors.length > 0 ? { pairedColors } : {}),
   };
@@ -237,12 +239,30 @@ export const mapSavedOutfitToRecommendation = (
             garment,
           }));
 
+  const missingItems = Array.isArray(saved.missingItems) ? saved.missingItems : [];
   return {
     combinationKey: getSavedOutfitKey(saved._id),
     title: saved.title,
     occasion: saved.occasion,
     items,
-    missingItems: Array.isArray(saved.missingItems) ? saved.missingItems : [],
+    missingItems,
+    purchaseStatus:
+      saved.purchaseStatus ??
+      (missingItems.length > 0
+        ? {
+            status: 'required_missing',
+            hasRequiredMissing: true,
+            hasOptionalWeather: false,
+            hasStylingAdditions: false,
+            weatherVerified: false,
+          }
+        : {
+            status: 'unverified',
+            hasRequiredMissing: false,
+            hasOptionalWeather: false,
+            hasStylingAdditions: false,
+            weatherVerified: false,
+          }),
     explanation: saved.explanation || '',
     score: saved.score || 80,
     source: saved.source || 'rule-engine',
@@ -638,5 +658,190 @@ export const mapShoppingErrorToViewState = (
     searchLinks,
     provider: null,
     lastErrorCode: status >= 500 ? 'SHOPPING_SERVER_ERROR' : 'SHOPPING_NETWORK_ERROR',
+  };
+};
+
+export interface OutfitShoppingPresentation {
+  displayMissingItems: MissingLookItem[];
+  requiredItems: MissingLookItem[];
+  optionalWeatherItems: MissingLookItem[];
+  stylingItems: MissingLookItem[];
+  effectiveStatus:
+    | 'covered'
+    | 'required_missing'
+    | 'optional_available'
+    | 'styling_optional'
+    | 'unverified';
+  shouldRenderCta: boolean;
+  suppressionReason: string | null;
+  emptyHeadline: string;
+  emptyMessage: string;
+  normalizedMissingCount: number;
+  weatherMissingCount: number;
+}
+
+const resolveItemRequirementType = (
+  item: Pick<MissingLookItem, 'requirementType' | 'weatherGap' | 'importance' | 'priority'>
+): 'essential' | 'weather_required' | 'optional_weather' | 'styling_improvement' => {
+  if (
+    item.requirementType === 'essential' ||
+    item.requirementType === 'weather_required' ||
+    item.requirementType === 'optional_weather' ||
+    item.requirementType === 'styling_improvement'
+  ) {
+    return item.requirementType;
+  }
+  const isWeatherGap = Boolean(item.weatherGap);
+  const isEssential = item.importance === 'essential' || item.priority === 'high';
+  if (isWeatherGap) {
+    return isEssential ? 'weather_required' : 'optional_weather';
+  }
+  return isEssential ? 'essential' : 'styling_improvement';
+};
+
+export const resolveOutfitShoppingPresentation = (
+  outfit?: Pick<
+    OutfitRecommendation,
+    'missingItems' | 'weatherGuidance' | 'purchaseStatus'
+  > | null
+): OutfitShoppingPresentation => {
+  const rawMissing = Array.isArray(outfit?.missingItems) ? outfit!.missingItems : [];
+  const wgEssentials = Array.isArray(outfit?.weatherGuidance?.missingEssentials)
+    ? outfit!.weatherGuidance!.missingEssentials
+    : [];
+  const wgOptional = Array.isArray(outfit?.weatherGuidance?.missingOptional)
+    ? outfit!.weatherGuidance!.missingOptional
+    : [];
+
+  const displayMissingItems: MissingLookItem[] = [];
+  const indexByLabel = new Map<string, number>();
+
+  const rank: Record<string, number> = {
+    essential: 4,
+    weather_required: 3,
+    optional_weather: 2,
+    styling_improvement: 1,
+  };
+
+  const registerItem = (
+    rawItem: MissingLookItem,
+    fallbackMeta?: { weatherGap: boolean; importance: 'essential' | 'optional' }
+  ) => {
+    if (!rawItem || !rawItem.label) return;
+    const normLabel = String(rawItem.label).trim().toLowerCase();
+    if (!normLabel) return;
+
+    const weatherGap = Boolean(rawItem.weatherGap ?? fallbackMeta?.weatherGap);
+    const importance: 'essential' | 'optional' =
+      rawItem.importance ||
+      fallbackMeta?.importance ||
+      (rawItem.priority === 'high' ? 'essential' : 'optional');
+    const requirementType = resolveItemRequirementType({
+      ...rawItem,
+      weatherGap,
+      importance,
+    });
+
+    const normalizedItem: MissingLookItem = {
+      ...rawItem,
+      weatherGap,
+      importance,
+      requirementType,
+    };
+
+    const existingIdx = indexByLabel.get(normLabel);
+    if (existingIdx !== undefined) {
+      const existing = displayMissingItems[existingIdx];
+      const existingRank = rank[resolveItemRequirementType(existing)] || 0;
+      const nextRank = rank[requirementType] || 0;
+      if (nextRank > existingRank) {
+        displayMissingItems[existingIdx] = {
+          ...existing,
+          ...normalizedItem,
+          requirementType,
+        };
+      }
+      return;
+    }
+
+    indexByLabel.set(normLabel, displayMissingItems.length);
+    displayMissingItems.push(normalizedItem);
+  };
+
+  for (const item of rawMissing) {
+    registerItem(item);
+  }
+  for (const ess of wgEssentials) {
+    registerItem(ess, { weatherGap: true, importance: 'essential' });
+  }
+  for (const opt of wgOptional) {
+    registerItem(opt, { weatherGap: true, importance: 'optional' });
+  }
+
+  const requiredItems = displayMissingItems.filter((item) => {
+    const req = resolveItemRequirementType(item);
+    return req === 'essential' || req === 'weather_required';
+  });
+  const optionalWeatherItems = displayMissingItems.filter(
+    (item) => resolveItemRequirementType(item) === 'optional_weather'
+  );
+  const stylingItems = displayMissingItems.filter(
+    (item) => resolveItemRequirementType(item) === 'styling_improvement'
+  );
+
+  const isWeatherVerified = Boolean(
+    outfit?.weatherGuidance || outfit?.purchaseStatus?.weatherVerified
+  );
+
+  let effectiveStatus: OutfitShoppingPresentation['effectiveStatus'] = 'covered';
+  let shouldRenderCta = false;
+  let suppressionReason: string | null = 'all_required_and_weather_covered';
+  let emptyHeadline = 'NO ADDITIONAL PURCHASE NEEDED';
+  let emptyMessage =
+    'Your wardrobe already covers the pieces needed for this outfit and current conditions.';
+
+  if (requiredItems.length > 0) {
+    effectiveStatus = 'required_missing';
+    shouldRenderCta = true;
+    suppressionReason = null;
+    emptyHeadline = 'REQUIRED ITEMS UNAVAILABLE';
+    emptyMessage =
+      'One or more required outfit or weather items are missing from your wardrobe.';
+  } else if (optionalWeatherItems.length > 0) {
+    effectiveStatus = 'optional_available';
+    shouldRenderCta = true;
+    suppressionReason = null;
+    emptyHeadline = 'OPTIONAL WEATHER SUGGESTIONS AVAILABLE';
+    emptyMessage =
+      'Optional weather-suited additions are unavailable in your wardrobe.';
+  } else if (stylingItems.length > 0) {
+    effectiveStatus = 'styling_optional';
+    shouldRenderCta = true;
+    suppressionReason = null;
+    emptyHeadline = 'OPTIONAL STYLING ADDITIONS AVAILABLE';
+    emptyMessage =
+      'Optional styling additions are suggested to elevate this outfit.';
+  } else if (!isWeatherVerified) {
+    effectiveStatus = 'unverified';
+    shouldRenderCta = false;
+    suppressionReason = 'core_owned_weather_unverified';
+    emptyHeadline = outfit?.purchaseStatus?.headline || 'CORE OUTFIT COVERED';
+    emptyMessage =
+      outfit?.purchaseStatus?.message ||
+      'Your wardrobe covers the core outfit garments. Weather-specific layers and accessories could not be verified without active weather conditions.';
+  }
+
+  return {
+    displayMissingItems,
+    requiredItems,
+    optionalWeatherItems,
+    stylingItems,
+    effectiveStatus,
+    shouldRenderCta,
+    suppressionReason,
+    emptyHeadline,
+    emptyMessage,
+    normalizedMissingCount: rawMissing.length,
+    weatherMissingCount: wgEssentials.length + wgOptional.length,
   };
 };

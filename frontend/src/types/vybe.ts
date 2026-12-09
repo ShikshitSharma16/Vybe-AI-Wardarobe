@@ -87,6 +87,7 @@ export interface CatalogIntegrationResult {
 export interface ShoppingProductsRequest {
   slot: string;
   label?: string;
+  searchQuery?: string;
   occasion?: string;
   pairedColors?: string[];
 }
@@ -112,6 +113,12 @@ export interface MissingLookItem {
   priority: string;
   importance?: 'essential' | 'optional';
   weatherGap?: boolean;
+  requirementType?:
+    | 'essential'
+    | 'weather_required'
+    | 'optional_weather'
+    | 'styling_improvement';
+  searchQuery?: string;
   budgetTier?: string;
   budgetLabel?: string;
   effectiveBudget?: EffectiveBudgetInfo;
@@ -187,6 +194,28 @@ export interface WeatherGuidance {
   hourlyComfortNote?: string;
 }
 
+export interface OutfitPurchaseStatus {
+  status:
+    | 'covered'
+    | 'required_missing'
+    | 'optional_available'
+    | 'styling_optional'
+    | 'unverified';
+  hasRequiredMissing: boolean;
+  hasOptionalWeather: boolean;
+  hasStylingAdditions: boolean;
+  weatherVerified: boolean;
+  counts?: {
+    essential: number;
+    weatherRequired: number;
+    optionalWeather: number;
+    stylingImprovement: number;
+  };
+  reason?: string;
+  headline?: string;
+  message?: string;
+}
+
 export interface OutfitRecommendation {
   combinationKey?: string;
   title: string;
@@ -196,6 +225,7 @@ export interface OutfitRecommendation {
   bottom?: Garment | null;
   shoes?: Garment | null;
   missingItems: MissingLookItem[];
+  purchaseStatus?: OutfitPurchaseStatus | null;
   explanation: string;
   score: number;
   source: string;
@@ -211,6 +241,7 @@ export interface SavedOutfit {
   items: OutfitItemSlot[];
   garmentIds: Garment[];
   missingItems: MissingLookItem[];
+  purchaseStatus?: OutfitPurchaseStatus | null;
   explanation: string;
   score: number;
   source: string;

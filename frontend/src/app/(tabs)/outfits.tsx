@@ -72,8 +72,10 @@ import {
 } from '@/utils/todaysPick';
 import {
   getAlternativeMissingItemLookupKey,
+  getAlternativeOutfitKey,
   getSavedOutfitKey,
   mapSavedOutfitToRecommendation,
+  resolveOutfitShoppingPresentation,
 } from '@/utils/shopping';
 import {
   DEFAULT_VOICE_VAD_CONFIG,
@@ -2572,9 +2574,8 @@ export default function OutfitsScreen() {
                           const safeAltScore = Number.isFinite(alt.score)
                             ? Math.max(0, Math.min(100, Math.round(alt.score)))
                             : 0;
-                          const altMissing = Array.isArray(alt.missingItems)
-                            ? alt.missingItems
-                            : [];
+                          const altMissing =
+                            resolveOutfitShoppingPresentation(alt).displayMissingItems;
                           const toggleInspect = () =>
                             setSelectedAlternativeIndex(
                               isSelected ? null : altIdx
@@ -2688,6 +2689,11 @@ export default function OutfitsScreen() {
                                       })}
                                       missing={missing}
                                       occasion={alt.occasion}
+                                      outfitKey={getAlternativeOutfitKey(
+                                        alt,
+                                        altIdx,
+                                        activeConversation?._id || 'session'
+                                      )}
                                       outfitItems={alt.items}
                                       showDivider={missingIdx > 0}
                                     />

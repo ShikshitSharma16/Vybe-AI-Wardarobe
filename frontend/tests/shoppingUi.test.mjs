@@ -18,6 +18,7 @@ import {
   mapSavedOutfitToRecommendation,
   mapShoppingErrorToViewState,
   mapShoppingResponseToViewState,
+  resolveOutfitShoppingPresentation,
 } from '../src/utils/shopping.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -728,5 +729,397 @@ test('16. Weather missing accessories preserve exact item labels, honor autoFetc
     rowSource,
     /useEffect\(\(\)\s*=>\s*\{[\s\S]*?activeAbortRef\.current\?\.abort\(\)[\s\S]*?setViewState\(/
   );
+});
+
+test('Task 21B: OutfitRecommendationCard explains when no purchase is needed and ShoppingMissingItemRow distinguishes item types', () => {
+  const cardSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/OutfitRecommendationCard.tsx'),
+    'utf8'
+  );
+  const rowSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/ShoppingMissingItemRow.tsx'),
+    'utf8'
+  );
+  const typesSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/types/vybe.ts'),
+    'utf8'
+  );
+
+  assert.match(cardSource, /outfit\.missingItems && outfit\.missingItems\.length > 0/);
+  assert.match(cardSource, /NO ADDITIONAL PURCHASE NEEDED/);
+  assert.match(cardSource, /Your wardrobe already covers the pieces needed/i);
+
+  assert.match(rowSource, /WEATHER NEED/);
+  assert.match(rowSource, /ESSENTIAL MISSING/);
+  assert.match(rowSource, /OPTIONAL WEATHER/);
+  assert.match(rowSource, /STYLING ADDITION/);
+
+  assert.match(typesSource, /requirementType\?:/);
+  assert.match(typesSource, /searchQuery\?: string/);
+});
+
+test('Task 21C: OutfitRecommendationCard distinguishes covered vs unverified states and preserves unmerged weather gaps', () => {
+  const cardSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/OutfitRecommendationCard.tsx'),
+    'utf8'
+  );
+  const typesSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/types/vybe.ts'),
+    'utf8'
+  );
+
+  // Only show NO ADDITIONAL PURCHASE NEEDED when verified covered via shared authoritative resolver
+  assert.match(cardSource, /resolveOutfitShoppingPresentation/);
+  assert.match(cardSource, /effectiveStatus === 'covered'/);
+  assert.match(cardSource, /CORE OUTFIT COVERED/);
+
+  // Saved empty outfits default to unverified rather than claiming current weather conditions are covered
+  const emptySaved = mapSavedOutfitToRecommendation({
+    _id: 'saved-21c-empty',
+    userId: 'u1',
+    title: 'Saved Empty Look',
+    occasion: 'Casual',
+    items: [],
+    garmentIds: [],
+    missingItems: [],
+    explanation: 'Saved casual outfit',
+    score: 85,
+    source: 'rule-engine',
+    wearCount: 0,
+    lastWornAt: null,
+    createdAt: new Date().toISOString(),
+  });
+  assert.equal(emptySaved.purchaseStatus?.status, 'unverified');
+  assert.equal(emptySaved.purchaseStatus?.weatherVerified, false);
+
+  const missingSaved = mapSavedOutfitToRecommendation({
+    _id: 'saved-21c-missing',
+    userId: 'u1',
+    title: 'Saved With Missing Item',
+    occasion: 'Formal',
+    items: [],
+    garmentIds: [],
+    missingItems: [
+      {
+        slot: 'accessory',
+        label: 'Warm Wool Socks',
+        reason: 'Needed in freezing weather.',
+        priority: 'high',
+        requirementType: 'weather_required',
+        weatherGap: true,
+      },
+    ],
+    explanation: 'Saved formal outfit',
+    score: 80,
+    source: 'rule-engine',
+    wearCount: 0,
+    lastWornAt: null,
+    createdAt: new Date().toISOString(),
+  });
+  assert.equal(missingSaved.purchaseStatus?.status, 'required_missing');
+  assert.equal(missingSaved.missingItems[0].requirementType, 'weather_required');
+
+  assert.match(typesSource, /export interface OutfitPurchaseStatus/);
+});
+
+test('Task 21D: Tap to Find Products is wired across ordinary/weather/optional missing items, preserves searchQuery, and prevents stale queries', () => {
+  const rowSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/ShoppingMissingItemRow.tsx'),
+    'utf8'
+  );
+  const cardSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/OutfitRecommendationCard.tsx'),
+    'utf8'
+  );
+  const outfitsSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/app/(tabs)/outfits.tsx'),
+    'utf8'
+  );
+  const typesSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/types/vybe.ts'),
+    'utf8'
+  );
+
+  // Visible CTA label and invocation handler wiring
+  assert.match(rowSource, /Tap to Find Products/);
+  assert.match(rowSource, /onLookupProducts\(requestPayload,\s*controller\.signal\)/);
+  assert.match(rowSource, /onPress=\{\(\) => void handleFindProducts\(\)\}/);
+  assert.match(rowSource, /outfitKey/);
+  assert.match(rowSource, /missing\.searchQuery \|\| ''/);
+
+  // Card forwards outfitKey & onLookupProducts to ShoppingMissingItemRow, and keeps covered/neutral states free of CTA
+  assert.match(cardSource, /outfitKey=\{outfit\.combinationKey \|\| outfit\.title\}/);
+  assert.match(cardSource, /onLookupProducts=\{onFindShoppingProducts\}/);
+  assert.match(outfitsSource, /getAlternativeOutfitKey\(/);
+  assert.match(typesSource, /export interface ShoppingProductsRequest[\s\S]*searchQuery\?: string;/);
+
+  // Separate socks & cap requests forward independent slot and searchQuery
+  const socksReq = buildShoppingProductsRequest({
+    missing: {
+      slot: 'accessory',
+      label: 'Warm Wool Socks',
+      searchQuery: 'men warm wool thermal crew socks',
+    },
+    occasion: 'Casual',
+    items: [{ slot: 'top', garment: { color: 'Olive' } }],
+  });
+  const capReq = buildShoppingProductsRequest({
+    missing: {
+      slot: 'accessory',
+      label: 'Breathable Sun Cap',
+      searchQuery: 'cotton breathable sun cap hat',
+    },
+    occasion: 'Casual',
+    items: [{ slot: 'top', garment: { color: 'Olive' } }],
+  });
+  assert.equal(socksReq.slot, 'accessory');
+  assert.equal(socksReq.label, 'Warm Wool Socks');
+  assert.equal(socksReq.searchQuery, 'men warm wool thermal crew socks');
+  assert.equal(capReq.slot, 'accessory');
+  assert.equal(capReq.label, 'Breathable Sun Cap');
+  assert.equal(capReq.searchQuery, 'cotton breathable sun cap hat');
+  assert.notEqual(socksReq.searchQuery, capReq.searchQuery);
+
+  // Missing item with absent searchQuery omits searchQuery safely (falls back on backend category mapping, never invented)
+  const fallbackReq = buildShoppingProductsRequest({
+    missing: {
+      slot: 'shoes',
+      label: 'Formal Dress Shoes',
+    },
+    occasion: 'Formal',
+    items: [],
+  });
+  assert.equal(fallbackReq.slot, 'shoes');
+  assert.equal(fallbackReq.label, 'Formal Dress Shoes');
+  assert.equal('searchQuery' in fallbackReq, false);
+
+  // Independent React lookup keys prevent stale query/result reuse across outfits & rows
+  const keySocksA = getShoppingItemLookupKey({
+    outfitKey: 'look-a',
+    slot: socksReq.slot,
+    label: 'Warm Wool Socks',
+    occasion: 'Casual',
+    index: 0,
+  });
+  const keyCapA = getShoppingItemLookupKey({
+    outfitKey: 'look-a',
+    slot: capReq.slot,
+    label: 'Breathable Sun Cap',
+    occasion: 'Casual',
+    index: 1,
+  });
+  const keySocksB = getShoppingItemLookupKey({
+    outfitKey: 'look-b',
+    slot: socksReq.slot,
+    label: 'Warm Wool Socks',
+    occasion: 'Formal',
+    index: 0,
+  });
+  assert.notEqual(keySocksA, keyCapA);
+  assert.notEqual(keySocksA, keySocksB);
+
+  // Owned additions & covered outfits do not render ShoppingMissingItemRow inside owned/covered branches
+  const ownedSection = cardSource.match(/IN YOUR WARDROBE[\s\S]*?MISSING ESSENTIALS/);
+  assert.ok(ownedSection);
+  assert.equal(/ShoppingMissingItemRow/.test(ownedSection[0]), false);
+});
+
+test('Task 21E: resolveOutfitShoppingPresentation fixes contradictory covered status, deduplicates merged items, and prevents stale outfit states', () => {
+  // 1 & 4. Required weather item in weatherGuidance.missingEssentials while normalized missingItems=[] AND purchaseStatus falsely says "covered"
+  const contradictorySocks = resolveOutfitShoppingPresentation({
+    missingItems: [],
+    weatherGuidance: {
+      tempBand: 'very_cold',
+      conditionTags: ['very cold'],
+      inferredSeason: 'Winter',
+      summaryText: '4°C',
+      layeringGuidance: 'Add warm socks.',
+      ownedAdditions: [],
+      missingEssentials: [
+        {
+          slot: 'accessory',
+          label: 'Warm Wool Socks',
+          reason: 'Keeps feet insulated at 2°C.',
+          priority: 'high',
+          importance: 'essential',
+          weatherGap: true,
+          searchQuery: 'men warm wool thermal crew socks',
+        },
+      ],
+      missingOptional: [],
+    },
+    purchaseStatus: {
+      status: 'covered',
+      hasRequiredMissing: false,
+      hasOptionalWeather: false,
+      hasStylingAdditions: false,
+      weatherVerified: true,
+    },
+  });
+  assert.equal(contradictorySocks.effectiveStatus, 'required_missing');
+  assert.equal(contradictorySocks.shouldRenderCta, true);
+  assert.equal(contradictorySocks.displayMissingItems.length, 1);
+  assert.equal(contradictorySocks.displayMissingItems[0].label, 'Warm Wool Socks');
+  assert.notEqual(contradictorySocks.emptyHeadline, 'NO ADDITIONAL PURCHASE NEEDED');
+
+  // 2 & 3. Item exists in both normalized missingItems and weatherGuidance -> rendered cleanly WITHOUT duplicate
+  const bothSourcesDeduped = resolveOutfitShoppingPresentation({
+    missingItems: [
+      {
+        slot: 'accessory',
+        label: 'Breathable Sun Cap',
+        reason: 'Protects head during extreme UV.',
+        priority: 'high',
+        importance: 'essential',
+        weatherGap: true,
+        requirementType: 'weather_required',
+        searchQuery: 'breathable cotton sun cap',
+      },
+      {
+        slot: 'shoes',
+        label: 'Formal Dress Shoes',
+        reason: 'Formal footwear required.',
+        priority: 'high',
+        requirementType: 'essential',
+      },
+    ],
+    weatherGuidance: {
+      tempBand: 'hot',
+      conditionTags: ['hot', 'high UV'],
+      inferredSeason: 'Summer',
+      summaryText: '39°C',
+      layeringGuidance: 'Wear sun cap.',
+      ownedAdditions: [],
+      missingEssentials: [
+        {
+          slot: 'accessory',
+          label: 'Breathable Sun Cap',
+          reason: 'Protects head during extreme UV.',
+          priority: 'high',
+          importance: 'essential',
+          weatherGap: true,
+        },
+      ],
+      missingOptional: [],
+    },
+  });
+  assert.equal(bothSourcesDeduped.displayMissingItems.length, 2);
+  assert.equal(bothSourcesDeduped.effectiveStatus, 'required_missing');
+  assert.equal(bothSourcesDeduped.shouldRenderCta, true);
+
+  // 5 & 6 & 12. Missing socks & missing cap yield independent product search requests
+  const socksLookup = buildShoppingProductsRequest({
+    missing: contradictorySocks.displayMissingItems[0],
+    occasion: 'Casual',
+    items: [],
+  });
+  const capLookup = buildShoppingProductsRequest({
+    missing: bothSourcesDeduped.displayMissingItems[0],
+    occasion: 'Casual',
+    items: [],
+  });
+  assert.match(socksLookup.searchQuery || '', /socks/i);
+  assert.match(capLookup.searchQuery || '', /cap/i);
+
+  // 7. Optional unavailable item -> optional_available, optional classification retained, CTA active
+  const optionalOnly = resolveOutfitShoppingPresentation({
+    missingItems: [],
+    weatherGuidance: {
+      tempBand: 'warm',
+      conditionTags: ['high UV'],
+      inferredSeason: 'Summer',
+      summaryText: '30°C',
+      layeringGuidance: 'Optional cap helps outdoors.',
+      ownedAdditions: [],
+      missingEssentials: [],
+      missingOptional: [
+        {
+          slot: 'accessory',
+          label: 'Breathable Sun Cap',
+          reason: 'Optional sun comfort.',
+          priority: 'recommended',
+          importance: 'optional',
+          weatherGap: true,
+          searchQuery: 'cotton baseball sun cap',
+        },
+      ],
+    },
+  });
+  assert.equal(optionalOnly.effectiveStatus, 'optional_available');
+  assert.equal(optionalOnly.shouldRenderCta, true);
+  assert.equal(optionalOnly.optionalWeatherItems.length, 1);
+  assert.equal(optionalOnly.requiredItems.length, 0);
+
+  // 8 & 9. Owned item produces zero CTAs; fully covered verified outfit produces NO ADDITIONAL PURCHASE NEEDED
+  const fullyCovered = resolveOutfitShoppingPresentation({
+    missingItems: [],
+    weatherGuidance: {
+      tempBand: 'warm',
+      conditionTags: ['warm'],
+      inferredSeason: 'All-Season',
+      summaryText: '22°C',
+      layeringGuidance: 'Comfortable everyday layering.',
+      ownedAdditions: [
+        {
+          key: 'sun_cap',
+          label: 'Breathable Sun Cap',
+          slot: 'accessory',
+          importance: 'optional',
+          owned: true,
+          reason: 'Already in wardrobe.',
+        },
+      ],
+      missingEssentials: [],
+      missingOptional: [],
+    },
+    purchaseStatus: {
+      status: 'covered',
+      hasRequiredMissing: false,
+      hasOptionalWeather: false,
+      hasStylingAdditions: false,
+      weatherVerified: true,
+    },
+  });
+  assert.equal(fullyCovered.effectiveStatus, 'covered');
+  assert.equal(fullyCovered.shouldRenderCta, false);
+  assert.equal(fullyCovered.displayMissingItems.length, 0);
+  assert.equal(fullyCovered.emptyHeadline, 'NO ADDITIONAL PURCHASE NEEDED');
+
+  // 10. Unverified weather -> never produces false NO ADDITIONAL PURCHASE NEEDED
+  const unverifiedState = resolveOutfitShoppingPresentation({
+    missingItems: [],
+    weatherGuidance: null,
+  });
+  assert.equal(unverifiedState.effectiveStatus, 'unverified');
+  assert.equal(unverifiedState.shouldRenderCta, false);
+  assert.equal(unverifiedState.emptyHeadline, 'CORE OUTFIT COVERED');
+
+  // 11. Switching outfits does not carry stale covered status into next outfit
+  const switchedMissing = resolveOutfitShoppingPresentation({
+    missingItems: [
+      {
+        slot: 'accessory',
+        label: 'Warm Wool Socks',
+        reason: 'Cold weather.',
+        priority: 'high',
+        requirementType: 'weather_required',
+        weatherGap: true,
+      },
+    ],
+  });
+  assert.notEqual(fullyCovered.effectiveStatus, switchedMissing.effectiveStatus);
+  assert.equal(switchedMissing.shouldRenderCta, true);
+
+  // Verify OutfitRecommendationCard & outfits.tsx both consume resolveOutfitShoppingPresentation cleanly
+  const cardSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/OutfitRecommendationCard.tsx'),
+    'utf8'
+  );
+  const outfitsSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/app/(tabs)/outfits.tsx'),
+    'utf8'
+  );
+  assert.match(cardSource, /resolveOutfitShoppingPresentation\(outfit\)/);
+  assert.match(outfitsSource, /resolveOutfitShoppingPresentation\(alt\)/);
 });
 

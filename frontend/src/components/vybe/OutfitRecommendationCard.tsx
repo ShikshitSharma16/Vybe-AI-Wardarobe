@@ -23,7 +23,10 @@ import {
   VybeTypeScale,
 } from '@/constants/vybe';
 import { OutfitRecommendation } from '@/types/vybe';
-import { getShoppingItemLookupKey } from '@/utils/shopping';
+import {
+  getShoppingItemLookupKey,
+  resolveOutfitShoppingPresentation,
+} from '@/utils/shopping';
 import { AppIcon } from './AppIcon';
 import { ChipSelector } from './ChipSelector';
 import {
@@ -121,6 +124,10 @@ export function OutfitRecommendationCard({
   };
 
   const garmentsList = outfit.items || [];
+  const shoppingPresentation = resolveOutfitShoppingPresentation(outfit);
+  const hasAuthoritativeMissingRows =
+    (outfit.missingItems && outfit.missingItems.length > 0) ||
+    shoppingPresentation.shouldRenderCta;
 
   return (
     <Animated.View
@@ -284,6 +291,9 @@ export function OutfitRecommendationCard({
                   • {item.label} — {item.reason}
                 </Text>
               ))}
+              <Text style={styles.weatherOptionalText}>
+                Tap &quot;Tap to Find Products&quot; in the shopping section below to browse options.
+              </Text>
             </View>
           ) : null}
 
@@ -295,18 +305,21 @@ export function OutfitRecommendationCard({
                   • {item.label} — {item.reason}
                 </Text>
               ))}
+              <Text style={styles.weatherOptionalText}>
+                Tap &quot;Tap to Find Products&quot; below to browse optional additions.
+              </Text>
             </View>
           ) : null}
         </View>
       ) : null}
 
       {/* Completing Pieces & Shopping Guidance */}
-      {outfit.missingItems && outfit.missingItems.length > 0 ? (
+      {hasAuthoritativeMissingRows ? (
         <View style={styles.missingBox}>
           <Text style={styles.subLabel}>
             SUGGESTED MISSING ITEMS &amp; SHOPPING
           </Text>
-          {outfit.missingItems.map((missing, idx) => (
+          {shoppingPresentation.displayMissingItems.map((missing, idx) => (
             <ShoppingMissingItemRow
               key={getShoppingItemLookupKey({
                 outfitKey: outfit.combinationKey || outfit.title,
@@ -317,13 +330,28 @@ export function OutfitRecommendationCard({
               })}
               missing={missing}
               occasion={outfit.occasion}
+              outfitKey={outfit.combinationKey || outfit.title}
               outfitItems={garmentsList}
               showDivider={idx > 0}
               onLookupProducts={onFindShoppingProducts}
             />
           ))}
         </View>
-      ) : null}
+      ) : (
+        <View style={styles.completeShoppingNote}>
+          <Text style={styles.completeShoppingTitle}>
+            {shoppingPresentation.effectiveStatus === 'covered'
+              ? shoppingPresentation.emptyHeadline || 'NO ADDITIONAL PURCHASE NEEDED'
+              : shoppingPresentation.emptyHeadline || 'CORE OUTFIT COVERED'}
+          </Text>
+          <Text style={styles.completeShoppingText}>
+            {shoppingPresentation.effectiveStatus === 'covered'
+              ? shoppingPresentation.emptyMessage ||
+                'Your wardrobe already covers the pieces needed for this outfit and current conditions.'
+              : shoppingPresentation.emptyMessage}
+          </Text>
+        </View>
+      )}
 
       {/* Primary Editorial Actions */}
       {onWear || onSave ? (
@@ -758,6 +786,25 @@ const styles = StyleSheet.create({
     padding: VybeSpacing.sm + 2,
     borderWidth: 1,
     borderColor: VybeColors.hairline,
+  },
+  completeShoppingNote: {
+    marginTop: VybeSpacing.md,
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.md,
+    padding: VybeSpacing.sm + 2,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+  },
+  completeShoppingTitle: {
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    color: VybeColors.atelierOlive,
+    marginBottom: 3,
+  },
+  completeShoppingText: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.slateInk,
+    lineHeight: 17,
   },
   actionsRow: {
     flexDirection: 'row',

@@ -15,7 +15,11 @@ import {
   recordFeedbackAndUpdateProfile,
   resolvePreferredDefaultOccasion,
 } from '../services/personalizationService.js';
-import { enrichMissingItemsWithShoppingGuidance } from '../services/shoppingService.js';
+import {
+  computeOutfitPurchaseStatus,
+  enrichMissingItemsWithShoppingGuidance,
+  resolveAuthoritativeOutfitPurchaseState,
+} from '../services/shoppingService.js';
 import { evaluateOutfitStyling } from '../services/outfitFeedbackService.js';
 import { parseStrictBooleanFlag } from '../services/visionStylingService.js';
 import { fetchWeatherContext } from '../services/weatherService.js';
@@ -112,23 +116,36 @@ export const recommendOutfits = async (req, res) => {
           ? mergeWeatherMissingItems(outfit.missingItems || [], weatherGuidance)
           : outfit.missingItems;
 
+        const enrichedMissing = await enrichMissingItemsWithShoppingGuidance(
+          missingWithWeather,
+          {
+            occasion: outfit.occasion,
+            budgetPreference: personalizedResult.profile.budgetPreference,
+            overallBudgetInr:
+              personalizedResult.profile.overallBudgetInr ?? null,
+            categoryBudgetsInr:
+              personalizedResult.profile.categoryBudgetsInr ?? null,
+            pairedColors: (outfit.items || [])
+              .map((i) => i?.garment?.color)
+              .filter(Boolean),
+          }
+        );
+
+        const reconciled = resolveAuthoritativeOutfitPurchaseState({
+          missingItems: enrichedMissing,
+          weatherGuidance,
+          weatherVerified: Boolean(liveWeather?.ok),
+          occasion: outfit.occasion,
+          pairedColors: (outfit.items || [])
+            .map((i) => i?.garment?.color)
+            .filter(Boolean),
+        });
+
         return {
           ...outfit,
           ...(weatherGuidance ? { weatherGuidance } : {}),
-          missingItems: await enrichMissingItemsWithShoppingGuidance(
-            missingWithWeather,
-            {
-              occasion: outfit.occasion,
-              budgetPreference: personalizedResult.profile.budgetPreference,
-              overallBudgetInr:
-                personalizedResult.profile.overallBudgetInr ?? null,
-              categoryBudgetsInr:
-                personalizedResult.profile.categoryBudgetsInr ?? null,
-              pairedColors: (outfit.items || [])
-                .map((i) => i?.garment?.color)
-                .filter(Boolean),
-            }
-          ),
+          missingItems: reconciled.authoritativeMissingItems,
+          purchaseStatus: reconciled.purchaseStatus,
         };
       })
     );
@@ -297,6 +314,11 @@ export const getSavedOutfits = async (req, res) => {
           return {
             ...outfit,
             missingItems: [],
+            purchaseStatus: computeOutfitPurchaseStatus({
+              missingItems: [],
+              weatherGuidance: null,
+              weatherVerified: false,
+            }),
           };
         }
 
@@ -326,6 +348,11 @@ export const getSavedOutfits = async (req, res) => {
         return {
           ...outfit,
           missingItems: restoredMissingItems,
+          purchaseStatus: computeOutfitPurchaseStatus({
+            missingItems: restoredMissingItems,
+            weatherGuidance: null,
+            weatherVerified: false,
+          }),
         };
       })
     );
