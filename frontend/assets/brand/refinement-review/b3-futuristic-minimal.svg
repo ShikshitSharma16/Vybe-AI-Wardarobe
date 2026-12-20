@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <!-- Concept B3: Futuristic Minimal — Bold chamfered continuous hanger × wide geometric V + AI core bar -->
+  <path
+    d="M135 44 C135 28, 106 28, 106 47 C106 58, 120 62, 120 75 L44 118 L52 135 L86 135 L120 198 L154 135 L188 135 L196 118 L132 82"
+    fill="none"
+    stroke="#181916"
+    stroke-width="13"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Minimal Soft Gold AI intelligence core node inside collar aperture -->
+  <rect x="114.5" y="96" width="11" height="26" rx="5.5" fill="#C5A675" />
+</svg>

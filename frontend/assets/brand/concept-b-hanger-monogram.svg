@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <defs>
+    <linearGradient id="goldB" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#DFC293"/>
+      <stop offset="100%" stop-color="#9A7B4F"/>
+    </linearGradient>
+  </defs>
+  <!-- Stylized continuous hanger hook + architectural V drape -->
+  <path d="M120 42 C120 30, 134 26, 138 37 C141 46, 129 53, 120 60 L54 106 C45 112, 48 124, 59 124 L92 124 L120 186 L148 124 L181 124 C192 124, 195 112, 186 106 L120 60" fill="none" stroke="#181916" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Champagne Gold lapel precision node -->
+  <polygon points="120,104 127,114 120,124 113,114" fill="url(#goldB)"/>
+  <circle cx="120" cy="40" r="3.5" fill="#C5A675"/>
+</svg>

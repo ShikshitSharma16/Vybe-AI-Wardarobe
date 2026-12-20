@@ -4,31 +4,37 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
 import { AppIcon } from '@/components/vybe/AppIcon';
+import { BottomSheetModal } from '@/components/vybe/BottomSheetModal';
 import { ChipSelector } from '@/components/vybe/ChipSelector';
 import { EditorialHeader } from '@/components/vybe/EditorialHeader';
 import { ScreenContainer } from '@/components/vybe/ScreenContainer';
 import { SectionCard } from '@/components/vybe/SectionCard';
 import { ToastBanner } from '@/components/vybe/ToastBanner';
+import { VybeButton } from '@/components/vybe/VybeButton';
+import { VybeTextInput } from '@/components/vybe/VybeTextInput';
 import {
   AI_CONFIDENCE_THRESHOLD,
   AI_PREDICTION_TIMEOUT_MS,
   COMMON_COLORS,
+  GARMENT_COLOR_SWATCHES,
+  GARMENT_FABRICS,
   SEASONS,
   STYLES,
   SUPPORTED_AI_CATEGORIES,
+  VybeAlpha,
   VybeColors,
   VybeFonts,
+  VybeLayout,
+  VybeMotion,
   VybeRadii,
   VybeSpacing,
   VybeTypeScale,
@@ -36,20 +42,8 @@ import {
 } from '@/constants/vybe';
 import { vybeApi } from '@/services/vybeApi';
 
-const COLOR_SWATCH_MAP: Record<string, string> = {
-  Black: '#181816',
-  White: '#F8F7F4',
-  Grey: '#8D8E89',
-  Navy: '#1F2D46',
-  Blue: '#3A628F',
-  Beige: '#D8CEBC',
-  Olive: '#4C583E',
-  Brown: '#6D4F38',
-  Green: '#3C6A4E',
-  Red: '#9B3532',
-  Burgundy: '#66242E',
-  Cream: '#EFE7D4',
-};
+const COLOR_SWATCH_MAP = GARMENT_COLOR_SWATCHES;
+const QUICK_CATEGORIES = ['Shirt', 'T-shirt', 'Trousers', 'Jeans', 'Jacket', 'Shoes'] as const;
 
 const formatSuggestedCategory = (raw: string) => {
   const match = WARDROBE_CATEGORIES.find(
@@ -62,6 +56,7 @@ type BannerFeedback = {
   variant: 'success' | 'warning' | 'error' | 'info';
   title: string;
   message: string;
+  showViewWardrobe?: boolean;
 };
 
 export default function AddClothingScreen() {
@@ -72,6 +67,9 @@ export default function AddClothingScreen() {
   const [brand, setBrand] = useState('');
   const [style, setStyle] = useState('Casual');
   const [season, setSeason] = useState('All-Season');
+  const [fabric, setFabric] = useState('');
+  const [fabricHintNote, setFabricHintNote] = useState<string | null>(null);
+  const [suggestingFabric, setSuggestingFabric] = useState(false);
   const [notes, setNotes] = useState('');
 
   const [predictingCategory, setPredictingCategory] = useState(false);
@@ -79,6 +77,7 @@ export default function AddClothingScreen() {
   const [saving, setSaving] = useState(false);
   const [uploadStage, setUploadStage] = useState<'idle' | 'uploading' | 'saving'>('idle');
   const [feedback, setFeedback] = useState<BannerFeedback | null>(null);
+  const [categorySheetOpen, setCategorySheetOpen] = useState(false);
 
   const categoryEditedSincePhoto = useRef(false);
   const predictionRequestId = useRef(0);
@@ -180,10 +179,12 @@ export default function AddClothingScreen() {
   const openGallery = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert(
-        'Permission needed',
-        'Please allow photo library access to select clothing photos.'
-      );
+      setFeedback({
+        variant: 'warning',
+        title: 'Photo Access Needed',
+        message:
+          'Allow photo library access in device settings to select clothing photos.',
+      });
       return;
     }
 
@@ -201,10 +202,12 @@ export default function AddClothingScreen() {
   const openCamera = async () => {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert(
-        'Camera permission needed',
-        'Please allow camera access to photograph your clothing item.'
-      );
+      setFeedback({
+        variant: 'warning',
+        title: 'Camera Access Needed',
+        message:
+          'Allow camera access in device settings to photograph your clothing item.',
+      });
       return;
     }
 
@@ -241,21 +244,18 @@ export default function AddClothingScreen() {
       setFeedback({
         variant: 'warning',
         title: 'Photo Required',
-        message: 'Select a gallery photograph or capture a garment shot before saving.',
+        message:
+          'Select a gallery photograph or capture a garment shot before saving.',
       });
-      Alert.alert('Photo required', 'Please select or capture a clothing photo.');
       return;
     }
     if (!name.trim() || !category.trim() || !color.trim()) {
       setFeedback({
         variant: 'warning',
         title: 'Missing Details',
-        message: 'Fill in the item name, category, and primary color to catalog this piece.',
+        message:
+          'Fill in the item name, category, and primary color to catalog this piece.',
       });
-      Alert.alert(
-        'Missing details',
-        'Please fill in the clothing name, category, and color.'
-      );
       return;
     }
     if (saving) return;
@@ -276,6 +276,7 @@ export default function AddClothingScreen() {
         brand: brand.trim(),
         style,
         season,
+        fabric: fabric.trim(),
         notes: notes.trim(),
         imageUrl,
       });
@@ -285,23 +286,18 @@ export default function AddClothingScreen() {
         variant: 'success',
         title: 'Cataloged in Wardrobe',
         message: `${savedTitle} was uploaded and saved to your digital wardrobe.`,
+        showViewWardrobe: true,
       });
-      Alert.alert('Saved to Wardrobe', 'Your garment has been added!', [
-        { text: 'Add Another', style: 'cancel' },
-        {
-          text: 'View Wardrobe',
-          onPress: () => router.push('/(tabs)/wardrobe'),
-        },
-      ]);
     } catch (err) {
       const errorMessage =
-        err instanceof Error ? err.message : 'Please check your connection and try again.';
+        err instanceof Error
+          ? err.message
+          : 'Please check your connection and try again.';
       setFeedback({
         variant: 'error',
-        title: 'Upload Failed',
+        title: 'Could Not Save Item',
         message: errorMessage,
       });
-      Alert.alert('Could not save item', errorMessage);
     } finally {
       setSaving(false);
       setUploadStage('idle');
@@ -310,7 +306,16 @@ export default function AddClothingScreen() {
 
   const activeColorSwatch = COLOR_SWATCH_MAP[color.trim()] || null;
   const hasAnyDraft = Boolean(
-    selectedImage || name.trim() || category.trim() || color.trim() || brand.trim() || notes.trim()
+    selectedImage ||
+      name.trim() ||
+      category.trim() ||
+      color.trim() ||
+      brand.trim() ||
+      notes.trim()
+  );
+  const stepPhotoDone = Boolean(selectedImage);
+  const stepDetailsDone = Boolean(
+    name.trim() && category.trim() && color.trim()
   );
 
   return (
@@ -319,302 +324,486 @@ export default function AddClothingScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScreenContainer edges={['top']} contentContainerStyle={styles.scrollContent}>
-      <EditorialHeader
-        eyebrow="DIGITAL ATELIER"
-        title="Add Garment"
-        subtitle="Upload or photograph a piece in clean light. VYBE runs an instant visual scan to pre-fill category metadata."
-        rightSlot={
-          hasAnyDraft ? (
-            <Pressable
-              style={styles.resetHeaderBtn}
-              onPress={() => {
-                resetForm();
-                setFeedback(null);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Clear garment form"
-            >
-              <Text style={styles.resetHeaderText}>Reset</Text>
-            </Pressable>
-          ) : null
-        }
-      />
-
-      {feedback ? (
-        <View style={styles.bannerWrap}>
-          <ToastBanner
-            variant={feedback.variant}
-            title={feedback.title}
-            message={feedback.message}
-            onDismiss={() => setFeedback(null)}
-          />
-          {feedback.variant === 'success' ? (
-            <Pressable
-              style={styles.viewWardrobeLink}
-              onPress={() => router.push('/(tabs)/wardrobe')}
-              accessibilityRole="button"
-              accessibilityLabel="Open digital wardrobe"
-            >
-              <Text style={styles.viewWardrobeText}>Open Digital Wardrobe</Text>
-              <AppIcon name="chevron_right" size={16} color={VybeColors.atelierOlive} />
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-
-      {/* Studio Capture / Portrait Preview */}
-      <View style={styles.sectionBlock}>
-        <View style={styles.sectionHeadingRow}>
-          <Text style={styles.sectionIndex}>01 · CAPTURE FRAME</Text>
-          {selectedImage ? (
-            <Pressable
-              hitSlop={8}
-              onPress={resetForm}
-              accessibilityRole="button"
-              accessibilityLabel="Remove selected photo"
-            >
-              <Text style={styles.removeInlineText}>Remove Photo</Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        {selectedImage ? (
-          <View style={styles.previewFrame}>
-            <Image
-              source={{ uri: selectedImage }}
-              style={styles.previewImage}
-              contentFit="cover"
-              transition={200}
-            />
-
-            <View style={styles.telemetryOverlayTop}>
-              <View style={styles.telemetryPill}>
-                {predictingCategory ? (
-                  <ActivityIndicator size="small" color={VybeColors.champagneBronze} />
-                ) : (
-                  <View style={styles.telemetryDot} />
-                )}
-                <Text style={styles.telemetryPillText}>
-                  {predictingCategory
-                    ? 'AI SCANNING SILHOUETTE'
-                    : category.trim()
-                    ? `TAG · ${category.trim().toUpperCase()}`
-                    : 'STUDIO FRAME READY'}
-                </Text>
-              </View>
-            </View>
-          </View>
-        ) : (
-          <SectionCard variant="linen" padding={VybeSpacing.xl} style={styles.emptyStudioFrame}>
-            <View style={styles.reticleTopLeft} />
-            <View style={styles.reticleTopRight} />
-            <View style={styles.reticleBottomLeft} />
-            <View style={styles.reticleBottomRight} />
-
-            <View style={styles.studioIconRing}>
-              <AppIcon name="photo_camera" size={24} color={VybeColors.atelierOlive} />
-            </View>
-            <Text style={styles.studioEmptyTitle}>Studio Garment Frame</Text>
-            <Text style={styles.studioEmptyCopy}>
-              Lay flat or hang against a quiet backdrop for crisp wardrobe cataloging and AI silhouette matching.
-            </Text>
-          </SectionCard>
-        )}
-
-        <View style={styles.pickerRow}>
-          <Pressable
-            style={styles.primaryPickerBtn}
-            onPress={openGallery}
-            accessibilityRole="button"
-            accessibilityLabel="Choose garment photo from gallery"
-          >
-            <AppIcon name="photo_library" size={18} color={VybeColors.white} />
-            <Text style={styles.primaryPickerText}>
-              {selectedImage ? 'Replace via Gallery' : 'Choose from Gallery'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={styles.secondaryPickerBtn}
-            onPress={openCamera}
-            accessibilityRole="button"
-            accessibilityLabel="Photograph garment with camera"
-          >
-            <AppIcon name="photo_camera" size={18} color={VybeColors.obsidian} />
-            <Text style={styles.secondaryPickerText}>Camera</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      {/* AI Classification Readout */}
-      {predictingCategory || predictionMessage !== '' ? (
-        <SectionCard
-          variant="obsidian"
-          padding={VybeSpacing.md}
-          style={styles.aiReadoutCard}
-        >
-          <View style={styles.aiReadoutHeader}>
-            <View style={styles.aiBadgeRow}>
-              <AppIcon name="sparkles" size={15} color={VybeColors.champagneSoft} />
-              <Text style={styles.aiReadoutEyebrow}>AI GARMENT CLASSIFIER</Text>
-            </View>
-            {predictingCategory ? (
-              <ActivityIndicator size="small" color={VybeColors.champagneSoft} />
-            ) : null}
-          </View>
-          <Text style={styles.aiReadoutBody}>{predictionMessage}</Text>
-        </SectionCard>
-      ) : null}
-
-      {/* Section 02: Identity & Category */}
-      <SectionCard variant="elevated" padding={VybeSpacing.lg} style={styles.formSection}>
-        <Text style={styles.sectionIndex}>02 · IDENTITY &amp; SILHOUETTE</Text>
-
-        <Text style={styles.fieldLabel}>ITEM NAME *</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="e.g. Olive Oxford Shirt"
-          placeholderTextColor={VybeColors.mutedStone}
-          value={name}
-          onChangeText={setName}
-          accessibilityLabel="Item name"
+        <EditorialHeader
+          eyebrow="DIGITAL ATELIER"
+          title="Add Garment"
+          rightSlot={
+            hasAnyDraft && !saving ? (
+              <VybeButton
+                label="Clear"
+                variant="ghost"
+                size="compact"
+                onPress={() => {
+                  resetForm();
+                  setFeedback(null);
+                }}
+                accessibilityLabel="Clear garment draft"
+              />
+            ) : null
+          }
         />
 
-        <Text style={styles.fieldLabel}>CATEGORY *</Text>
+        {/* Compact Progress Strip */}
+        <View style={styles.progressStrip}>
+          <View
+            style={[
+              styles.stepPill,
+              stepPhotoDone && styles.stepPillDone,
+            ]}
+          >
+            <Text
+              style={[
+                styles.stepText,
+                stepPhotoDone && styles.stepTextDone,
+              ]}
+            >
+              01 · PHOTO {stepPhotoDone ? '✓' : ''}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.stepPill,
+              stepDetailsDone && styles.stepPillDone,
+            ]}
+          >
+            <Text
+              style={[
+                styles.stepText,
+                stepDetailsDone && styles.stepTextDone,
+              ]}
+            >
+              02 · DETAILS {stepDetailsDone ? '✓' : ''}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.stepPill,
+              stepPhotoDone && stepDetailsDone && styles.stepPillReady,
+            ]}
+          >
+            <Text
+              style={[
+                styles.stepText,
+                stepPhotoDone && stepDetailsDone && styles.stepTextDone,
+              ]}
+            >
+              03 · SAVE
+            </Text>
+          </View>
+        </View>
+
+        {feedback ? (
+          <View style={styles.bannerWrap}>
+            <ToastBanner
+              variant={feedback.variant}
+              title={feedback.title}
+              message={feedback.message}
+              onDismiss={() => setFeedback(null)}
+            />
+            {feedback.showViewWardrobe ? (
+              <VybeButton
+                label="View Updated Wardrobe"
+                rightIcon="chevron_right"
+                variant="olive"
+                size="compact"
+                onPress={() => router.push('/(tabs)/wardrobe')}
+                accessibilityLabel="Open updated wardrobe"
+              />
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* Studio Capture / Portrait Preview */}
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHeadingRow}>
+            <Text style={styles.sectionIndex}>01 · CAPTURE FRAME</Text>
+            {selectedImage ? (
+              <Pressable
+                hitSlop={8}
+                onPress={resetForm}
+                style={styles.removeTouch}
+                accessibilityRole="button"
+                accessibilityLabel="Remove selected photo"
+              >
+                <Text style={styles.removeInlineText}>Remove Photo</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {selectedImage ? (
+            <View style={styles.previewFrame}>
+              <Image
+                source={{ uri: selectedImage }}
+                style={styles.previewImage}
+                contentFit="contain"
+                transition={200}
+              />
+
+              <View style={styles.telemetryOverlayTop}>
+                <View style={styles.telemetryPill}>
+                  {predictingCategory ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={VybeColors.champagneSoft}
+                    />
+                  ) : (
+                    <View style={styles.telemetryDot} />
+                  )}
+                  <Text style={styles.telemetryPillText}>
+                    {predictingCategory
+                      ? 'AI SCANNING SILHOUETTE'
+                      : category.trim()
+                        ? `TAG · ${category.trim().toUpperCase()}`
+                        : 'STUDIO FRAME READY'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : (
+            <SectionCard
+              variant="linen"
+              padding={VybeSpacing.xl}
+              style={styles.emptyStudioFrame}
+            >
+              <View style={styles.reticleTopLeft} />
+              <View style={styles.reticleTopRight} />
+              <View style={styles.reticleBottomLeft} />
+              <View style={styles.reticleBottomRight} />
+
+              <View style={styles.studioIconRing}>
+                <AppIcon
+                  name="photo_camera"
+                  size={24}
+                  color={VybeColors.atelierOlive}
+                />
+              </View>
+              <Text style={styles.studioEmptyTitle}>Studio Frame</Text>
+            </SectionCard>
+          )}
+
+          <View style={styles.pickerRow}>
+            <VybeButton
+              label={selectedImage ? 'Replace Gallery' : 'Choose from Gallery'}
+              icon="photo_library"
+              variant="primary"
+              size="compact"
+              onPress={() => void openGallery()}
+              accessibilityLabel="Choose garment photo from gallery"
+              style={styles.galleryPickerFlex}
+            />
+            <VybeButton
+              label="Camera"
+              icon="photo_camera"
+              variant="secondary"
+              size="compact"
+              onPress={() => void openCamera()}
+              accessibilityLabel="Photograph garment with camera"
+              style={styles.cameraPickerFlex}
+            />
+          </View>
+        </View>
+
+        {/* AI Classification Readout */}
+        {predictingCategory || predictionMessage !== '' ? (
+          <SectionCard
+            variant="obsidian"
+            padding={VybeSpacing.md}
+            style={styles.aiReadoutCard}
+          >
+            <View style={styles.aiReadoutHeader}>
+              <View style={styles.aiBadgeRow}>
+                <AppIcon
+                  name="sparkles"
+                  size={15}
+                  color={VybeColors.champagneSoft}
+                />
+                <Text style={styles.aiReadoutEyebrow}>
+                  AI GARMENT CLASSIFIER
+                </Text>
+              </View>
+              {predictingCategory ? (
+                <ActivityIndicator
+                  size="small"
+                  color={VybeColors.champagneSoft}
+                />
+              ) : null}
+            </View>
+            <Text style={styles.aiReadoutBody}>{predictionMessage}</Text>
+          </SectionCard>
+        ) : null}
+
+        {/* Section 02: Identity & Category Sheet */}
+        <SectionCard
+          variant="elevated"
+          padding={VybeSpacing.lg}
+          style={styles.formSection}
+        >
+          <Text style={styles.sectionIndex}>02 · IDENTITY &amp; CATEGORY</Text>
+
+          <VybeTextInput
+            label="ITEM NAME *"
+            placeholder="e.g. Olive Oxford Shirt"
+            value={name}
+            onChangeText={setName}
+            onClear={() => setName('')}
+            accessibilityLabel="Item name"
+            containerStyle={styles.fieldGapTop}
+          />
+
+          <View style={styles.categoryHeaderRow}>
+            <Text style={styles.fieldLabelNoMargin}>CATEGORY *</Text>
+            <Pressable
+              onPress={() => setCategorySheetOpen(true)}
+              style={styles.allCatsHit}
+              accessibilityRole="button"
+              accessibilityLabel="Browse all garment categories"
+            >
+              <Text style={styles.expandLink}>
+                All Categories ({WARDROBE_CATEGORIES.length})
+              </Text>
+              <AppIcon
+                name="chevron_right"
+                size={14}
+                color={VybeColors.champagneBronze}
+              />
+            </Pressable>
+          </View>
+
+          <Pressable
+            onPress={() => setCategorySheetOpen(true)}
+            style={({ pressed }) => [
+              styles.categoryPickerField,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={
+              category ? `Selected category: ${category}. Tap to change.` : 'Select garment category'
+            }
+          >
+            <AppIcon
+              name="hanger"
+              size={17}
+              color={category ? VybeColors.atelierOlive : VybeColors.mutedStone}
+              active={Boolean(category)}
+            />
+            <Text
+              style={[
+                styles.categoryPickerText,
+                !category && styles.categoryPickerPlaceholder,
+              ]}
+            >
+              {category || 'Tap to choose category or pick quick tag below'}
+            </Text>
+            <AppIcon
+              name="chevron_right"
+              size={16}
+              color={VybeColors.champagneBronze}
+            />
+          </Pressable>
+
+          <ChipSelector
+            options={QUICK_CATEGORIES}
+            selected={category}
+            scrollable
+            onSelect={(val) => {
+              categoryEditedSincePhoto.current = true;
+              setCategory(val);
+            }}
+          />
+
+          <VybeTextInput
+            placeholder="Or enter a custom category..."
+            value={category}
+            onChangeText={(val) => {
+              categoryEditedSincePhoto.current = true;
+              setCategory(val);
+            }}
+            onClear={() => setCategory('')}
+            accessibilityLabel="Custom category"
+            containerStyle={styles.followInput}
+          />
+        </SectionCard>
+
+        {/* Section 03: Palette & Seasonality */}
+        <SectionCard
+          variant="elevated"
+          padding={VybeSpacing.lg}
+          style={styles.formSection}
+        >
+          <Text style={styles.sectionIndex}>03 · PALETTE &amp; SEASONALITY</Text>
+
+          <View style={styles.colorHeaderRow}>
+            <Text style={styles.fieldLabelNoMargin}>PRIMARY COLOR *</Text>
+            {activeColorSwatch ? (
+              <View style={styles.swatchPreviewRow}>
+                <View
+                  style={[
+                    styles.swatchDot,
+                    { backgroundColor: activeColorSwatch },
+                  ]}
+                />
+                <Text style={styles.swatchLabel}>{color.trim()}</Text>
+              </View>
+            ) : null}
+          </View>
+          <ChipSelector
+            options={COMMON_COLORS}
+            selected={color}
+            scrollable
+            onSelect={setColor}
+          />
+          <VybeTextInput
+            placeholder="Or type color (e.g. Charcoal, Teal)"
+            value={color}
+            onChangeText={setColor}
+            onClear={() => setColor('')}
+            accessibilityLabel="Custom primary color"
+            containerStyle={styles.followInput}
+          />
+
+          <Text style={styles.fieldLabel}>STYLE REGISTER</Text>
+          <ChipSelector
+            options={STYLES}
+            selected={style}
+            scrollable
+            onSelect={setStyle}
+          />
+
+          <Text style={styles.fieldLabel}>SEASONAL ROTATION</Text>
+          <ChipSelector
+            options={SEASONS}
+            selected={season}
+            scrollable
+            onSelect={setSeason}
+          />
+
+          <View style={styles.colorHeaderRow}>
+            <Text style={styles.fieldLabelNoMargin}>FABRIC (OPTIONAL)</Text>
+            <VybeButton
+              label={suggestingFabric ? 'Estimating…' : 'Suggest Fabric'}
+              variant="ghost"
+              size="compact"
+              disabled={suggestingFabric}
+              onPress={() => {
+                setSuggestingFabric(true);
+                void vybeApi
+                  .suggestGarmentFabric({ name, category, season, notes })
+                  .then((res) => {
+                    if (res.suggestedFabric) {
+                      setFabric(res.suggestedFabric);
+                    }
+                    setFabricHintNote(res.note);
+                  })
+                  .catch(() => {
+                    setFabricHintNote(
+                      'Fabric suggestion unavailable. Select manually or leave Unknown.'
+                    );
+                  })
+                  .finally(() => setSuggestingFabric(false));
+              }}
+              accessibilityLabel="Suggest fabric from garment cues"
+            />
+          </View>
+          <ChipSelector
+            options={GARMENT_FABRICS}
+            selected={fabric || 'Unknown'}
+            scrollable
+            onSelect={(val) => {
+              setFabric(val);
+              setFabricHintNote(null);
+            }}
+          />
+          {fabricHintNote ? (
+            <Text style={styles.swatchLabel}>{fabricHintNote}</Text>
+          ) : null}
+        </SectionCard>
+
+        {/* Section 04: Provenance & Notes */}
+        <SectionCard
+          variant="elevated"
+          padding={VybeSpacing.lg}
+          style={styles.formSection}
+        >
+          <Text style={styles.sectionIndex}>04 · PROVENANCE &amp; NOTES</Text>
+
+          <VybeTextInput
+            label="HOUSE OR BRAND (OPTIONAL)"
+            placeholder="e.g. Uniqlo, Zara, Local Tailor"
+            value={brand}
+            onChangeText={setBrand}
+            onClear={() => setBrand('')}
+            accessibilityLabel="Brand"
+            containerStyle={styles.fieldGapTop}
+          />
+
+          <VybeTextInput
+            label="STYLING NOTES (OPTIONAL)"
+            placeholder="Fit, fabric weight, tailoring cues, or preferred pairings..."
+            value={notes}
+            onChangeText={setNotes}
+            onClear={() => setNotes('')}
+            multiline
+            accessibilityLabel="Styling notes"
+            containerStyle={styles.fieldGapTop}
+          />
+        </SectionCard>
+
+        {/* Upload & Save CTA */}
+        <View style={styles.ctaWrap}>
+          {saving ? (
+            <ToastBanner
+              variant="info"
+              title={
+                uploadStage === 'uploading'
+                  ? 'Step 1 of 2 · Uploading Photograph'
+                  : 'Step 2 of 2 · Indexing Garment'
+              }
+              message={
+                uploadStage === 'uploading'
+                  ? 'Compressing and storing your studio image securely...'
+                  : 'Registering garment metadata in your digital wardrobe...'
+              }
+              style={styles.progressToast}
+            />
+          ) : null}
+
+          <VybeButton
+            label="Save to Wardrobe"
+            loadingLabel={
+              uploadStage === 'uploading'
+                ? 'Uploading Photo...'
+                : 'Saving to Wardrobe...'
+            }
+            icon="checkmark.circle"
+            variant="primary"
+            loading={saving}
+            disabled={saving}
+            onPress={() => void handleSave()}
+            accessibilityLabel="Save garment to wardrobe"
+          />
+        </View>
+      </ScreenContainer>
+
+      <BottomSheetModal
+        visible={categorySheetOpen}
+        eyebrow="GARMENT TAXONOMY"
+        title="Select Category"
+        onClose={() => setCategorySheetOpen(false)}
+      >
+        <Text style={styles.sheetHint}>
+          Choose the closet category that best fits this silhouette.
+        </Text>
         <ChipSelector
           options={WARDROBE_CATEGORIES}
           selected={category}
           onSelect={(val) => {
             categoryEditedSincePhoto.current = true;
             setCategory(val);
+            setCategorySheetOpen(false);
           }}
         />
-        <TextInput
-          style={[styles.input, styles.followInput]}
-          placeholder="Or enter a custom category..."
-          placeholderTextColor={VybeColors.mutedStone}
-          value={category}
-          onChangeText={(val) => {
-            categoryEditedSincePhoto.current = true;
-            setCategory(val);
-          }}
-          accessibilityLabel="Custom category"
-        />
-      </SectionCard>
-
-      {/* Section 03: Palette & Seasonality */}
-      <SectionCard variant="elevated" padding={VybeSpacing.lg} style={styles.formSection}>
-        <Text style={styles.sectionIndex}>03 · PALETTE &amp; SEASONALITY</Text>
-
-        <View style={styles.colorHeaderRow}>
-          <Text style={[styles.fieldLabel, { marginTop: 0, marginBottom: 0 }]}>
-            PRIMARY COLOR *
-          </Text>
-          {activeColorSwatch ? (
-            <View style={styles.swatchPreviewRow}>
-              <View
-                style={[styles.swatchDot, { backgroundColor: activeColorSwatch }]}
-              />
-              <Text style={styles.swatchLabel}>{color.trim()}</Text>
-            </View>
-          ) : null}
-        </View>
-        <ChipSelector
-          options={COMMON_COLORS}
-          selected={color}
-          onSelect={setColor}
-        />
-        <TextInput
-          style={[styles.input, styles.followInput]}
-          placeholder="Or type color (e.g. Charcoal, Teal)"
-          placeholderTextColor={VybeColors.mutedStone}
-          value={color}
-          onChangeText={setColor}
-          accessibilityLabel="Custom primary color"
-        />
-
-        <Text style={styles.fieldLabel}>STYLE REGISTER</Text>
-        <ChipSelector options={STYLES} selected={style} onSelect={setStyle} />
-
-        <Text style={styles.fieldLabel}>SEASONAL ROTATION</Text>
-        <ChipSelector options={SEASONS} selected={season} onSelect={setSeason} />
-      </SectionCard>
-
-      {/* Section 04: Provenance & Notes */}
-      <SectionCard variant="elevated" padding={VybeSpacing.lg} style={styles.formSection}>
-        <Text style={styles.sectionIndex}>04 · PROVENANCE &amp; NOTES</Text>
-
-        <Text style={styles.fieldLabel}>HOUSE OR BRAND (OPTIONAL)</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="e.g. Uniqlo, Zara, Local Tailor"
-          placeholderTextColor={VybeColors.mutedStone}
-          value={brand}
-          onChangeText={setBrand}
-          accessibilityLabel="Brand"
-        />
-
-        <Text style={styles.fieldLabel}>STYLING NOTES (OPTIONAL)</Text>
-        <TextInput
-          style={[styles.input, styles.notesInput]}
-          placeholder="Fit, fabric weight, tailoring cues, or preferred pairings..."
-          placeholderTextColor={VybeColors.mutedStone}
-          value={notes}
-          onChangeText={setNotes}
-          multiline
-          accessibilityLabel="Styling notes"
-        />
-      </SectionCard>
-
-      {/* Upload & Save CTA */}
-      <View style={styles.ctaWrap}>
-        {saving ? (
-          <ToastBanner
-            variant="info"
-            title={
-              uploadStage === 'uploading'
-                ? 'Step 1 of 2 · Uploading Photograph'
-                : 'Step 2 of 2 · Indexing Garment'
-            }
-            message={
-              uploadStage === 'uploading'
-                ? 'Compressing and storing your studio image securely...'
-                : 'Registering garment metadata in your digital wardrobe...'
-            }
-            style={styles.progressToast}
-          />
-        ) : null}
-
-        <Pressable
-          style={({ pressed }) => [
-            styles.saveBtn,
-            saving && styles.saveBtnDisabled,
-            pressed && !saving && styles.saveBtnPressed,
-          ]}
-          onPress={handleSave}
-          disabled={saving}
-          accessibilityRole="button"
-          accessibilityLabel="Save garment to wardrobe"
-        >
-          {saving ? (
-            <View style={styles.savingRow}>
-              <ActivityIndicator color={VybeColors.white} size="small" />
-              <Text style={styles.saveBtnText}>
-                {uploadStage === 'uploading'
-                  ? 'Uploading Photo...'
-                  : 'Saving to Wardrobe...'}
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.savingRow}>
-              <AppIcon name="checkmark.circle" size={18} color={VybeColors.white} />
-              <Text style={styles.saveBtnText}>Save to Wardrobe</Text>
-            </View>
-          )}
-        </Pressable>
-      </View>
-    </ScreenContainer>
-  </KeyboardAvoidingView>
+      </BottomSheetModal>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -622,41 +811,48 @@ const styles = StyleSheet.create({
   flexOne: {
     flex: 1,
   },
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: VybeMotion.pressScale }],
+  },
   scrollContent: {
     paddingBottom: VybeSpacing.xxl,
   },
-  resetHeaderBtn: {
-    paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: VybeSpacing.xxs + 2,
-    borderRadius: VybeRadii.pill,
-    borderWidth: 1,
-    borderColor: VybeColors.inputBorder,
-    backgroundColor: VybeColors.white,
+  progressStrip: {
+    flexDirection: 'row',
+    gap: VybeSpacing.xs,
+    marginBottom: VybeSpacing.md,
   },
-  resetHeaderText: {
-    ...VybeTypeScale.caption,
-    color: VybeColors.slateInk,
+  stepPill: {
+    flex: 1,
+    paddingVertical: 7,
+    paddingHorizontal: VybeSpacing.xs,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.linen,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    alignItems: 'center',
+  },
+  stepPillDone: {
+    backgroundColor: VybeColors.sageMist,
+    borderColor: VybeColors.sageBorder,
+  },
+  stepPillReady: {
+    backgroundColor: VybeColors.champagneSoft,
+    borderColor: VybeColors.softGold,
+  },
+  stepText: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 0.9,
+    color: VybeColors.mutedStone,
+  },
+  stepTextDone: {
+    color: VybeColors.atelierOlive,
   },
   bannerWrap: {
     marginBottom: VybeSpacing.lg,
     gap: VybeSpacing.xs,
-  },
-  viewWardrobeLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: VybeColors.sageMist,
-    borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.sageBorder,
-    paddingHorizontal: VybeSpacing.md,
-    paddingVertical: VybeSpacing.sm,
-  },
-  viewWardrobeText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 13,
-    lineHeight: 18,
-    color: VybeColors.atelierOlive,
   },
   sectionBlock: {
     marginBottom: VybeSpacing.lg,
@@ -673,14 +869,17 @@ const styles = StyleSheet.create({
     color: VybeColors.atelierOlive,
     marginBottom: VybeSpacing.xxs,
   },
+  removeTouch: {
+    minHeight: VybeLayout.touchTargetMin,
+    justifyContent: 'center',
+  },
   removeInlineText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 11.5,
     color: VybeColors.error,
   },
   emptyStudioFrame: {
-    minHeight: 236,
+    minHeight: 220,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
@@ -741,14 +940,6 @@ const styles = StyleSheet.create({
   studioEmptyTitle: {
     ...VybeTypeScale.lookTitle,
     color: VybeColors.ink,
-    marginBottom: VybeSpacing.xxs,
-  },
-  studioEmptyCopy: {
-    ...VybeTypeScale.bodySmall,
-    lineHeight: 19,
-    color: VybeColors.slateInk,
-    textAlign: 'center',
-    maxWidth: 280,
   },
   previewFrame: {
     width: '100%',
@@ -758,6 +949,7 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.linen,
     borderWidth: 1,
     borderColor: VybeColors.inputBorder,
+    padding: VybeSpacing.md,
     position: 'relative',
   },
   previewImage: {
@@ -776,7 +968,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: VybeSpacing.xxs + 2,
-    backgroundColor: 'rgba(20, 21, 19, 0.82)',
+    backgroundColor: VybeAlpha.obsidianOverlay82,
     paddingHorizontal: VybeSpacing.sm,
     paddingVertical: VybeSpacing.xxs + 2,
     borderRadius: VybeRadii.pill,
@@ -799,41 +991,11 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.xs,
     marginTop: VybeSpacing.sm,
   },
-  primaryPickerBtn: {
+  galleryPickerFlex: {
     flex: 1.4,
-    minHeight: 48,
-    backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.pill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: VybeSpacing.xs,
-    paddingHorizontal: VybeSpacing.md,
   },
-  primaryPickerText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 13,
-    lineHeight: 18,
-    color: VybeColors.white,
-  },
-  secondaryPickerBtn: {
+  cameraPickerFlex: {
     flex: 1,
-    minHeight: 48,
-    backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.pill,
-    borderWidth: 1,
-    borderColor: VybeColors.inputBorder,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: VybeSpacing.xs,
-    paddingHorizontal: VybeSpacing.md,
-  },
-  secondaryPickerText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 13,
-    lineHeight: 18,
-    color: VybeColors.obsidian,
   },
   aiReadoutCard: {
     marginBottom: VybeSpacing.lg,
@@ -864,12 +1026,60 @@ const styles = StyleSheet.create({
   formSection: {
     marginBottom: VybeSpacing.lg,
   },
+  fieldGapTop: {
+    marginTop: VybeSpacing.md,
+  },
   fieldLabel: {
     ...VybeTypeScale.eyebrow,
     letterSpacing: 1.2,
     color: VybeColors.slateInk,
     marginTop: VybeSpacing.md,
     marginBottom: VybeSpacing.xs,
+  },
+  fieldLabelNoMargin: {
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.2,
+    color: VybeColors.slateInk,
+  },
+  categoryHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: VybeSpacing.md,
+    marginBottom: VybeSpacing.xs,
+  },
+  allCatsHit: {
+    minHeight: VybeLayout.touchTargetMin,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  expandLink: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.champagneBronze,
+  },
+  categoryPickerField: {
+    minHeight: VybeLayout.inputHeight,
+    backgroundColor: VybeColors.canvas,
+    borderRadius: VybeRadii.md,
+    borderWidth: 1,
+    borderColor: VybeColors.inputBorder,
+    paddingHorizontal: VybeSpacing.sm + 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.xs,
+    marginBottom: VybeSpacing.sm,
+  },
+  categoryPickerText: {
+    flex: 1,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 14,
+    color: VybeColors.ink,
+  },
+  categoryPickerPlaceholder: {
+    fontFamily: VybeFonts.sansRegular,
+    color: VybeColors.mutedStone,
   },
   colorHeaderRow: {
     flexDirection: 'row',
@@ -894,23 +1104,8 @@ const styles = StyleSheet.create({
     ...VybeTypeScale.caption,
     color: VybeColors.slateInk,
   },
-  input: {
-    minHeight: 46,
-    backgroundColor: VybeColors.canvas,
-    borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
-    paddingHorizontal: VybeSpacing.sm + 2,
-    paddingVertical: VybeSpacing.xs + 3,
-    ...VybeTypeScale.body,
-    color: VybeColors.ink,
-  },
   followInput: {
     marginTop: VybeSpacing.xs,
-  },
-  notesInput: {
-    minHeight: 88,
-    textAlignVertical: 'top',
   },
   ctaWrap: {
     marginTop: VybeSpacing.xxs,
@@ -918,28 +1113,9 @@ const styles = StyleSheet.create({
   progressToast: {
     marginBottom: VybeSpacing.sm,
   },
-  saveBtn: {
-    minHeight: 54,
-    borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.obsidian,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: VybeSpacing.xl,
-  },
-  saveBtnDisabled: {
-    opacity: 0.72,
-  },
-  saveBtnPressed: {
-    opacity: 0.9,
-  },
-  savingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: VybeSpacing.xs,
-  },
-  saveBtnText: {
-    ...VybeTypeScale.button,
-    letterSpacing: 0.4,
-    color: VybeColors.white,
+  sheetHint: {
+    ...VybeTypeScale.bodySmall,
+    color: VybeColors.slateInk,
+    marginBottom: VybeSpacing.md,
   },
 });

@@ -46,8 +46,18 @@ const ICON_PAIRS: Record<string, { default: IoniconName; active: IoniconName }> 
   close: { default: 'close', active: 'close' },
   'chevron.right': { default: 'chevron-forward', active: 'chevron-forward' },
   chevron_right: { default: 'chevron-forward', active: 'chevron-forward' },
+  arrow_back: { default: 'arrow-back', active: 'arrow-back' },
   'clock.fill': { default: 'time-outline', active: 'time' },
   history: { default: 'time-outline', active: 'time' },
+  edit: { default: 'create-outline', active: 'create' },
+  trash: { default: 'trash-outline', active: 'trash' },
+  refresh: { default: 'refresh-outline', active: 'refresh' },
+  location: { default: 'location-outline', active: 'location' },
+  cloud: { default: 'partly-sunny-outline', active: 'partly-sunny' },
+  sunny: { default: 'sunny-outline', active: 'sunny' },
+  rainy: { default: 'rainy-outline', active: 'rainy' },
+  layers: { default: 'layers-outline', active: 'layers' },
+  bag: { default: 'bag-handle-outline', active: 'bag-handle' },
 
   // Media & camera
   'photo.on.rectangle': { default: 'images-outline', active: 'images' },

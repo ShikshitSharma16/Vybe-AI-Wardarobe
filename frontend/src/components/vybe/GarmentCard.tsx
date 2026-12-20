@@ -1,81 +1,133 @@
-import { Image } from 'expo-image';
-import { useState } from 'react';
+import { Image, ImageLoadEventData } from 'expo-image';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
 
 import {
+  VybeAlpha,
   VybeColors,
-  VybeElevation,
   VybeFonts,
+  VybeMotion,
   VybeRadii,
   VybeSpacing,
   VybeTypeScale,
 } from '@/constants/vybe';
 import { Garment } from '@/types/vybe';
+import { resolveGarmentCatalogueDisplay } from '@/utils/cataloguePresentation';
 import { AppIcon } from './AppIcon';
 
 type GarmentCardProps = {
   garment: Garment;
+  imageFit?: 'contain' | 'cover';
+  measuredAspectRatio?: number;
+  onMeasureAspectRatio?: (garmentId: string, ratio: number) => void;
   onPress: () => void;
 };
 
 /**
- * Editorial image-first archive tile using 3:4 lookbook proportions,
- * reliable non-collapsing image layout, and graceful fallback when missing/failed.
+ * Pinterest-style image-dominant pin tile.
+ * Adapts container aspect ratio to the actual loaded image dimensions so
+ * garments display naturally without distortion or boxed card clutter.
  */
-export function GarmentCard({ garment, onPress }: GarmentCardProps) {
+export function GarmentCard({
+  garment,
+  imageFit = 'contain',
+  measuredAspectRatio,
+  onMeasureAspectRatio,
+  onPress,
+}: GarmentCardProps) {
   const wearCount = garment.wearCount ?? 0;
-  const imageUri =
-    typeof garment.imageUrl === 'string' ? garment.imageUrl.trim() : '';
+  const catalogue = resolveGarmentCatalogueDisplay(garment, false);
+  const imageUri = catalogue.displayUri;
   const [failedUri, setFailedUri] = useState<string | null>(null);
+  const [localRatio, setLocalRatio] = useState<number | null>(null);
 
-  const imageError = imageUri.length > 0 && failedUri === imageUri;
-  const showImage = imageUri.length > 0 && !imageError;
+  const modelFailed =
+    catalogue.isModelWorn &&
+    failedUri === catalogue.modelUri &&
+    catalogue.originalUri.length > 0;
+  const activeUri = modelFailed ? catalogue.originalUri : imageUri;
+  const activeIsModel = catalogue.isModelWorn && !modelFailed;
+  const imageError = activeUri.length > 0 && failedUri === activeUri;
+  const showImage = activeUri.length > 0 && !imageError;
+
+  const effectiveAspectRatio =
+    localRatio ??
+    measuredAspectRatio ??
+    catalogue.framingSpec.aspectRatio;
+
+  const handleImageLoad = (event: ImageLoadEventData) => {
+    const w = event?.source?.width;
+    const h = event?.source?.height;
+    if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
+      const clamped = Math.max(0.62, Math.min(1.35, w / h));
+      setLocalRatio(clamped);
+      onMeasureAspectRatio?.(garment._id, clamped);
+    }
+  };
 
   return (
     <Pressable
-      style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.pin, pressed && styles.pressed]}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={`${garment.name}, ${garment.category}, ${garment.color}`}
     >
-      <View style={styles.imageFrame}>
+      <View style={[styles.imageWrap, { aspectRatio: effectiveAspectRatio }]}>
         {showImage ? (
-          <Image
-            key={imageUri}
-            source={{ uri: imageUri }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            transition={200}
-            cachePolicy="memory-disk"
-            onError={() => setFailedUri(imageUri)}
-          />
+          activeIsModel ? (
+            <Image
+              key={activeUri}
+              source={{ uri: activeUri }}
+              style={styles.garmentImage}
+              contentFit="cover"
+              contentPosition={catalogue.framingSpec.contentPosition}
+              transition={VybeMotion.fast}
+              cachePolicy="memory-disk"
+              onLoad={handleImageLoad}
+              onError={() => setFailedUri(activeUri)}
+            />
+          ) : (
+            <Image
+              key={activeUri}
+              source={{ uri: activeUri }}
+              style={styles.garmentImage}
+              contentFit={imageFit}
+              transition={VybeMotion.fast}
+              cachePolicy="memory-disk"
+              onLoad={handleImageLoad}
+              onError={() => setFailedUri(activeUri)}
+            />
+          )
         ) : (
           <View style={styles.fallbackFrame}>
             <AppIcon
               name="hanger"
-              size={24}
-              color={VybeColors.champagneBronze}
+              size={22}
+              color={VybeColors.mutedStone}
             />
             <Text style={styles.fallbackText}>IMAGE UNAVAILABLE</Text>
           </View>
         )}
 
-        <View style={styles.wearBadge}>
-          <Text style={styles.wearText}>{wearCount}×</Text>
-        </View>
+        {catalogue.isPending ? (
+          <View style={styles.pendingPill}>
+            <Text style={styles.pendingPillText}>PREPARING</Text>
+          </View>
+        ) : null}
+
+        {wearCount > 0 ? (
+          <View style={styles.wearPill}>
+            <Text style={styles.wearPillText}>{wearCount}×</Text>
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.captionBlock}>
-        <Text style={styles.categoryEyebrow} numberOfLines={1}>
-          {garment.category}
-        </Text>
         <Text style={styles.name} numberOfLines={1}>
           {garment.name}
         </Text>
         <Text style={styles.meta} numberOfLines={1}>
-          {garment.color}
-          {garment.style ? ` · ${garment.style}` : ''}
-          {garment.brand ? ` · ${garment.brand}` : ''}
+          {garment.category} · {garment.color}
         </Text>
       </View>
     </Pressable>
@@ -83,20 +135,23 @@ export function GarmentCard({ garment, onPress }: GarmentCardProps) {
 }
 
 const styles = StyleSheet.create({
-  tile: {
+  pin: {
     width: '100%',
   },
   pressed: {
-    opacity: 0.88,
-    transform: [{ scale: 0.985 }],
+    opacity: 0.9,
+    transform: [{ scale: VybeMotion.pressScale }],
   },
-  imageFrame: {
+  imageWrap: {
     width: '100%',
-    aspectRatio: 3 / 4,
-    borderRadius: VybeRadii.md,
+    borderRadius: VybeRadii.sm,
     overflow: 'hidden',
-    backgroundColor: VybeColors.linen,
-    ...VybeElevation.subtleCard,
+    backgroundColor: VybeColors.canvas,
+    position: 'relative',
+  },
+  garmentImage: {
+    width: '100%',
+    height: '100%',
   },
   fallbackFrame: {
     ...StyleSheet.absoluteFill,
@@ -104,7 +159,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: VybeSpacing.xs,
     paddingHorizontal: VybeSpacing.sm,
-    backgroundColor: VybeColors.linen,
+    backgroundColor: VybeColors.canvas,
   },
   fallbackText: {
     ...VybeTypeScale.eyebrow,
@@ -112,43 +167,51 @@ const styles = StyleSheet.create({
     color: VybeColors.mutedStone,
     textAlign: 'center',
   },
-  wearBadge: {
+  pendingPill: {
     position: 'absolute',
-    top: VybeSpacing.xs,
-    right: VybeSpacing.xs,
+    top: 8,
+    left: 8,
     zIndex: 2,
-    backgroundColor: 'rgba(20, 21, 19, 0.78)',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
+    backgroundColor: VybeColors.atelierOlive,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: VybeRadii.xs,
+  },
+  pendingPillText: {
+    ...VybeTypeScale.telemetry,
+    fontSize: 8.5,
+    color: VybeColors.white,
+  },
+  wearPill: {
+    position: 'absolute',
+    bottom: 8,
+    right: 8,
+    zIndex: 2,
+    backgroundColor: VybeAlpha.obsidianOverlay48,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
     borderRadius: VybeRadii.pill,
   },
-  wearText: {
+  wearPillText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10,
-    color: VybeColors.canvas,
+    fontSize: 9.5,
+    color: VybeColors.white,
   },
   captionBlock: {
-    paddingTop: VybeSpacing.xs,
+    paddingTop: 5,
     paddingHorizontal: 2,
-  },
-  categoryEyebrow: {
-    ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
-    color: VybeColors.champagneBronze,
-    marginBottom: 2,
+    gap: 1,
   },
   name: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 14,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 17,
     color: VybeColors.ink,
-    marginBottom: 1,
   },
   meta: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 11,
+    lineHeight: 14,
     color: VybeColors.mutedStone,
-    textTransform: 'capitalize',
   },
 });

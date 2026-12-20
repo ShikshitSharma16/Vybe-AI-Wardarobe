@@ -528,16 +528,16 @@ test('11. AI Stylist alternatives expose independent missing-item shopping rows 
     getAlternativeOutfitKey(alt1, 1, 'conv-1')
   );
 
-  const outfitsSource = fs.readFileSync(
-    resolve(frontendRoot, 'src/app/(tabs)/outfits.tsx'),
+  const threadSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/OutfitsAssistantThread.tsx'),
     'utf8'
   );
-  assert.match(outfitsSource, /altMissingSection/);
-  assert.match(outfitsSource, /SUGGESTED MISSING ITEMS/);
-  assert.match(outfitsSource, /getAlternativeMissingItemLookupKey/);
-  // Ensure ShoppingMissingItemRow appears in outfits.tsx for alternative cards and outer altOptionCard is a View
-  assert.match(outfitsSource, /<View[\s\S]{0,160}styles\.altOptionCard/);
-  assert.match(outfitsSource, /<ShoppingMissingItemRow[\s\S]{0,420}getAlternativeMissingItemLookupKey/);
+  assert.match(threadSource, /altMissingSection/);
+  assert.match(threadSource, /SUGGESTED MISSING ITEMS/);
+  assert.match(threadSource, /getAlternativeMissingItemLookupKey/);
+  // Ensure ShoppingMissingItemRow appears in OutfitsAssistantThread.tsx for alternative cards and outer altOptionCard is a View
+  assert.match(threadSource, /<View[\s\S]{0,160}styles\.altOptionCard/);
+  assert.match(threadSource, /<ShoppingMissingItemRow[\s\S]{0,420}getAlternativeMissingItemLookupKey/);
 });
 
 test('12. Saved Looks keep unique identities across duplicate titles/garments, restore Find Products guidance, and omit missing UI when complete', () => {
@@ -645,16 +645,16 @@ test('12. Saved Looks keep unique identities across duplicate titles/garments, r
   // Complete outfit retains empty missingItems so OutfitRecommendationCard hides missing section
   assert.deepEqual(recComplete.missingItems, []);
 
-  // Source wiring confirms outfits.tsx uses mapSavedOutfitToRecommendation & card renders Find Products when missingItems > 0
-  const outfitsSource = fs.readFileSync(
-    resolve(frontendRoot, 'src/app/(tabs)/outfits.tsx'),
+  // Source wiring confirms OutfitsSavedSection uses mapSavedOutfitToRecommendation & card renders Find Products when missingItems > 0
+  const savedSectionSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/OutfitsSavedSection.tsx'),
     'utf8'
   );
   const cardSource = fs.readFileSync(
     resolve(frontendRoot, 'src/components/vybe/OutfitRecommendationCard.tsx'),
     'utf8'
   );
-  assert.match(outfitsSource, /mapSavedOutfitToRecommendation\(saved\)/);
+  assert.match(savedSectionSource, /mapSavedOutfitToRecommendation\(item\)/);
   assert.match(cardSource, /outfit\.missingItems && outfit\.missingItems\.length > 0/);
   assert.match(cardSource, /outfit\.combinationKey \|\| outfit\.title/);
 });
@@ -835,6 +835,10 @@ test('Task 21D: Tap to Find Products is wired across ordinary/weather/optional m
     resolve(frontendRoot, 'src/app/(tabs)/outfits.tsx'),
     'utf8'
   );
+  const threadSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/OutfitsAssistantThread.tsx'),
+    'utf8'
+  );
   const typesSource = fs.readFileSync(
     resolve(frontendRoot, 'src/types/vybe.ts'),
     'utf8'
@@ -850,7 +854,9 @@ test('Task 21D: Tap to Find Products is wired across ordinary/weather/optional m
   // Card forwards outfitKey & onLookupProducts to ShoppingMissingItemRow, and keeps covered/neutral states free of CTA
   assert.match(cardSource, /outfitKey=\{outfit\.combinationKey \|\| outfit\.title\}/);
   assert.match(cardSource, /onLookupProducts=\{onFindShoppingProducts\}/);
-  assert.match(outfitsSource, /getAlternativeOutfitKey\(/);
+  assert.match(threadSource, /getAlternativeOutfitKey\(/);
+  assert.match(outfitsSource, /OutfitsAssistantThread/);
+  assert.doesNotMatch(rowSource, /Alert\.alert\(/);
   assert.match(typesSource, /export interface ShoppingProductsRequest[\s\S]*searchQuery\?: string;/);
 
   // Separate socks & cap requests forward independent slot and searchQuery
@@ -1110,16 +1116,16 @@ test('Task 21E: resolveOutfitShoppingPresentation fixes contradictory covered st
   assert.notEqual(fullyCovered.effectiveStatus, switchedMissing.effectiveStatus);
   assert.equal(switchedMissing.shouldRenderCta, true);
 
-  // Verify OutfitRecommendationCard & outfits.tsx both consume resolveOutfitShoppingPresentation cleanly
+  // Verify OutfitRecommendationCard & OutfitsAssistantThread both consume resolveOutfitShoppingPresentation cleanly
   const cardSource = fs.readFileSync(
     resolve(frontendRoot, 'src/components/vybe/OutfitRecommendationCard.tsx'),
     'utf8'
   );
-  const outfitsSource = fs.readFileSync(
-    resolve(frontendRoot, 'src/app/(tabs)/outfits.tsx'),
+  const threadSource = fs.readFileSync(
+    resolve(frontendRoot, 'src/components/vybe/OutfitsAssistantThread.tsx'),
     'utf8'
   );
   assert.match(cardSource, /resolveOutfitShoppingPresentation\(outfit\)/);
-  assert.match(outfitsSource, /resolveOutfitShoppingPresentation\(alt\)/);
+  assert.match(threadSource, /resolveOutfitShoppingPresentation\(alt\)/);
 });
 

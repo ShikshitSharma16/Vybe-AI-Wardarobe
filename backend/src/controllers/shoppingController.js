@@ -27,6 +27,10 @@ const DEFAULT_LABEL_BY_SLOT = {
   shoes: 'Versatile Footwear',
   traditional: 'Traditional Outfit',
   accessory: 'Tie or Watch',
+  belt: 'Leather Belt',
+  bracelet: 'Minimalist Bracelet',
+  'pocket-square': 'Silk Pocket Square',
+  fragrance: 'Eau de Parfum',
 };
 
 const OCCASION_BY_LOWER = new Map(
@@ -274,6 +278,14 @@ export const searchMissingItemProducts = async (req, res) => {
       budgetPreference,
       overallBudgetInr,
       categoryBudgetsInr,
+      excludeTitles:
+        slot === 'fragrance'
+          ? profile?.fragrancePreferences?.ownedFragrances || []
+          : [],
+      avoidTerms:
+        slot === 'fragrance'
+          ? profile?.fragrancePreferences?.avoidNotes || []
+          : [],
       catalogFetcher: ({
         slot: fSlot,
         label: fLabel,

@@ -5,6 +5,7 @@ import {
   getGarmentById,
   getGarments,
   markGarmentWorn,
+  retryGarmentCataloguePresentation,
   updateGarment,
 } from '../controllers/garmentController.js';
 
@@ -16,6 +17,7 @@ router.get('/:id', getGarmentById);
 router.patch('/:id', updateGarment);
 router.put('/:id', updateGarment);
 router.patch('/:id/wear', markGarmentWorn);
+router.post('/:id/catalogue-retry', retryGarmentCataloguePresentation);
 router.delete('/:id', deleteGarment);
 
 export default router;

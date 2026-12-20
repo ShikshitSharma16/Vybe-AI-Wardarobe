@@ -3,8 +3,10 @@ import mongoose from 'mongoose';
 import dns from 'node:dns';
 
 import { validateCloudinaryConfig } from './config/cloudinary.js';
-import { resolveUserContext } from './middleware/userContext.js';
+import { requireAuth } from './middleware/userContext.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+
+import authRoutes from './routes/authRoutes.js';
 
 import garmentRoutes from './routes/garmentRoutes.js';
 import outfitRoutes from './routes/outfitRoutes.js';
@@ -14,7 +16,11 @@ import assistantRoutes from './routes/assistantRoutes.js';
 import uploadRoutes from './routes/uploadRoutes.js';
 import aiRoutes from './routes/aiRoutes.js';
 import shoppingRoutes from './routes/shoppingRoutes.js';
+import tryOnRoutes from './routes/tryOnRoutes.js';
 import weatherRoutes from './routes/weatherRoutes.js';
+import companionRoutes from './routes/companionRoutes.js';
+import purchaseRoutes from './routes/purchaseRoutes.js';
+import agentRoutes from './routes/agentRoutes.js';
 
 // Use Google's DNS for MongoDB Atlas SRV lookups
 dns.setServers(['8.8.8.8']);
@@ -50,28 +56,32 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json({ limit: '2mb' }));
-app.use(resolveUserContext);
 
-// Health check
+// Health check & public auth endpoints
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     success: true,
     message: 'VYBE backend is running!',
     service: 'VYBE API',
-    userId: req.userId,
   });
 });
 
-// Modular VYBE routes
-app.use('/api/garments', garmentRoutes);
-app.use('/api/outfits', outfitRoutes);
-app.use('/api/history', historyRoutes);
-app.use('/api/profile', profileRoutes);
-app.use('/api/assistant', assistantRoutes);
-app.use('/api/upload', uploadRoutes);
-app.use('/api/ai', aiRoutes);
-app.use('/api/shopping', shoppingRoutes);
-app.use('/api/weather', weatherRoutes);
+app.use('/api/auth', authRoutes);
+
+// All wardrobe, styling, shopping, try-on, and companion routes require verified JWT auth
+app.use('/api/garments', requireAuth, garmentRoutes);
+app.use('/api/outfits', requireAuth, outfitRoutes);
+app.use('/api/history', requireAuth, historyRoutes);
+app.use('/api/profile', requireAuth, profileRoutes);
+app.use('/api/assistant', requireAuth, assistantRoutes);
+app.use('/api/upload', requireAuth, uploadRoutes);
+app.use('/api/ai', requireAuth, aiRoutes);
+app.use('/api/shopping', requireAuth, shoppingRoutes);
+app.use('/api/tryon', requireAuth, tryOnRoutes);
+app.use('/api/weather', requireAuth, weatherRoutes);
+app.use('/api/companion', requireAuth, companionRoutes);
+app.use('/api/purchases', purchaseRoutes);
+app.use('/api/agents', requireAuth, agentRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

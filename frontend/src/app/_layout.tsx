@@ -16,7 +16,7 @@ import {
   PlusJakartaSans_600SemiBold,
   PlusJakartaSans_700Bold,
 } from '@expo-google-fonts/plus-jakarta-sans';
-import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider, router, useSegments } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -24,23 +24,28 @@ import { useEffect, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { VybeSplashOverlay } from '@/components/vybe/VybeSplashOverlay';
+import { AuthProvider, useAuth } from '@/context/AuthContext';
 import {
   VybeColors,
   VybeFontFallbacks,
   VybeFonts,
+  getVybeSurfaceTheme,
 } from '@/constants/vybe';
 
 void SplashScreen.preventAutoHideAsync();
+
+// Intentional light-first Atelier palette; AI Voice surfaces selectively opt into dark Obsidian tokens.
+const lightSurface = getVybeSurfaceTheme('light');
 
 const VYBE_ROUTER_THEME = {
   ...DefaultTheme,
   colors: {
     ...DefaultTheme.colors,
-    background: VybeColors.canvas,
-    card: VybeColors.canvas,
-    text: VybeColors.ink,
-    border: VybeColors.hairline,
-    primary: VybeColors.obsidian,
+    background: lightSurface.canvas,
+    card: lightSurface.canvas,
+    text: lightSurface.textPrimary,
+    border: lightSurface.border,
+    primary: lightSurface.primaryActionBg,
   },
 };
 
@@ -88,38 +93,98 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <ThemeProvider value={VYBE_ROUTER_THEME}>
-        <StatusBar style="dark" />
-        <Stack
-          screenOptions={{
-            headerStyle: { backgroundColor: VybeColors.canvas },
-            headerTintColor: VybeColors.ink,
-            headerShadowVisible: false,
-            headerTitleStyle: {
-              fontFamily: stackTitleFont,
-              fontSize: 22,
-              color: VybeColors.ink,
-            },
-            headerBackTitleStyle: {
-              fontFamily: fontsLoaded
-                ? VybeFonts.sansMedium
-                : VybeFontFallbacks.sans,
-            },
-            contentStyle: { backgroundColor: VybeColors.canvas },
-          }}
-        >
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen
-            name="garment/[id]"
-            options={{ title: 'Archive Piece', headerBackTitle: 'Back' }}
-          />
-          <Stack.Screen
-            name="history"
-            options={{ title: 'Wear Ledger', headerBackTitle: 'Back' }}
-          />
-        </Stack>
-        <VybeSplashOverlay appReady={appReady} fontsReady={fontsLoaded} />
-      </ThemeProvider>
+      <AuthProvider>
+        <RootNavigator
+          appReady={appReady}
+          fontsLoaded={fontsLoaded}
+          stackTitleFont={stackTitleFont}
+        />
+      </AuthProvider>
     </SafeAreaProvider>
+  );
+}
+
+function RootNavigator({
+  appReady,
+  fontsLoaded,
+  stackTitleFont,
+}: {
+  appReady: boolean;
+  fontsLoaded: boolean;
+  stackTitleFont: string;
+}) {
+  const { user, loading } = useAuth();
+  const segments = useSegments();
+
+  useEffect(() => {
+    if (loading) return;
+    const first = segments[0] as string;
+    const onAuthRoute = first === 'login' || first === 'register';
+    if (!user && !onAuthRoute) {
+      router.replace('/login' as never);
+    } else if (user && onAuthRoute) {
+      router.replace('/(tabs)');
+    }
+  }, [user, loading, segments]);
+
+  return (
+    <ThemeProvider value={VYBE_ROUTER_THEME}>
+      <StatusBar style="dark" />
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: VybeColors.canvas },
+          headerTintColor: VybeColors.ink,
+          headerShadowVisible: false,
+          headerTitleStyle: {
+            fontFamily: stackTitleFont,
+            fontSize: 22,
+            color: VybeColors.ink,
+          },
+          headerBackTitleStyle: {
+            fontFamily: fontsLoaded
+              ? VybeFonts.sansMedium
+              : VybeFontFallbacks.sans,
+          },
+          contentStyle: { backgroundColor: VybeColors.canvas },
+        }}
+      >
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="login" options={{ headerShown: false }} />
+        <Stack.Screen name="register" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="garment/[id]"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="history"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="tryon"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="shopping-intelligence"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="edit-profile"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="my-style"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="my-activity"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="account-settings"
+          options={{ headerShown: false }}
+        />
+      </Stack>
+      <VybeSplashOverlay appReady={appReady} fontsReady={fontsLoaded} />
+    </ThemeProvider>
   );
 }

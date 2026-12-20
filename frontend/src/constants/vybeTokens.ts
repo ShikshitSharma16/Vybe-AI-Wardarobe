@@ -1,0 +1,368 @@
+/**
+ * Pure framework-agnostic VYBE Design System tokens (zero React Native runtime dependency).
+ * Re-exported in full by `src/constants/vybe.ts`.
+ */
+
+export const VYBE_BRAND = {
+  name: 'VYBE',
+  tagline: 'Simple. Stylish. Smart.',
+  shortTagline: 'SIMPLE · STYLISH · SMART',
+  selectedLogoMode: 'b3-hanger-monogram' as const,
+  approvedLogoVariant: 'B3 Final Refined',
+  masterSvg: 'frontend/assets/brand/refinement-review/b3-final-refined.svg',
+} as const;
+
+export const VybeColors = {
+  // Core Canvas & Surfaces (Light-first Warm Ivory Palette)
+  canvas: '#F7F3EB',
+  canvasWarm: '#EFEAE0',
+  white: '#FFFDFA',
+  pureWhite: '#FFFFFF',
+  linen: '#EDE7DC',
+  obsidian: '#141513',
+  carbonVeil: '#1C1E1A',
+  graphite: '#262823',
+  darkElevated: '#2D302A',
+
+  // Brand & Luxury Accents
+  champagne: '#E8D9C3',
+  softGold: '#C5A675',
+  champagneBronze: '#9A7B4F',
+  champagneSoft: '#F3ECE1',
+  warmTaupe: '#D8CEC0',
+  mutedSage: '#899487',
+  atelierOlive: '#333C2B',
+  atelierOliveSoft: '#5A654D',
+  sageMist: '#E7EAE0',
+  sageBorder: '#CBD2BF',
+
+  // Typography & Dividers
+  ink: '#181916',
+  charcoal: '#343630',
+  slateInk: '#4B4E46',
+  mutedStone: '#73766B',
+  hairline: '#E2DDD2',
+  inputBorder: '#D4CCBE',
+  focusBorder: '#9A7B4F',
+
+  // Semantic Status
+  success: '#1D633B',
+  successBg: '#E6F3EB',
+  warning: '#8A4B08',
+  warningBg: '#FDF2DE',
+  warningBorder: '#EAD0A6',
+  error: '#A6261B',
+  errorBg: '#FCEBEA',
+  errorBorder: '#F2C6C2',
+  info: '#333C2B',
+  infoBg: '#E7EAE0',
+} as const;
+
+export const VybeAlpha = {
+  obsidianOverlay48: 'rgba(20, 21, 19, 0.48)',
+  obsidianOverlay82: 'rgba(20, 21, 19, 0.84)',
+  ivoryOverlay92: 'rgba(247, 243, 235, 0.93)',
+  goldTint14: 'rgba(197, 166, 117, 0.14)',
+  goldTint22: 'rgba(197, 166, 117, 0.22)',
+  goldBorder35: 'rgba(197, 166, 117, 0.38)',
+  champagneBorder30: 'rgba(232, 217, 195, 0.30)',
+  whiteLine14: 'rgba(255, 253, 250, 0.14)',
+  whiteLine22: 'rgba(255, 253, 250, 0.22)',
+  whiteMuted65: 'rgba(255, 253, 250, 0.65)',
+  whiteMuted78: 'rgba(255, 253, 250, 0.78)',
+  whiteMuted86: 'rgba(255, 253, 250, 0.86)',
+  whiteTint08: 'rgba(255, 253, 250, 0.08)',
+  errorTint28: 'rgba(166, 38, 27, 0.28)',
+  errorBorder35: 'rgba(252, 235, 234, 0.35)',
+  skeletonBase: '#E9E3D7',
+  skeletonHighlight: '#F4EFE6',
+} as const;
+
+export const VybeThemes = {
+  light: {
+    mode: 'light' as const,
+    canvas: VybeColors.canvas,
+    surface: VybeColors.white,
+    surfaceSecondary: VybeColors.linen,
+    surfaceTint: VybeColors.champagneSoft,
+    textPrimary: VybeColors.ink,
+    textSecondary: VybeColors.charcoal,
+    textMuted: VybeColors.mutedStone,
+    accent: VybeColors.softGold,
+    accentDeep: VybeColors.champagneBronze,
+    primaryActionBg: VybeColors.obsidian,
+    primaryActionText: VybeColors.canvas,
+    border: VybeColors.hairline,
+    borderStrong: VybeColors.warmTaupe,
+  },
+  dark: {
+    mode: 'dark' as const,
+    canvas: VybeColors.obsidian,
+    surface: VybeColors.carbonVeil,
+    surfaceSecondary: VybeColors.graphite,
+    surfaceTint: VybeColors.darkElevated,
+    textPrimary: VybeColors.canvas,
+    textSecondary: VybeColors.champagne,
+    textMuted: VybeColors.mutedSage,
+    accent: VybeColors.softGold,
+    accentDeep: VybeColors.champagne,
+    primaryActionBg: VybeColors.softGold,
+    primaryActionText: VybeColors.obsidian,
+    border: VybeAlpha.whiteLine14,
+    borderStrong: VybeAlpha.goldBorder35,
+  },
+} as const;
+
+export type VybeSurfaceMode = keyof typeof VybeThemes;
+
+/**
+ * Light-first theme selector with explicit dark-surface pairing for Obsidian AI panels.
+ */
+export function getVybeSurfaceTheme(mode: VybeSurfaceMode = 'light') {
+  return VybeThemes[mode];
+}
+
+export const VybeGradients = {
+  obsidianVelvet: [VybeColors.obsidian, VybeColors.carbonVeil, '#22251F'] as const,
+  champagneMist: [VybeColors.champagneSoft, VybeColors.canvas] as const,
+  goldHairline: [VybeColors.champagneBronze, VybeColors.softGold] as const,
+} as const;
+
+export const VybeTheme = {
+  ...VybeColors,
+  background: VybeColors.canvas,
+  surface: VybeColors.white,
+  surfaceMuted: VybeColors.linen,
+  sageTint: VybeColors.sageMist,
+  sageStrong: VybeColors.sageBorder,
+  border: VybeColors.hairline,
+  inputBorder: VybeColors.inputBorder,
+  ink: VybeColors.ink,
+  inkSecondary: VybeColors.slateInk,
+  muted: VybeColors.mutedStone,
+  mutedLight: VybeColors.mutedStone,
+  olivePrimary: VybeColors.atelierOlive,
+  oliveAccent: VybeColors.champagneBronze,
+  oliveSoft: VybeColors.atelierOliveSoft,
+  dangerBg: VybeColors.errorBg,
+  dangerText: VybeColors.error,
+  warningBg: VybeColors.warningBg,
+  warningText: VybeColors.warning,
+  successBg: VybeColors.successBg,
+  successText: VybeColors.success,
+} as const;
+
+export const VybeFonts = {
+  serifRegular: 'CormorantGaramond_400Regular',
+  serifMedium: 'CormorantGaramond_500Medium',
+  serifSemiBold: 'CormorantGaramond_600SemiBold',
+  serifBold: 'CormorantGaramond_700Bold',
+  serifItalic: 'CormorantGaramond_500Medium_Italic',
+  sansRegular: 'PlusJakartaSans_400Regular',
+  sansMedium: 'PlusJakartaSans_500Medium',
+  sansSemiBold: 'PlusJakartaSans_600SemiBold',
+  sansBold: 'PlusJakartaSans_700Bold',
+  monoRegular: 'JetBrainsMono_400Regular',
+  monoMedium: 'JetBrainsMono_500Medium',
+  monoSemiBold: 'JetBrainsMono_600SemiBold',
+} as const;
+
+export const VybeTypeScale = {
+  heroDisplay: {
+    fontFamily: VybeFonts.serifBold,
+    fontSize: 33,
+    lineHeight: 38,
+    letterSpacing: -0.4,
+  },
+  screenTitle: {
+    fontFamily: VybeFonts.serifBold,
+    fontSize: 28,
+    lineHeight: 33,
+    letterSpacing: -0.3,
+  },
+  lookTitle: {
+    fontFamily: VybeFonts.serifSemiBold,
+    fontSize: 22,
+    lineHeight: 27,
+    letterSpacing: -0.2,
+  },
+  sectionHeading: {
+    fontFamily: VybeFonts.sansBold,
+    fontSize: 17,
+    lineHeight: 22,
+    letterSpacing: -0.2,
+  },
+  cardTitle: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 15,
+    lineHeight: 20,
+  },
+  body: {
+    fontFamily: VybeFonts.sansRegular,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  bodyMedium: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  supporting: {
+    fontFamily: VybeFonts.sansRegular,
+    fontSize: 13.5,
+    lineHeight: 20,
+  },
+  bodySmall: {
+    fontFamily: VybeFonts.sansRegular,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  label: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  caption: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  price: {
+    fontFamily: VybeFonts.monoSemiBold,
+    fontSize: 14,
+    lineHeight: 18,
+    letterSpacing: 0.2,
+  },
+  metadata: {
+    fontFamily: VybeFonts.sansRegular,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  eyebrow: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 10,
+    lineHeight: 14,
+    letterSpacing: 1.4,
+    textTransform: 'uppercase' as const,
+  },
+  telemetry: {
+    fontFamily: VybeFonts.monoSemiBold,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.6,
+  },
+  button: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 14,
+    lineHeight: 18,
+    letterSpacing: 0.2,
+  },
+} as const;
+
+export const VybeSpacing = {
+  xxs: 4,
+  xs: 8,
+  sm: 12,
+  md: 16,
+  lg: 24,
+  xl: 32,
+  xxl: 48,
+  screenGutter: 18,
+} as const;
+
+export const VybeRadii = {
+  xs: 6,
+  sm: 10,
+  md: 14,
+  lg: 18,
+  xl: 24,
+  pill: 999,
+} as const;
+
+export const VybeElevation = {
+  none: {
+    shadowColor: 'transparent',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  },
+  subtleCard: {
+    shadowColor: VybeColors.obsidian,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.045,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  elevatedHero: {
+    shadowColor: VybeColors.obsidian,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    elevation: 4,
+  },
+  atelierDock: {
+    shadowColor: VybeColors.obsidian,
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.07,
+    shadowRadius: 14,
+    elevation: 8,
+  },
+  sheet: {
+    shadowColor: VybeColors.obsidian,
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 20,
+    elevation: 12,
+  },
+} as const;
+
+export const VybeIconSizes = {
+  xs: 14,
+  sm: 16,
+  md: 20,
+  lg: 24,
+  xl: 28,
+} as const;
+
+export const VybeMotion = {
+  instant: 120,
+  fast: 180,
+  normal: 260,
+  slow: 360,
+  staggerStep: 45,
+  pressScale: 0.98,
+} as const;
+
+export const VybeBreakpoints = {
+  compactPhone: 360,
+  standardPhone: 412,
+  tablet: 720,
+} as const;
+
+export const VybeLayout = {
+  touchTargetMin: 44,
+  accessibleTargetMin: 48,
+  buttonHeight: 50,
+  compactButtonHeight: 42,
+  inputHeight: 48,
+  tabBarBaseHeight: 66,
+  maxContentWidth: 680,
+} as const;
+
+export const GARMENT_COLOR_SWATCHES: Record<string, string> = {
+  Black: '#181816',
+  White: '#F8F7F4',
+  Grey: '#8D8E89',
+  Navy: '#1F2D46',
+  Blue: '#3A628F',
+  Beige: '#D8CEBC',
+  Olive: '#4C583E',
+  Brown: '#6D4F38',
+  Green: '#3C6A4E',
+  Red: '#9B3532',
+  Burgundy: '#66242E',
+  Maroon: '#66242E',
+  Cream: '#EFE7D4',
+  Pink: '#D8A2AE',
+};

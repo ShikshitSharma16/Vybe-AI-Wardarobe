@@ -77,6 +77,9 @@ const CATEGORY_ROLE_MAP = {
   'pocket square': 'accessory',
   handkerchief: 'accessory',
   bag: 'accessory',
+  bracelet: 'accessory',
+  bangle: 'accessory',
+  wristband: 'accessory',
 };
 
 const NEUTRAL_COLORS = new Set([
@@ -578,6 +581,9 @@ export const getAccessoryKind = (garment) => {
   if (cat === 'belt' || /\bbelt\b/i.test(name)) {
     return 'belt';
   }
+  if (cat === 'bracelet' || cat === 'bangle' || cat === 'wristband' || /\b(bracelet|bangle|wristband)\b/i.test(name)) {
+    return 'bracelet';
+  }
   return 'other';
 };
 
@@ -588,11 +594,15 @@ const isAccessoryCompatibleForOutfit = (
   { hasTraditional = false } = {}
 ) => {
   if (!accessory || getGarmentRole(accessory) !== 'accessory') return false;
-  if (['Casual', 'Gym', 'College', 'Other'].includes(occasion)) {
+  if (['Gym', 'Other'].includes(occasion)) {
     return false;
   }
 
   const kind = getAccessoryKind(accessory);
+  if (['Casual', 'College'].includes(occasion) && !['watch', 'bracelet', 'belt'].includes(kind)) {
+    return false;
+  }
+
   const style = normalizeText(accessory.style);
   const name = normalizeText(accessory.name);
   const isSportyAccessory =

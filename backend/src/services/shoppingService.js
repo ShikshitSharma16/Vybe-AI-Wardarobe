@@ -22,6 +22,10 @@ export const SUPPORTED_BUDGET_CATEGORIES = [
   'shoes',
   'traditional',
   'accessory',
+  'belt',
+  'bracelet',
+  'pocket-square',
+  'fragrance',
 ];
 
 export const INDIAN_SHOPPING_RETAILERS = [
@@ -457,7 +461,11 @@ const BROADER_SLOT_FALLBACK_QUERIES = {
   outerwear: 'jacket',
   shoes: 'shoes',
   traditional: 'ethnic wear',
-  accessory: 'leather belt',
+  accessory: 'analog watch',
+  belt: 'leather belt',
+  bracelet: 'mens bracelet',
+  'pocket-square': 'pocket square',
+  fragrance: 'eau de parfum',
 };
 
 const SLOT_PRIMARY_NOUN = {
@@ -465,8 +473,12 @@ const SLOT_PRIMARY_NOUN = {
   bottom: 'trousers',
   outerwear: 'jacket',
   shoes: 'shoes',
-  traditional: 'ethnic wear',
-  accessory: 'belt',
+  traditional: 'kurta',
+  accessory: 'watch',
+  belt: 'belt',
+  bracelet: 'bracelet',
+  'pocket-square': 'pocket square',
+  fragrance: 'perfume',
 };
 
 const ACCESSORY_SEARCH_NOUNS = [
@@ -794,6 +806,22 @@ const SPECIFIC_ITEM_FAMILY_RULES = [
     requiredTerms: ['belt', 'belts'],
   },
   {
+    triggers: ['bracelet', 'bangle', 'wristband'],
+    requiredTerms: ['bracelet', 'bracelets', 'bangle', 'wristband', 'cuff'],
+  },
+  {
+    triggers: ['pocket square', 'handkerchief'],
+    requiredTerms: ['pocket square', 'pocket squares', 'handkerchief'],
+  },
+  {
+    triggers: ['cufflink', 'cufflinks'],
+    requiredTerms: ['cufflink', 'cufflinks'],
+  },
+  {
+    triggers: ['fragrance', 'perfume', 'cologne', 'parfum', 'scent', 'woody', 'citrus', 'aquatic', 'floral', 'spicy', 'amber', 'fresh'],
+    requiredTerms: ['perfume', 'perfumes', 'cologne', 'fragrance', 'fragrances', 'eau de parfum', 'eau de toilette', 'edp', 'edt', 'attar', 'mist'],
+  },
+  {
     triggers: ['sweater', 'pullover'],
     requiredTerms: ['sweater', 'sweaters', 'pullover', 'cardigan', 'knitwear'],
   },
@@ -1049,6 +1077,8 @@ export const fetchApprovedCatalogProducts = async ({
   budgetPreference = '2000-5000',
   overallBudgetInr = null,
   categoryBudgetsInr = null,
+  excludeTitles = [],
+  avoidTerms = [],
   catalogFetcher = null,
 }) => {
   const effectiveBudget = resolveEffectiveBudget({
@@ -1154,11 +1184,38 @@ export const fetchApprovedCatalogProducts = async ({
     const rawList = Array.isArray(providerResponse?.products)
       ? providerResponse.products
       : [];
+    const normalizedExcludeTitles = (excludeTitles || [])
+      .map((t) => String(t || '').trim().toLowerCase())
+      .filter((t) => t.length >= 3);
+    const normalizedAvoidTerms = (avoidTerms || [])
+      .map((t) => String(t || '').trim().toLowerCase())
+      .filter((t) => t.length >= 3);
+
     const normalized = rawList
       .map((raw) =>
         normalizeCatalogProductRecord(raw, { slot, label, effectiveBudget })
       )
-      .filter(Boolean);
+      .filter(Boolean)
+      .filter((item) => {
+        if (typeof item.relevanceScore === 'number' && item.relevanceScore <= 0) {
+          return false;
+        }
+        const titleLower = String(item.title || '').toLowerCase();
+        if (
+          normalizedExcludeTitles.some(
+            (ownedTitle) =>
+              titleLower.includes(ownedTitle) || ownedTitle.includes(titleLower)
+          )
+        ) {
+          return false;
+        }
+        if (
+          normalizedAvoidTerms.some((term) => containsTerm(titleLower, term))
+        ) {
+          return false;
+        }
+        return true;
+      });
 
     const withinBudget = sortCatalogProducts(
       normalized.filter(

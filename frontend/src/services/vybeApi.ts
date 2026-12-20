@@ -1,18 +1,31 @@
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { API_URL } from '@/config/api';
 import {
   AssistantResponse,
+  BudgetAwareSalesResponse,
+  BudgetIntelligenceSummary,
   CategoryPrediction,
   ConversationTurnResponse,
   Garment,
+  GarmentQualityEvaluation,
+  GarmentRoiMetrics,
+  MultiAgentOrchestrateResponse,
   OutfitRecommendation,
+  PendingWardrobeImport,
+  PurchaseRecord,
   SavedOutfit,
+  ShoppingIntelligenceOverview,
   ShoppingProductsRequest,
   ShoppingProductsResponse,
+  SpendingAnalysisSummary,
   StyleCheckEvaluation,
   StylingConversationState,
+  TryOnConfigResponse,
+  TryOnEvaluateResponse,
+  TryOnJob,
+  TryOnModelType,
   UserProfile,
   WardrobeStats,
   WearHistoryEntry,
@@ -24,6 +37,68 @@ import {
 } from '@/utils/voiceAssistant';
 
 const DEFAULT_TIMEOUT_MS = 15000;
+
+export interface AuthSessionResponse {
+  success: boolean;
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  user: {
+    id: string;
+    email: string;
+    name: string;
+  };
+}
+
+let activeAccessToken: string | null = null;
+let activeRefreshToken: string | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
+let authHooks: {
+  onTokensUpdated?: (session: {
+    accessToken: string;
+    refreshToken: string;
+    user: { id: string; email: string; name: string };
+  }) => Promise<void> | void;
+  onSessionExpired?: () => Promise<void> | void;
+} = {};
+
+async function tryRefreshSession(): Promise<boolean> {
+  if (!activeRefreshToken) return false;
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${API_URL}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: activeRefreshToken }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | AuthSessionResponse
+        | null;
+      if (!response.ok || !data?.accessToken || !data?.refreshToken) {
+        activeAccessToken = null;
+        activeRefreshToken = null;
+        await authHooks.onSessionExpired?.();
+        return false;
+      }
+      activeAccessToken = data.accessToken;
+      activeRefreshToken = data.refreshToken;
+      await authHooks.onTokensUpdated?.({
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken,
+        user: data.user,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
 
 export class VybeApiError extends Error {
   status: number;
@@ -44,10 +119,19 @@ export class VybeApiError extends Error {
 
 async function requestJson<T>(
   path: string,
-  options: RequestInit & { timeoutMs?: number } = {}
+  options: RequestInit & {
+    timeoutMs?: number;
+    skipAuth?: boolean;
+    _isRetry?: boolean;
+  } = {}
 ): Promise<T> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: externalSignal, ...fetchOptions } =
-    options;
+  const {
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    signal: externalSignal,
+    skipAuth = false,
+    _isRetry = false,
+    ...fetchOptions
+  } = options;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -60,13 +144,31 @@ async function requestJson<T>(
     }
   }
 
+  const headers = new Headers(fetchOptions.headers || {});
+  if (!skipAuth && activeAccessToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${activeAccessToken}`);
+  }
+
   try {
     const response = await fetch(`${API_URL}${path}`, {
       ...fetchOptions,
+      headers,
       signal: controller.signal,
     });
 
     const data = await response.json().catch(() => null);
+
+    if (
+      response.status === 401 &&
+      !skipAuth &&
+      !_isRetry &&
+      activeRefreshToken
+    ) {
+      const refreshed = await tryRefreshSession();
+      if (refreshed) {
+        return requestJson<T>(path, { ...options, _isRetry: true });
+      }
+    }
 
     if (!response.ok) {
       const errorMessage =
@@ -116,6 +218,51 @@ async function appendImageToFormData(
 }
 
 export const vybeApi = {
+  // Authentication
+  setActiveAuthTokens: (
+    accessToken: string | null,
+    refreshToken: string | null
+  ) => {
+    activeAccessToken = accessToken;
+    activeRefreshToken = refreshToken;
+  },
+
+  setAuthHooks: (hooks: typeof authHooks) => {
+    authHooks = hooks;
+  },
+
+  getAuthHeaders: (): Record<string, string> =>
+    activeAccessToken ? { Authorization: `Bearer ${activeAccessToken}` } : {},
+
+  auth: {
+    register: (email: string, password: string, name?: string) =>
+      requestJson<AuthSessionResponse>('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, name }),
+        skipAuth: true,
+      }),
+    login: (email: string, password: string) =>
+      requestJson<AuthSessionResponse>('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+        skipAuth: true,
+      }),
+    logout: () =>
+      requestJson<{ success: boolean }>('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: activeRefreshToken }),
+        skipAuth: true,
+      }),
+    me: () =>
+      requestJson<{
+        success: boolean;
+        user: { id: string; email: string; name: string };
+      }>('/api/auth/me'),
+  },
+
   // Garments
   getGarments: (params?: { category?: string; search?: string }) => {
     const query = new URLSearchParams();
@@ -132,7 +279,12 @@ export const vybeApi = {
   },
 
   getGarmentById: (id: string) =>
-    requestJson<{ success: boolean; garment: Garment }>(`/api/garments/${id}`),
+    requestJson<{
+      success: boolean;
+      garment: Garment;
+      qualityEvaluation?: GarmentQualityEvaluation | null;
+      roiMetrics?: GarmentRoiMetrics | null;
+    }>(`/api/garments/${id}`),
 
   createGarment: (payload: {
     name: string;
@@ -141,6 +293,8 @@ export const vybeApi = {
     brand?: string;
     style?: string;
     season?: string;
+    fabric?: string;
+    subcategory?: string;
     notes?: string;
     imageUrl: string;
   }) =>
@@ -158,7 +312,15 @@ export const vybeApi = {
     payload: Partial<
       Pick<
         Garment,
-        'name' | 'category' | 'color' | 'brand' | 'style' | 'season' | 'notes'
+        | 'name'
+        | 'category'
+        | 'color'
+        | 'brand'
+        | 'style'
+        | 'season'
+        | 'fabric'
+        | 'subcategory'
+        | 'notes'
       >
     >
   ) =>
@@ -182,7 +344,30 @@ export const vybeApi = {
       method: 'DELETE',
     }),
 
+  retryGarmentCatalogue: (id: string) =>
+    requestJson<{ success: boolean; garment: Garment }>(`/api/garments/${id}/catalogue-retry`, {
+      method: 'POST',
+    }),
+
   // Uploads & AI prediction
+  suggestGarmentFabric: (payload: {
+    name?: string;
+    category?: string;
+    season?: string;
+    notes?: string;
+  }) =>
+    requestJson<{
+      success: boolean;
+      suggestedFabric: string;
+      confidence: 'low' | 'medium';
+      uncertain: boolean;
+      note: string;
+    }>('/api/ai/suggest-fabric', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
   uploadImage: async (imageUri: string): Promise<string> => {
     const formData = new FormData();
     await appendImageToFormData(formData, 'image', imageUri);
@@ -461,6 +646,8 @@ export const vybeApi = {
     location?: string | null;
     departureHour?: number | null;
     targetDay?: 'today' | 'tomorrow';
+    preferredLanguage?: string;
+    previousLanguage?: string;
   }) =>
     requestJson<ConversationTurnResponse>('/api/assistant/conversations', {
       method: 'POST',
@@ -503,11 +690,33 @@ export const vybeApi = {
       { method: 'DELETE' }
     ),
 
+  orchestrateMultiAgent: (payload: {
+    prompt: string;
+    occasion?: string | null;
+    conversationId?: string | null;
+    lat?: number | null;
+    lon?: number | null;
+    location?: string | null;
+    departureHour?: number | null;
+    targetDay?: 'today' | 'tomorrow';
+    preferredLanguage?: string;
+    previousLanguage?: string;
+  }) =>
+    requestJson<MultiAgentOrchestrateResponse>('/api/agents/orchestrate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
   transcribeAssistantAudio: async (
     audioUri: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    preferredLanguage = 'auto'
   ): Promise<{ success: boolean; transcript: string }> => {
     const formData = new FormData();
+    if (preferredLanguage && preferredLanguage !== 'auto') {
+      formData.append('preferredLanguage', preferredLanguage);
+    }
 
     if (Platform.OS === 'web') {
       const blob = await fetch(audioUri).then((r) => r.blob());
@@ -626,5 +835,317 @@ export const vybeApi = {
       '/api/profile/reset-learning',
       { method: 'POST' }
     ),
+
+  // Virtual Try-On Studio
+  getTryOnConfig: () => requestJson<TryOnConfigResponse>('/api/tryon/config'),
+
+  evaluateTryOnOutfit: (
+    payload: {
+      garmentIds: string[];
+      occasion?: string;
+      title?: string;
+      location?: string | null;
+      lat?: number | null;
+      lon?: number | null;
+      targetDay?: 'today' | 'tomorrow';
+      departureHour?: number | null;
+    },
+    signal?: AbortSignal
+  ) =>
+    requestJson<TryOnEvaluateResponse>('/api/tryon/evaluate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+      timeoutMs: 20000,
+    }),
+
+  createTryOnJob: async (
+    payload: {
+      modelType: TryOnModelType;
+      builtinModelId?: string | null;
+      personImageUri: string;
+      outfitId?: string | null;
+      outfitTitle?: string;
+      occasion?: string;
+      selectedGarmentIds: string[];
+      photoConsentGranted?: boolean;
+      fitDisclaimerAccepted?: boolean;
+    },
+    signal?: AbortSignal
+  ): Promise<{ success: boolean; job: TryOnJob }> => {
+    const formData = new FormData();
+    formData.append('modelType', payload.modelType);
+    if (payload.builtinModelId) {
+      formData.append('builtinModelId', payload.builtinModelId);
+    }
+    if (payload.outfitId) {
+      formData.append('outfitId', payload.outfitId);
+    }
+    if (payload.outfitTitle) {
+      formData.append('outfitTitle', payload.outfitTitle);
+    }
+    if (payload.occasion) {
+      formData.append('occasion', payload.occasion);
+    }
+    formData.append(
+      'selectedGarmentIds',
+      JSON.stringify(payload.selectedGarmentIds)
+    );
+    formData.append(
+      'photoConsentGranted',
+      String(Boolean(payload.photoConsentGranted))
+    );
+    formData.append(
+      'fitDisclaimerAccepted',
+      String(Boolean(payload.fitDisclaimerAccepted))
+    );
+
+    const lowerUri = payload.personImageUri.toLowerCase();
+    const fileName = lowerUri.endsWith('.png')
+      ? 'tryon-person.png'
+      : lowerUri.endsWith('.webp')
+        ? 'tryon-person.webp'
+        : 'tryon-person.jpg';
+
+    let tempCacheFile: File | null = null;
+    try {
+      if (Platform.OS === 'web') {
+        const blob = await fetch(payload.personImageUri).then((r) => r.blob());
+        formData.append('personImage', blob, fileName);
+      } else if (
+        lowerUri.startsWith('http://') ||
+        lowerUri.startsWith('https://')
+      ) {
+        tempCacheFile = new File(Paths.cache, `tryon-${Date.now()}-${fileName}`);
+        const downloaded = await File.downloadFileAsync(
+          payload.personImageUri,
+          tempCacheFile,
+          { idempotent: true }
+        );
+        formData.append('personImage', downloaded as unknown as Blob);
+      } else {
+        // Native Expo Go path using expo-file-system File (compatible with WinterCG FormData)
+        const imageFile = new File(payload.personImageUri);
+        formData.append('personImage', imageFile as unknown as Blob);
+      }
+
+      return await requestJson<{ success: boolean; job: TryOnJob }>(
+        '/api/tryon/jobs',
+        {
+          method: 'POST',
+          body: formData,
+          signal,
+          timeoutMs: 30000,
+        }
+      );
+    } finally {
+      if (tempCacheFile) {
+        try {
+          tempCacheFile.delete();
+        } catch {
+          // Best-effort cleanup of temporary downloaded built-in model file
+        }
+      }
+    }
+  },
+
+  getTryOnJobStatus: (jobId: string, signal?: AbortSignal) =>
+    requestJson<{ success: boolean; job: TryOnJob }>(`/api/tryon/jobs/${jobId}`, {
+      signal,
+      timeoutMs: 15000,
+    }),
+
+  deleteTryOnJob: (jobId: string) =>
+    requestJson<{ success: boolean; deleted: boolean }>(
+      `/api/tryon/jobs/${jobId}`,
+      { method: 'DELETE', timeoutMs: 15000 }
+    ),
+
+  resolveProtectedTryOnImageUrl: (relativePath?: string | null) => {
+    if (!relativePath) return null;
+    if (relativePath.startsWith('http://') || relativePath.startsWith('https://')) {
+      return relativePath;
+    }
+    return `${API_URL}${relativePath}`;
+  },
+
+  getShoppingIntelligenceOverview: (signal?: AbortSignal) =>
+    requestJson<ShoppingIntelligenceOverview>('/api/purchases/overview', {
+      signal,
+      timeoutMs: 15000,
+    }),
+
+  addManualPurchase: (payload: {
+    retailer: string;
+    itemName: string;
+    category: string;
+    totalAmount: number;
+    currency?: string;
+    orderDate?: string;
+    orderId?: string;
+    notes?: string;
+  }) =>
+    requestJson<{
+      purchase: PurchaseRecord;
+      action: 'created' | 'updated';
+      spending: SpendingAnalysisSummary;
+      budget: BudgetIntelligenceSummary;
+    }>('/api/purchases/manual', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      timeoutMs: 15000,
+    }),
+
+  deletePurchaseRecord: (recordId: string) =>
+    requestJson<{
+      deleted: boolean;
+      spending: SpendingAnalysisSummary;
+      budget: BudgetIntelligenceSummary;
+    }>(`/api/purchases/${encodeURIComponent(recordId)}`, {
+      method: 'DELETE',
+      timeoutMs: 15000,
+    }),
+
+  saveMonthlyShoppingBudget: (payload: {
+    monthlyBudgetInr: number | null;
+    categoryBudgetsInr?: Record<string, number>;
+  }) =>
+    requestJson<{
+      spending: SpendingAnalysisSummary;
+      budget: BudgetIntelligenceSummary;
+    }>('/api/purchases/budget', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      timeoutMs: 15000,
+    }),
+
+  startGmailPurchaseConnect: () =>
+    requestJson<{ authUrl: string; configured: boolean }>(
+      '/api/purchases/sources/gmail/connect',
+      { method: 'POST', timeoutMs: 15000 }
+    ),
+
+  syncGmailPurchases: () =>
+    requestJson<{
+      syncResult: {
+        mode: string;
+        importedCount: number;
+        updatedCount: number;
+        skippedCount: number;
+        needsReviewCount: number;
+      };
+      sources: ShoppingIntelligenceOverview['sources'];
+      spending: SpendingAnalysisSummary;
+      budget: BudgetIntelligenceSummary;
+      purchases: PurchaseRecord[];
+    }>('/api/purchases/sources/gmail/sync', {
+      method: 'POST',
+      timeoutMs: 30000,
+    }),
+
+  disconnectGmailPurchases: (deleteRecords = false) =>
+    requestJson<{
+      disconnected: boolean;
+      deletedRecordsCount: number;
+      sources: ShoppingIntelligenceOverview['sources'];
+      spending: SpendingAnalysisSummary;
+      budget: BudgetIntelligenceSummary;
+    }>('/api/purchases/sources/gmail/disconnect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deleteRecords }),
+      timeoutMs: 15000,
+    }),
+
+  searchBudgetAwareSales: (payload: {
+    query: string;
+    category?: string;
+    maxBudgetInr?: number | null;
+    onlyVerifiedDiscounts?: boolean;
+  }) =>
+    requestJson<BudgetAwareSalesResponse>('/api/purchases/sales/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      timeoutMs: 20000,
+    }),
+
+  importPurchaseOrder: (payload: {
+    retailer: string;
+    orderId?: string | null;
+    orderDate?: string;
+    currency?: string;
+    source?: 'retailer_export' | 'gmail' | 'manual';
+    extractionConfidence?: 'high' | 'medium' | 'low';
+    items: {
+      name: string;
+      category?: string;
+      color?: string;
+      brand?: string;
+      fabric?: string;
+      size?: string;
+      imageUrl?: string;
+      unitPrice?: number | null;
+      quantity?: number;
+      sku?: string;
+    }[];
+  }) =>
+    requestJson<{
+      success: boolean;
+      duplicatePurchase: boolean;
+      purchase: PurchaseRecord;
+      autoCreatedGarments: Garment[];
+      pendingReviewItems: {
+        purchaseId: string;
+        itemIndex: number;
+        name: string;
+        missingFields: string[];
+      }[];
+      skippedDuplicates: { itemIndex: number; name: string }[];
+    }>('/api/purchases/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      timeoutMs: 15000,
+    }),
+
+  getPendingWardrobeImports: () =>
+    requestJson<{
+      success: boolean;
+      count: number;
+      pendingImports: PendingWardrobeImport[];
+    }>('/api/purchases/imports/pending'),
+
+  resolvePendingWardrobeImport: (
+    purchaseId: string,
+    itemIndex: number,
+    payload: {
+      action: 'confirm' | 'reject';
+      overrides?: {
+        name?: string;
+        category?: string;
+        color?: string;
+        brand?: string;
+        fabric?: string;
+        size?: string;
+        imageUrl?: string;
+        purchasePrice?: number | null;
+      };
+    }
+  ) =>
+    requestJson<{
+      success: boolean;
+      status: 'confirmed' | 'rejected';
+      garment: Garment | null;
+      purchase: PurchaseRecord;
+    }>(`/api/purchases/imports/${purchaseId}/items/${itemIndex}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      timeoutMs: 15000,
+    }),
 };
 

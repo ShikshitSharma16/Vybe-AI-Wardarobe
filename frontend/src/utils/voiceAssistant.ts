@@ -350,6 +350,8 @@ export interface SpeechDriver {
     options?: {
       rate?: number;
       pitch?: number;
+      language?: string;
+      voice?: string;
       onStart?: () => void;
       onDone?: () => void;
       onStopped?: () => void;
@@ -380,12 +382,16 @@ export const clampSpeechText = (
 export const speakStylistReply = async ({
   replyText,
   speechDriver,
+  language,
+  voice,
   onSpeakingChange,
   onSpeechError,
   onComplete,
 }: {
   replyText: string | null | undefined;
   speechDriver: SpeechDriver;
+  language?: string | null;
+  voice?: string | null;
   onSpeakingChange?: (speaking: boolean) => void;
   onSpeechError?: () => void;
   onComplete?: (outcome: 'done' | 'stopped' | 'error') => void;
@@ -414,6 +420,8 @@ export const speakStylistReply = async ({
     speechDriver.speak(cleanReply, {
       rate: 1.0,
       pitch: 1.0,
+      ...(language ? { language } : {}),
+      ...(voice ? { voice } : {}),
       onStart: () => onSpeakingChange?.(true),
       onDone: () => finish('done'),
       onStopped: () => finish('stopped'),

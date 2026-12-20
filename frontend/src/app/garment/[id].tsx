@@ -2,46 +2,62 @@ import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
 import { AppIcon } from '@/components/vybe/AppIcon';
 import { ChipSelector } from '@/components/vybe/ChipSelector';
+import { ConfirmationDialog } from '@/components/vybe/ConfirmationDialog';
 import { ScreenContainer } from '@/components/vybe/ScreenContainer';
 import { SectionCard } from '@/components/vybe/SectionCard';
 import { StatusBanner } from '@/components/vybe/StatusBanner';
+import { ToastBanner } from '@/components/vybe/ToastBanner';
+import { VybeButton } from '@/components/vybe/VybeButton';
+import { VybeTextInput } from '@/components/vybe/VybeTextInput';
 import {
   COMMON_COLORS,
+  GARMENT_COLOR_SWATCHES,
+  GARMENT_FABRICS,
   SEASONS,
   STYLES,
+  VybeAlpha,
   VybeColors,
   VybeElevation,
   VybeFonts,
   VybeLayout,
+  VybeMotion,
   VybeRadii,
   VybeSpacing,
   VybeTypeScale,
   WARDROBE_CATEGORIES,
 } from '@/constants/vybe';
 import { vybeApi } from '@/services/vybeApi';
-import { Garment } from '@/types/vybe';
+import { Garment, GarmentQualityEvaluation, GarmentRoiMetrics } from '@/types/vybe';
+import { resolveGarmentCatalogueDisplay } from '@/utils/cataloguePresentation';
 
 export default function GarmentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [garment, setGarment] = useState<Garment | null>(null);
+  const [qualityEvaluation, setQualityEvaluation] =
+    useState<GarmentQualityEvaluation | null>(null);
+  const [roiMetrics, setRoiMetrics] = useState<GarmentRoiMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failedHeroUri, setFailedHeroUri] = useState<string | null>(null);
+  const [viewOriginal, setViewOriginal] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [bannerFeedback, setBannerFeedback] = useState<{
+    variant: 'success' | 'error' | 'warning';
+    title: string;
+    message: string;
+  } | null>(null);
 
   // Edit form fields
   const [name, setName] = useState('');
@@ -50,6 +66,8 @@ export default function GarmentDetailScreen() {
   const [brand, setBrand] = useState('');
   const [style, setStyle] = useState('Casual');
   const [season, setSeason] = useState('All-Season');
+  const [fabric, setFabric] = useState('');
+  const [fabricHintNote, setFabricHintNote] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
 
   const populateForm = (item: Garment) => {
@@ -59,6 +77,8 @@ export default function GarmentDetailScreen() {
     setBrand(item.brand || '');
     setStyle(item.style || 'Casual');
     setSeason(item.season || 'All-Season');
+    setFabric(item.fabric || '');
+    setFabricHintNote(null);
     setNotes(item.notes || '');
   };
 
@@ -69,6 +89,8 @@ export default function GarmentDetailScreen() {
     try {
       const res = await vybeApi.getGarmentById(id);
       setGarment(res.garment);
+      setQualityEvaluation(res.qualityEvaluation || null);
+      setRoiMetrics(res.roiMetrics || null);
       populateForm(res.garment);
     } catch (err) {
       setError(
@@ -88,6 +110,8 @@ export default function GarmentDetailScreen() {
         const res = await vybeApi.getGarmentById(id);
         if (!active) return;
         setGarment(res.garment);
+        setQualityEvaluation(res.qualityEvaluation || null);
+        setRoiMetrics(res.roiMetrics || null);
         populateForm(res.garment);
         setError(null);
       } catch (err) {
@@ -109,15 +133,17 @@ export default function GarmentDetailScreen() {
   const handleSaveEdit = async () => {
     if (!garment) return;
     if (!name.trim() || !category.trim() || !color.trim()) {
-      Alert.alert(
-        'Missing details',
-        'Name, category, and color are required.'
-      );
+      setBannerFeedback({
+        variant: 'warning',
+        title: 'Missing Details',
+        message: 'Name, category, and color are required.',
+      });
       return;
     }
 
     try {
       setBusy(true);
+      setBannerFeedback(null);
       const res = await vybeApi.updateGarment(garment._id, {
         name: name.trim(),
         category: category.trim(),
@@ -125,17 +151,24 @@ export default function GarmentDetailScreen() {
         brand: brand.trim(),
         style,
         season,
+        fabric: fabric.trim(),
         notes: notes.trim(),
       });
       setGarment(res.garment);
       populateForm(res.garment);
       setEditing(false);
-      Alert.alert('Updated', 'Clothing details updated.');
+      setBannerFeedback({
+        variant: 'success',
+        title: 'Piece Updated',
+        message: 'Clothing details updated in your archive.',
+      });
     } catch (err) {
-      Alert.alert(
-        'Error',
-        err instanceof Error ? err.message : 'Could not update garment.'
-      );
+      setBannerFeedback({
+        variant: 'error',
+        title: 'Update Failed',
+        message:
+          err instanceof Error ? err.message : 'Could not update garment.',
+      });
     } finally {
       setBusy(false);
     }
@@ -145,14 +178,21 @@ export default function GarmentDetailScreen() {
     if (!garment) return;
     try {
       setBusy(true);
+      setBannerFeedback(null);
       const res = await vybeApi.markGarmentWorn(garment._id);
       setGarment(res.garment);
-      Alert.alert('Logged', 'Garment marked as worn!');
+      setBannerFeedback({
+        variant: 'success',
+        title: 'Wear Logged',
+        message: 'Garment marked as worn today.',
+      });
     } catch (err) {
-      Alert.alert(
-        'Error',
-        err instanceof Error ? err.message : 'Could not mark garment as worn.'
-      );
+      setBannerFeedback({
+        variant: 'error',
+        title: 'Could Not Log Wear',
+        message:
+          err instanceof Error ? err.message : 'Could not mark garment as worn.',
+      });
     } finally {
       setBusy(false);
     }
@@ -160,52 +200,93 @@ export default function GarmentDetailScreen() {
 
   const handleDelete = () => {
     if (!garment) return;
-    Alert.alert(
-      'Delete clothing item?',
-      'This item will be permanently removed from your wardrobe.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              setBusy(true);
-              await vybeApi.deleteGarment(garment._id);
-              router.back();
-            } catch (err) {
-              Alert.alert(
-                'Error',
-                err instanceof Error ? err.message : 'Could not delete garment.'
-              );
-              setBusy(false);
-            }
-          },
-        },
-      ]
-    );
+    setDeleteConfirmOpen(true);
   };
 
-  const heroUri =
-    typeof garment?.imageUrl === 'string' ? garment.imageUrl.trim() : '';
+  const confirmDeleteGarment = async () => {
+    if (!garment) return;
+    try {
+      setBusy(true);
+      await vybeApi.deleteGarment(garment._id);
+      setDeleteConfirmOpen(false);
+      router.back();
+    } catch (err) {
+      setDeleteConfirmOpen(false);
+      setBannerFeedback({
+        variant: 'error',
+        title: 'Delete Failed',
+        message:
+          err instanceof Error ? err.message : 'Could not delete garment.',
+      });
+      setBusy(false);
+    }
+  };
+
+  const catalogueDisplay = garment
+    ? resolveGarmentCatalogueDisplay(garment, viewOriginal)
+    : null;
+  const rawHeroUri = catalogueDisplay?.displayUri || '';
+  const modelFailed =
+    Boolean(catalogueDisplay?.isModelWorn) &&
+    failedHeroUri === catalogueDisplay?.modelUri &&
+    Boolean(catalogueDisplay?.originalUri);
+  const heroUri = modelFailed ? (catalogueDisplay?.originalUri || '') : rawHeroUri;
+  const heroIsModel = Boolean(catalogueDisplay?.isModelWorn) && !modelFailed;
   const heroImageBroken =
     heroUri.length === 0 || (heroUri.length > 0 && failedHeroUri === heroUri);
+  const colorSwatch = garment ? GARMENT_COLOR_SWATCHES[garment.color] || null : null;
 
   return (
     <KeyboardAvoidingView
       style={styles.flexOne}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <ScreenContainer edges={['bottom']}>
+      <ScreenContainer edges={['top', 'bottom']}>
+        <View style={styles.topNavBar}>
+          <Pressable
+            onPress={() => router.back()}
+            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Back to wardrobe"
+          >
+            <AppIcon name="arrow_back" size={18} color={VybeColors.ink} />
+          </Pressable>
+          <View style={styles.flexOne}>
+            <Text style={styles.navEyebrow}>DIGITAL ARCHIVE</Text>
+            <Text style={styles.navTitle}>Archive Piece</Text>
+          </View>
+          {garment && !editing ? (
+            <VybeButton
+              label="Edit"
+              icon="edit"
+              variant="secondary"
+              size="compact"
+              onPress={() => setEditing(true)}
+              accessibilityLabel="Edit garment details"
+            />
+          ) : null}
+        </View>
+
         <StatusBanner
           loading={loading}
           loadingText="Loading piece details..."
           error={error}
-          onRetry={loadGarment}
+          onRetry={() => void loadGarment()}
         />
+
+        {bannerFeedback ? (
+          <ToastBanner
+            variant={bannerFeedback.variant}
+            title={bannerFeedback.title}
+            message={bannerFeedback.message}
+            onDismiss={() => setBannerFeedback(null)}
+            style={styles.feedbackBanner}
+          />
+        ) : null}
 
         {garment ? (
           <>
+            {/* Studio Matte Hero Portrait */}
             <View style={styles.heroFrame}>
               {heroImageBroken ? (
                 <View style={styles.heroFallback}>
@@ -220,198 +301,379 @@ export default function GarmentDetailScreen() {
                 <Image
                   source={{ uri: heroUri }}
                   style={styles.heroImage}
-                  contentFit="cover"
+                  contentFit={heroIsModel ? 'cover' : 'contain'}
+                  contentPosition={
+                    heroIsModel
+                      ? catalogueDisplay?.framingSpec.contentPosition || 'center'
+                      : 'center'
+                  }
                   transition={220}
                   cachePolicy="memory-disk"
                   onError={() => setFailedHeroUri(heroUri)}
                 />
               )}
+
+              <View style={styles.heroCatBadge}>
+                <Text style={styles.heroCatBadgeText}>
+                  {garment.category.toUpperCase()}
+                </Text>
+              </View>
             </View>
 
-          {!editing ? (
-            <View style={styles.specSection}>
-              <View style={styles.headerRow}>
-                <Text style={styles.categoryEyebrow}>{garment.category}</Text>
-                <Pressable
-                  onPress={() => setEditing(true)}
-                  style={styles.editLinkBtn}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Edit garment details"
-                >
-                  <Text style={styles.editLink}>Edit Details</Text>
-                </Pressable>
+            {catalogueDisplay?.hasReadyModelImage ? (
+              <View style={styles.catalogueToggleRow}>
+                <VybeButton
+                  label="Model View"
+                  variant={!viewOriginal ? 'primary' : 'secondary'}
+                  size="compact"
+                  onPress={() => setViewOriginal(false)}
+                  accessibilityLabel="Show model-worn catalogue view"
+                />
+                <VybeButton
+                  label="Original Photo"
+                  variant={viewOriginal ? 'primary' : 'secondary'}
+                  size="compact"
+                  onPress={() => setViewOriginal(true)}
+                  accessibilityLabel="Show original uploaded garment photo"
+                />
               </View>
-
-              <Text style={styles.title}>{garment.name}</Text>
-
-              {/* Hairline Editorial Spec Table */}
-              <View style={styles.specTable}>
-                <View style={styles.specRow}>
-                  <Text style={styles.specLabel}>COLOR</Text>
-                  <Text style={styles.specValue}>{garment.color}</Text>
-                </View>
-                <View style={styles.specRow}>
-                  <Text style={styles.specLabel}>STYLE</Text>
-                  <Text style={styles.specValue}>
-                    {garment.style || 'Casual'}
-                  </Text>
-                </View>
-                <View style={styles.specRow}>
-                  <Text style={styles.specLabel}>SEASON</Text>
-                  <Text style={styles.specValue}>
-                    {garment.season || 'All-Season'}
-                  </Text>
-                </View>
-                <View style={styles.specRow}>
-                  <Text style={styles.specLabel}>BRAND</Text>
-                  <Text style={styles.specValue}>
-                    {garment.brand || 'Not specified'}
-                  </Text>
-                </View>
-                <View style={styles.specRow}>
-                  <Text style={styles.specLabel}>WEAR COUNT</Text>
-                  <Text style={styles.specValue}>
-                    {garment.wearCount} times
-                  </Text>
-                </View>
-                <View style={[styles.specRow, styles.specRowLast]}>
-                  <Text style={styles.specLabel}>LAST WORN</Text>
-                  <Text style={styles.specValue}>
-                    {garment.lastWornAt
-                      ? new Date(garment.lastWornAt).toLocaleDateString()
-                      : 'Never worn'}
-                  </Text>
-                </View>
-              </View>
-
-              {garment.notes ? (
-                <View style={styles.notesBlock}>
-                  <Text style={styles.specLabel}>NOTES</Text>
-                  <Text style={styles.notesText}>{garment.notes}</Text>
-                </View>
-              ) : null}
-
-              <Pressable
-                style={[styles.primaryBtn, busy && styles.disabled]}
-                onPress={handleMarkWorn}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel="Mark as Worn Today"
-              >
-                {busy ? (
-                  <ActivityIndicator color={VybeColors.canvas} size="small" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>Mark as Worn Today</Text>
-                )}
-              </Pressable>
-
-              <Pressable
-                style={styles.deleteBtn}
-                onPress={handleDelete}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel="Delete Item"
-              >
-                <Text style={styles.deleteBtnText}>Delete Item</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <SectionCard variant="elevated">
-              <Text style={styles.editHeading}>Edit Garment</Text>
-
-              <Text style={styles.fieldLabel}>Name *</Text>
-              <TextInput
-                style={styles.input}
-                value={name}
-                onChangeText={setName}
-                accessibilityLabel="Garment name"
-              />
-
-              <Text style={styles.fieldLabel}>Category *</Text>
-              <ChipSelector
-                options={WARDROBE_CATEGORIES}
-                selected={category}
-                onSelect={setCategory}
-              />
-
-              <Text style={styles.fieldLabel}>Color *</Text>
-              <ChipSelector
-                options={COMMON_COLORS}
-                selected={color}
-                onSelect={setColor}
-              />
-              <TextInput
-                style={[styles.input, { marginTop: VybeSpacing.xs }]}
-                value={color}
-                onChangeText={setColor}
-                accessibilityLabel="Custom garment color"
-              />
-
-              <Text style={styles.fieldLabel}>Style</Text>
-              <ChipSelector
-                options={STYLES}
-                selected={style}
-                onSelect={setStyle}
-              />
-
-              <Text style={styles.fieldLabel}>Season</Text>
-              <ChipSelector
-                options={SEASONS}
-                selected={season}
-                onSelect={setSeason}
-              />
-
-              <Text style={styles.fieldLabel}>Brand</Text>
-              <TextInput
-                style={styles.input}
-                value={brand}
-                onChangeText={setBrand}
-                accessibilityLabel="Garment brand"
-              />
-
-              <Text style={styles.fieldLabel}>Notes</Text>
-              <TextInput
-                style={[styles.input, styles.notesInput]}
-                value={notes}
-                onChangeText={setNotes}
-                multiline
-                accessibilityLabel="Garment notes"
-              />
-
-              <View style={styles.editActions}>
-                <Pressable
-                  style={styles.cancelBtn}
-                  onPress={() => {
-                    populateForm(garment);
-                    setEditing(false);
+            ) : catalogueDisplay?.isFailed ? (
+              <View style={styles.catalogueToggleRow}>
+                <VybeButton
+                  label="Retry Model View"
+                  variant="secondary"
+                  size="compact"
+                  loading={busy}
+                  onPress={async () => {
+                    if (!garment) return;
+                    setBusy(true);
+                    try {
+                      const res = await vybeApi.retryGarmentCatalogue(garment._id);
+                      setGarment(res.garment);
+                    } finally {
+                      setBusy(false);
+                    }
                   }}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="Cancel garment edits"
-                >
-                  <Text style={styles.cancelBtnText}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.saveEditBtn, busy && styles.disabled]}
-                  onPress={handleSaveEdit}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="Save garment changes"
-                >
-                  {busy ? (
-                    <ActivityIndicator color={VybeColors.canvas} size="small" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>Save Changes</Text>
-                  )}
-                </Pressable>
+                  accessibilityLabel="Retry catalogue model presentation"
+                />
               </View>
-            </SectionCard>
-          )}
-        </>
-      ) : null}
-    </ScreenContainer>
-  </KeyboardAvoidingView>
+            ) : null}
+
+            {!editing ? (
+              <View style={styles.specSection}>
+                <Text style={styles.title}>{garment.name}</Text>
+
+                {/* 3-Metric Editorial Quick Tiles */}
+                <SectionCard
+                  variant="elevated"
+                  padding={VybeSpacing.md}
+                  style={styles.quickMetricsCard}
+                >
+                  <View style={styles.quickMetricsRow}>
+                    <View style={styles.metricCell}>
+                      <Text style={styles.metricValue}>
+                        {garment.wearCount}×
+                      </Text>
+                      <Text style={styles.metricLabel}>WEARS</Text>
+                    </View>
+                    <View style={styles.metricDivider} />
+                    <View style={styles.metricCell}>
+                      <Text style={styles.metricValueText} numberOfLines={1}>
+                        {garment.style || 'Casual'}
+                      </Text>
+                      <Text style={styles.metricLabel}>STYLE</Text>
+                    </View>
+                    <View style={styles.metricDivider} />
+                    <View style={styles.metricCell}>
+                      <Text style={styles.metricValueText} numberOfLines={1}>
+                        {garment.season || 'All-Season'}
+                      </Text>
+                      <Text style={styles.metricLabel}>SEASON</Text>
+                    </View>
+                  </View>
+                </SectionCard>
+
+                {/* Provenance & Metadata Dossier */}
+                <SectionCard
+                  variant="hairline"
+                  padding={VybeSpacing.md}
+                  style={styles.dossierCard}
+                >
+                  <View style={styles.specRow}>
+                    <Text style={styles.specLabel}>COLOR</Text>
+                    <View style={styles.colorValueRow}>
+                      {colorSwatch ? (
+                        <View
+                          style={[
+                            styles.swatchDot,
+                            { backgroundColor: colorSwatch },
+                          ]}
+                        />
+                      ) : null}
+                      <Text style={styles.specValue}>{garment.color}</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.specRow}>
+                    <Text style={styles.specLabel}>HOUSE / BRAND</Text>
+                    <Text style={styles.specValue}>
+                      {garment.brand || 'Not specified'}
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.specRow,
+                      !garment.notes && !garment.fabric && styles.specRowLast,
+                    ]}
+                  >
+                    <Text style={styles.specLabel}>LAST WORN</Text>
+                    <Text style={styles.specValue}>
+                      {garment.lastWornAt
+                        ? new Date(garment.lastWornAt).toLocaleDateString()
+                        : 'Never worn'}
+                    </Text>
+                  </View>
+
+                  {garment.fabric ? (
+                    <View
+                      style={[
+                        styles.specRow,
+                        !garment.notes && styles.specRowLast,
+                      ]}
+                    >
+                      <Text style={styles.specLabel}>FABRIC</Text>
+                      <Text style={styles.specValue}>{garment.fabric}</Text>
+                    </View>
+                  ) : null}
+
+                  {garment.notes ? (
+                    <View style={styles.notesBlock}>
+                      <Text style={styles.specLabel}>STYLING NOTES</Text>
+                      <Text style={styles.notesText}>{garment.notes}</Text>
+                    </View>
+                  ) : null}
+                </SectionCard>
+
+                {qualityEvaluation || roiMetrics ? (
+                  <SectionCard
+                    variant="linen"
+                    padding={VybeSpacing.md}
+                    style={styles.evalCard}
+                  >
+                    <View style={styles.evalHeaderRow}>
+                      <Text style={styles.specLabel}>QUALITY &amp; VALUE</Text>
+                      {qualityEvaluation?.overallScore !== null &&
+                      qualityEvaluation?.overallScore !== undefined ? (
+                        <Text style={styles.evalScoreBadge}>
+                          {qualityEvaluation.overallScore}/100
+                        </Text>
+                      ) : (
+                        <Text style={styles.evalScoreMuted}>ADD DETAILS</Text>
+                      )}
+                    </View>
+
+                    {qualityEvaluation?.breakdown &&
+                    qualityEvaluation.breakdown.length > 0 ? (
+                      <View style={styles.evalBreakdownRow}>
+                        {qualityEvaluation.breakdown.map((dim) => (
+                          <View key={dim.key} style={styles.evalChip}>
+                            <Text style={styles.evalChipText}>
+                              {dim.label}: {dim.score}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+
+                    {roiMetrics ? (
+                      <Text style={styles.evalMetaText}>
+                        {roiMetrics.costPerWearInr !== null
+                          ? `Cost per wear: ₹${Math.round(roiMetrics.costPerWearInr)} · ${roiMetrics.valueLabel}`
+                          : roiMetrics.cpwStatus === 'unworn'
+                            ? 'Unworn yet — wear to calculate cost per wear'
+                            : 'Add purchase price to calculate cost per wear'}
+                        {roiMetrics.compatiblePeers > 0
+                          ? ` · Pairs with ${roiMetrics.compatiblePeers} owned piece(s)`
+                          : ''}
+                      </Text>
+                    ) : null}
+
+                    {qualityEvaluation?.missingDataFields &&
+                    qualityEvaluation.missingDataFields.length > 0 ? (
+                      <Text style={styles.evalMissingText}>
+                        Missing (not penalized):{' '}
+                        {qualityEvaluation.missingDataFields.join(', ')}
+                      </Text>
+                    ) : null}
+                  </SectionCard>
+                ) : null}
+
+                <View style={styles.actionGroup}>
+                  <VybeButton
+                    label="Mark as Worn Today"
+                    icon="checkmark.circle"
+                    variant="primary"
+                    loading={busy}
+                    onPress={() => void handleMarkWorn()}
+                    accessibilityLabel="Mark as Worn Today"
+                  />
+
+                  <VybeButton
+                    label="Delete Item"
+                    icon="trash"
+                    variant="destructive"
+                    disabled={busy}
+                    onPress={handleDelete}
+                    accessibilityLabel="Delete Item"
+                  />
+                </View>
+              </View>
+            ) : (
+              <SectionCard variant="elevated" padding={VybeSpacing.lg}>
+                <Text style={styles.editHeading}>Edit Garment</Text>
+
+                <VybeTextInput
+                  label="NAME *"
+                  value={name}
+                  onChangeText={setName}
+                  onClear={() => setName('')}
+                  accessibilityLabel="Garment name"
+                  containerStyle={styles.inputGap}
+                />
+
+                <Text style={styles.fieldLabel}>CATEGORY *</Text>
+                <ChipSelector
+                  options={WARDROBE_CATEGORIES}
+                  selected={category}
+                  scrollable
+                  onSelect={setCategory}
+                />
+
+                <Text style={styles.fieldLabel}>COLOR *</Text>
+                <ChipSelector
+                  options={COMMON_COLORS}
+                  selected={color}
+                  scrollable
+                  onSelect={setColor}
+                />
+                <VybeTextInput
+                  value={color}
+                  onChangeText={setColor}
+                  onClear={() => setColor('')}
+                  placeholder="Custom color..."
+                  accessibilityLabel="Custom garment color"
+                  containerStyle={styles.followInputGap}
+                />
+
+                <Text style={styles.fieldLabel}>STYLE</Text>
+                <ChipSelector
+                  options={STYLES}
+                  selected={style}
+                  scrollable
+                  onSelect={setStyle}
+                />
+
+                <Text style={styles.fieldLabel}>SEASON</Text>
+                <ChipSelector
+                  options={SEASONS}
+                  selected={season}
+                  scrollable
+                  onSelect={setSeason}
+                />
+
+                <Text style={styles.fieldLabel}>FABRIC</Text>
+                <ChipSelector
+                  options={GARMENT_FABRICS}
+                  selected={fabric || 'Unknown'}
+                  scrollable
+                  onSelect={(val) => {
+                    setFabric(val);
+                    setFabricHintNote(null);
+                  }}
+                />
+                <VybeButton
+                  label="Suggest Fabric"
+                  variant="ghost"
+                  size="compact"
+                  onPress={() => {
+                    void vybeApi
+                      .suggestGarmentFabric({ name, category, season, notes })
+                      .then((res) => {
+                        if (res.suggestedFabric) setFabric(res.suggestedFabric);
+                        setFabricHintNote(res.note);
+                      })
+                      .catch(() => {
+                        setFabricHintNote('Select fabric manually or leave Unknown.');
+                      });
+                  }}
+                  accessibilityLabel="Suggest fabric"
+                />
+                {fabricHintNote ? (
+                  <Text style={styles.notesText}>{fabricHintNote}</Text>
+                ) : null}
+
+                <VybeTextInput
+                  label="BRAND"
+                  value={brand}
+                  onChangeText={setBrand}
+                  onClear={() => setBrand('')}
+                  placeholder="Optional brand or tailor"
+                  accessibilityLabel="Garment brand"
+                  containerStyle={styles.inputGapTop}
+                />
+
+                <VybeTextInput
+                  label="NOTES"
+                  value={notes}
+                  onChangeText={setNotes}
+                  onClear={() => setNotes('')}
+                  placeholder="Fit, fabric weight, styling cues..."
+                  multiline
+                  accessibilityLabel="Garment notes"
+                  containerStyle={styles.inputGapTop}
+                />
+
+                <View style={styles.editActions}>
+                  <VybeButton
+                    label="Cancel"
+                    variant="secondary"
+                    disabled={busy}
+                    onPress={() => {
+                      populateForm(garment);
+                      setEditing(false);
+                    }}
+                    accessibilityLabel="Cancel garment edits"
+                    style={styles.flexOne}
+                  />
+                  <VybeButton
+                    label="Save Changes"
+                    variant="primary"
+                    loading={busy}
+                    onPress={() => void handleSaveEdit()}
+                    accessibilityLabel="Save garment changes"
+                    style={styles.flexOne}
+                  />
+                </View>
+              </SectionCard>
+            )}
+          </>
+        ) : null}
+      </ScreenContainer>
+
+      <ConfirmationDialog
+        visible={deleteConfirmOpen}
+        eyebrow="REMOVE PIECE"
+        title="Delete clothing item?"
+        message="This piece will be permanently removed from your digital wardrobe and future outfit generations."
+        confirmLabel="Delete"
+        cancelLabel="Keep Piece"
+        destructive
+        busy={busy}
+        onConfirm={() => void confirmDeleteGarment()}
+        onCancel={() => setDeleteConfirmOpen(false)}
+      />
+    </KeyboardAvoidingView>
   );
 }
 
@@ -419,21 +681,75 @@ const styles = StyleSheet.create({
   flexOne: {
     flex: 1,
   },
+  catalogueToggleRow: {
+    flexDirection: 'row',
+    gap: VybeSpacing.sm,
+    marginBottom: VybeSpacing.md,
+  },
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: VybeMotion.pressScale }],
+  },
+  topNavBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.sm,
+    marginBottom: VybeSpacing.md,
+  },
+  backBtn: {
+    width: VybeLayout.touchTargetMin,
+    height: VybeLayout.touchTargetMin,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    color: VybeColors.champagneBronze,
+  },
+  navTitle: {
+    ...VybeTypeScale.lookTitle,
+    color: VybeColors.ink,
+  },
+  feedbackBanner: {
+    marginBottom: VybeSpacing.md,
+  },
   heroFrame: {
     width: '100%',
     aspectRatio: 4 / 5,
     borderRadius: VybeRadii.lg,
     overflow: 'hidden',
     backgroundColor: VybeColors.linen,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    padding: VybeSpacing.md,
     marginBottom: VybeSpacing.lg,
+    position: 'relative',
     ...VybeElevation.subtleCard,
   },
-  heroFallback: {
+  heroCatBadge: {
     position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
+    top: VybeSpacing.sm,
+    left: VybeSpacing.sm,
+    backgroundColor: VybeAlpha.obsidianOverlay82,
+    borderWidth: 1,
+    borderColor: VybeAlpha.champagneBorder30,
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 5,
+  },
+  heroCatBadgeText: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 1.1,
+    color: VybeColors.champagneSoft,
+  },
+  heroFallback: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: VybeSpacing.xs,
@@ -450,35 +766,49 @@ const styles = StyleSheet.create({
   specSection: {
     paddingBottom: VybeSpacing.md,
   },
-  headerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: VybeSpacing.xxs,
-  },
-  categoryEyebrow: {
-    ...VybeTypeScale.eyebrow,
-    color: VybeColors.champagneBronze,
-  },
-  editLinkBtn: {
-    minHeight: VybeLayout.touchTargetMin,
-    justifyContent: 'center',
-  },
-  editLink: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 13,
-    color: VybeColors.atelierOlive,
-  },
   title: {
     ...VybeTypeScale.screenTitle,
     color: VybeColors.ink,
     marginBottom: VybeSpacing.md,
   },
-  specTable: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
+  quickMetricsCard: {
     marginBottom: VybeSpacing.md,
+  },
+  quickMetricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  metricCell: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  metricDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 28,
+    backgroundColor: VybeColors.hairline,
+    marginHorizontal: VybeSpacing.xs,
+  },
+  metricValue: {
+    fontFamily: VybeFonts.serifBold,
+    fontSize: 22,
+    lineHeight: 26,
+    color: VybeColors.ink,
+  },
+  metricValueText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 13,
+    lineHeight: 22,
+    color: VybeColors.ink,
+  },
+  metricLabel: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9,
+    letterSpacing: 1.1,
+    color: VybeColors.champagneBronze,
+    marginTop: 2,
+  },
+  dossierCard: {
+    marginBottom: VybeSpacing.lg,
   },
   specRow: {
     flexDirection: 'row',
@@ -497,51 +827,38 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: VybeColors.mutedStone,
   },
-  specValue: {
+  colorValueRow: {
     flex: 1,
-    textAlign: 'right',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+  },
+  swatchDot: {
+    width: 10,
+    height: 10,
+    borderRadius: VybeRadii.pill,
+    borderWidth: 1,
+    borderColor: VybeColors.inputBorder,
+  },
+  specValue: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 14,
     color: VybeColors.ink,
     textTransform: 'capitalize',
+    textAlign: 'right',
   },
   notesBlock: {
-    paddingVertical: VybeSpacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: VybeColors.hairline,
-    marginBottom: VybeSpacing.sm,
+    paddingTop: VybeSpacing.sm,
     gap: 4,
   },
   notesText: {
     ...VybeTypeScale.bodySmall,
+    lineHeight: 20,
     color: VybeColors.slateInk,
   },
-  primaryBtn: {
-    minHeight: VybeLayout.buttonHeight,
-    backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: VybeSpacing.md,
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-  primaryBtnText: {
-    ...VybeTypeScale.button,
-    color: VybeColors.canvas,
-  },
-  deleteBtn: {
-    minHeight: VybeLayout.buttonHeight,
-    backgroundColor: VybeColors.errorBg,
-    borderRadius: VybeRadii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: VybeSpacing.sm,
-  },
-  deleteBtnText: {
-    ...VybeTypeScale.button,
-    color: VybeColors.error,
+  actionGroup: {
+    gap: VybeSpacing.sm,
   },
   editHeading: {
     ...VybeTypeScale.lookTitle,
@@ -549,51 +866,71 @@ const styles = StyleSheet.create({
     marginBottom: VybeSpacing.xs,
   },
   fieldLabel: {
-    ...VybeTypeScale.caption,
-    fontFamily: VybeFonts.sansSemiBold,
-    color: VybeColors.ink,
-    marginTop: VybeSpacing.sm,
-    marginBottom: 6,
+    ...VybeTypeScale.eyebrow,
+    letterSpacing: 1.2,
+    color: VybeColors.slateInk,
+    marginTop: VybeSpacing.md,
+    marginBottom: VybeSpacing.xs,
   },
-  input: {
-    minHeight: VybeLayout.inputHeight,
-    borderWidth: 1,
-    borderColor: VybeColors.inputBorder,
-    borderRadius: VybeRadii.md,
-    paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: 10,
-    fontFamily: VybeFonts.sansRegular,
-    fontSize: 14,
-    color: VybeColors.ink,
-    backgroundColor: VybeColors.canvas,
+  inputGap: {
+    marginBottom: VybeSpacing.xs,
   },
-  notesInput: {
-    minHeight: 74,
-    textAlignVertical: 'top',
+  followInputGap: {
+    marginTop: VybeSpacing.xs,
+  },
+  inputGapTop: {
+    marginTop: VybeSpacing.md,
   },
   editActions: {
     flexDirection: 'row',
     gap: VybeSpacing.sm,
-    marginTop: VybeSpacing.md,
+    marginTop: VybeSpacing.lg,
   },
-  cancelBtn: {
-    flex: 1,
-    minHeight: VybeLayout.buttonHeight,
-    backgroundColor: VybeColors.linen,
-    borderRadius: VybeRadii.pill,
+  evalCard: {
+    gap: VybeSpacing.xs + 2,
+  },
+  evalHeaderRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
   },
-  cancelBtnText: {
-    ...VybeTypeScale.button,
+  evalScoreBadge: {
+    fontFamily: VybeFonts.monoSemiBold,
+    fontSize: 13,
+    color: VybeColors.atelierOlive,
+  },
+  evalScoreMuted: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 10,
+    letterSpacing: 1,
     color: VybeColors.slateInk,
   },
-  saveEditBtn: {
-    flex: 1,
-    minHeight: VybeLayout.buttonHeight,
-    backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
+  evalBreakdownRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  evalChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: VybeRadii.xs,
+    backgroundColor: VybeColors.white,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+  },
+  evalChipText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 11.5,
+    color: VybeColors.ink,
+  },
+  evalMetaText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 12.5,
+    color: VybeColors.ink,
+  },
+  evalMissingText: {
+    fontFamily: VybeFonts.sansRegular,
+    fontSize: 11.5,
+    color: VybeColors.slateInk,
   },
 });

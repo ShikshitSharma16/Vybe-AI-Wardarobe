@@ -94,6 +94,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: VybeSpacing.xs,
     paddingVertical: 2,
+    paddingRight: VybeSpacing.lg,
   },
   wrapRow: {
     flexDirection: 'row',
@@ -105,10 +106,10 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: VybeColors.hairline,
-    paddingRight: VybeSpacing.md,
+    paddingRight: VybeSpacing.lg,
   },
   chip: {
-    minHeight: 40,
+    minHeight: VybeLayout.touchTargetMin,
     justifyContent: 'center',
     paddingVertical: 8,
     paddingHorizontal: 14,

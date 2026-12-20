@@ -18,6 +18,7 @@ import {
   mergeWeatherMissingItems,
 } from '../services/weatherStylingService.js';
 import { fetchWeatherContext } from '../services/weatherService.js';
+import { enrichOutfitWithStylistIntelligence } from '../services/stylistIntelligenceService.js';
 import {
   handleConversationalStylingTurn,
   handleStylingAssistantRequest,
@@ -148,6 +149,14 @@ export const askStylingAssistant = async (req, res) => {
       liveWeather,
     });
 
+    if (result?.recommendedOutfit) {
+      result.recommendedOutfit = enrichOutfitWithStylistIntelligence({
+        outfit: result.recommendedOutfit,
+        allGarments: garments,
+        weatherContext: liveWeather?.ok ? liveWeather : null,
+      });
+    }
+
     res.json({
       success: true,
       ...result,
@@ -208,6 +217,16 @@ export const createConversation = async (req, res) => {
 
     appendTurnMessages(conversation, userDisplayText, turnResult);
     await conversation.save();
+
+    if (turnResult?.recommendedOutfit) {
+      const ownedGarments = await Garment.find(buildUserFilter(req.userId)).lean();
+      turnResult.recommendedOutfit = enrichOutfitWithStylistIntelligence({
+        outfit: turnResult.recommendedOutfit,
+        allGarments: ownedGarments,
+        weatherContext: conversation.lastWeatherContext || null,
+        season: conversation.currentSeason || 'All-Season',
+      });
+    }
 
     res.status(201).json({
       success: true,
@@ -357,16 +376,22 @@ export const getConversation = async (req, res) => {
           pairedColors,
         });
 
-        recommendedOutfit = {
-          ...hydratedBaseOutfit,
-          ...(weatherGuidance ? { weatherGuidance } : {}),
-          missingItems: authoritativeState.authoritativeMissingItems,
-          purchaseStatus: authoritativeState.purchaseStatus,
-          explanation:
-            conversation.messages?.slice(-1)[0]?.text || '',
-          score: typeof savedRec.score === 'number' ? savedRec.score : 80,
-          source: 'multi-turn-deterministic-assistant',
-        };
+        recommendedOutfit = enrichOutfitWithStylistIntelligence({
+          outfit: {
+            ...hydratedBaseOutfit,
+            ...(weatherGuidance ? { weatherGuidance } : {}),
+            missingItems: authoritativeState.authoritativeMissingItems,
+            purchaseStatus: authoritativeState.purchaseStatus,
+            explanation:
+              conversation.messages?.slice(-1)[0]?.text || '',
+            score: typeof savedRec.score === 'number' ? savedRec.score : 80,
+            source: 'multi-turn-deterministic-assistant',
+          },
+          allGarments: ownedGarments,
+          profile: userProfile,
+          weatherContext: persistedWeather || null,
+          season: conversation.currentSeason || userProfile?.preferredSeason || 'All-Season',
+        });
 
         alternatives = await hydrateConversationAlternatives({
           userId: req.userId,
@@ -462,6 +487,16 @@ export const sendConversationMessage = async (req, res) => {
     appendTurnMessages(conversation, userDisplayText, turnResult);
     await conversation.save();
 
+    if (turnResult?.recommendedOutfit) {
+      const ownedGarments = await Garment.find(buildUserFilter(req.userId)).lean();
+      turnResult.recommendedOutfit = enrichOutfitWithStylistIntelligence({
+        outfit: turnResult.recommendedOutfit,
+        allGarments: ownedGarments,
+        weatherContext: conversation.lastWeatherContext || null,
+        season: conversation.currentSeason || 'All-Season',
+      });
+    }
+
     res.json({
       success: true,
       conversation,
@@ -539,6 +574,10 @@ export const transcribeAssistantAudio = async (req, res) => {
       userId: authenticatedUserId,
       audioBuffer,
       mimeType,
+      preferredLanguage:
+        typeof req.body?.preferredLanguage === 'string'
+          ? req.body.preferredLanguage.trim().toLowerCase().slice(0, 16)
+          : 'auto',
     });
 
     if (!result.ok) {

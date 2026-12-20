@@ -1,52 +1,54 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import {
   VybeColors,
   VybeElevation,
-  VybeFonts,
-  VybeLayout,
   VybeRadii,
   VybeSpacing,
   VybeTypeScale,
 } from '@/constants/vybe';
-import { AppIcon, AppIconPlatformName } from './AppIcon';
+import { AppIconPlatformName } from './AppIcon';
+import { VybeButton } from './VybeButton';
+import { VybeIllustration, VybeIllustrationVariant } from './VybeIllustration';
 
 type EmptyStateCardProps = {
   icon?: AppIconPlatformName;
+  illustration?: VybeIllustrationVariant;
   title: string;
-  description: string;
+  description?: string;
   actionLabel?: string;
   onAction?: () => void;
 };
 
 export function EmptyStateCard({
   icon = 'sparkles',
+  illustration,
   title,
   description,
   actionLabel,
   onAction,
 }: EmptyStateCardProps) {
+  const resolvedVariant: VybeIllustrationVariant =
+    illustration ||
+    (icon === 'hanger'
+      ? 'wardrobe-empty'
+      : icon === 'search'
+        ? 'search-empty'
+        : 'outfit-empty');
+
   return (
     <View style={styles.card}>
-      <View style={styles.iconCircle}>
-        <AppIcon
-          name={icon}
-          size={22}
-          color={VybeColors.champagneBronze}
-          active
-        />
-      </View>
+      <VybeIllustration variant={resolvedVariant} icon={icon} />
       <Text style={styles.title}>{title}</Text>
-      <Text style={styles.description}>{description}</Text>
+      {description ? <Text style={styles.description}>{description}</Text> : null}
       {actionLabel && onAction ? (
-        <Pressable
-          style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+        <VybeButton
+          label={actionLabel}
           onPress={onAction}
-          accessibilityRole="button"
-          accessibilityLabel={actionLabel}
-        >
-          <Text style={styles.buttonText}>{actionLabel}</Text>
-        </Pressable>
+          variant="primary"
+          size="compact"
+          style={styles.button}
+        />
       ) : null}
     </View>
   );
@@ -63,42 +65,20 @@ const styles = StyleSheet.create({
     borderColor: VybeColors.hairline,
     ...VybeElevation.subtleCard,
   },
-  iconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.linen,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: VybeSpacing.sm,
-  },
   title: {
     ...VybeTypeScale.lookTitle,
     color: VybeColors.ink,
     textAlign: 'center',
+    marginTop: VybeSpacing.sm,
     marginBottom: VybeSpacing.xs,
   },
   description: {
     ...VybeTypeScale.bodySmall,
     color: VybeColors.slateInk,
     textAlign: 'center',
-    maxWidth: 290,
+    maxWidth: 296,
   },
   button: {
     marginTop: VybeSpacing.md,
-    minHeight: VybeLayout.touchTargetMin,
-    justifyContent: 'center',
-    backgroundColor: VybeColors.obsidian,
-    paddingVertical: 11,
-    paddingHorizontal: 22,
-    borderRadius: VybeRadii.pill,
-  },
-  pressed: {
-    opacity: 0.85,
-  },
-  buttonText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    color: VybeColors.canvas,
-    fontSize: 13,
   },
 });

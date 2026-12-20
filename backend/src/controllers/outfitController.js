@@ -20,6 +20,7 @@ import {
   enrichMissingItemsWithShoppingGuidance,
   resolveAuthoritativeOutfitPurchaseState,
 } from '../services/shoppingService.js';
+import { enrichOutfitWithStylistIntelligence } from '../services/stylistIntelligenceService.js';
 import { evaluateOutfitStyling } from '../services/outfitFeedbackService.js';
 import { parseStrictBooleanFlag } from '../services/visionStylingService.js';
 import { fetchWeatherContext } from '../services/weatherService.js';
@@ -141,12 +142,18 @@ export const recommendOutfits = async (req, res) => {
             .filter(Boolean),
         });
 
-        return {
-          ...outfit,
-          ...(weatherGuidance ? { weatherGuidance } : {}),
-          missingItems: reconciled.authoritativeMissingItems,
-          purchaseStatus: reconciled.purchaseStatus,
-        };
+        return enrichOutfitWithStylistIntelligence({
+          outfit: {
+            ...outfit,
+            ...(weatherGuidance ? { weatherGuidance } : {}),
+            missingItems: reconciled.authoritativeMissingItems,
+            purchaseStatus: reconciled.purchaseStatus,
+          },
+          allGarments: garments,
+          profile: personalizedResult.profile,
+          weatherContext: liveWeather?.ok ? liveWeather : null,
+          season: personalizedResult.profile?.preferredSeason || 'All-Season',
+        });
       })
     );
 

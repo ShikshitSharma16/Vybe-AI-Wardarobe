@@ -242,6 +242,7 @@ export const transcribeAudioClip = async ({
   mimeType,
   clientOverride = null,
   signal = null,
+  preferredLanguage = 'auto',
 }) => {
   const authenticatedUserId = typeof userId === 'string' ? userId.trim() : '';
   if (!authenticatedUserId) {
@@ -286,9 +287,19 @@ export const transcribeAudioClip = async ({
     model
   )}:generateContent`;
 
+  const languageHint = String(preferredLanguage || 'auto').trim().toLowerCase();
+  const languageTranscriptionDirective =
+    languageHint === 'doi' || languageHint === 'dgo'
+      ? ' The speaker may be speaking Dogri (डोगरी). Transcribe verbatim in Devanagari preserving Dogri words and expressions; do NOT substitute or normalize into Hindi or Punjabi.'
+      : languageHint === 'hinglish'
+        ? ' The speaker may be speaking Hinglish (Hindi + English code-mixed). Transcribe naturally in Roman script or mixed script preserving exact words.'
+        : languageHint !== 'auto' && languageHint
+          ? ` Expected spoken language hint: ${languageHint}. Transcribe verbatim in the original spoken language and native script without translating to English.`
+          : ' Auto-detect the spoken language (supports English, Hindi, Hinglish, Dogri, Punjabi, Urdu, Tamil, Telugu, Bengali, Marathi). Transcribe verbatim in the original spoken language and native script; do NOT translate Dogri into Hindi or collapse languages into English.';
+
   const requestBody = {
     system_instruction: {
-      parts: [{ text: AUDIO_TRANSCRIPTION_SYSTEM_INSTRUCTION }],
+      parts: [{ text: AUDIO_TRANSCRIPTION_SYSTEM_INSTRUCTION + languageTranscriptionDirective }],
     },
     contents: [
       {

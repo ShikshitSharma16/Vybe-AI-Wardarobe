@@ -1,5 +1,9 @@
 import { getOrCreateUserProfile } from '../services/personalizationService.js';
 import PreferenceFeedback from '../models/PreferenceFeedback.js';
+import {
+  LANGUAGE_PREFERENCE_VALUES,
+  normalizeLanguagePreference,
+} from '../services/languageService.js';
 
 export const getProfile = async (req, res) => {
   try {
@@ -44,6 +48,35 @@ export const updateProfile = async (req, res) => {
       if (req.body[field] !== undefined) {
         profile[field] = req.body[field];
       }
+    }
+
+    if (req.body.preferredLanguage !== undefined) {
+      const rawLang = String(req.body.preferredLanguage || '').trim().toLowerCase();
+      if (!LANGUAGE_PREFERENCE_VALUES.includes(rawLang)) {
+        return res.status(400).json({
+          success: false,
+          message: `preferredLanguage must be one of: ${LANGUAGE_PREFERENCE_VALUES.join(', ')}`,
+        });
+      }
+      profile.preferredLanguage = normalizeLanguagePreference(rawLang);
+    }
+
+    if (
+      req.body.fragrancePreferences &&
+      typeof req.body.fragrancePreferences === 'object'
+    ) {
+      const fp = req.body.fragrancePreferences;
+      profile.fragrancePreferences = {
+        preferredNotes: Array.isArray(fp.preferredNotes)
+          ? fp.preferredNotes.map((s) => String(s).trim()).filter(Boolean)
+          : profile.fragrancePreferences?.preferredNotes || [],
+        avoidNotes: Array.isArray(fp.avoidNotes)
+          ? fp.avoidNotes.map((s) => String(s).trim()).filter(Boolean)
+          : profile.fragrancePreferences?.avoidNotes || [],
+        ownedFragrances: Array.isArray(fp.ownedFragrances)
+          ? fp.ownedFragrances.map((s) => String(s).trim()).filter(Boolean)
+          : profile.fragrancePreferences?.ownedFragrances || [],
+      };
     }
 
     if (req.body.overallBudgetInr !== undefined) {

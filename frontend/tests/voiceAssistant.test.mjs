@@ -40,6 +40,10 @@ const outfitsScreenSource = readFileSync(
   resolve(__dirname, '../src/app/(tabs)/outfits.tsx'),
   'utf8'
 );
+const composerComponentSource = readFileSync(
+  resolve(__dirname, '../src/components/vybe/OutfitsAssistantComposer.tsx'),
+  'utf8'
+);
 
 test('1. Size validator, MIME inference, and duration formatter enforce limits accurately', () => {
   assert.equal(validateRecordedAudioSize(0).ok, false);
@@ -213,8 +217,9 @@ test('5. Permission denial, duplicate submission guards, multipart contract, SDK
   assert.match(outfitsScreenSource, /MIN_VOICE_RECORDING_MS/);
   assert.match(outfitsScreenSource, /tempFile\.delete\(\)/);
   assert.match(outfitsScreenSource, /askAssistantRef\.current\(transcript\)/);
-  assert.match(outfitsScreenSource, /handleAskAssistant\(\)/);
-  assert.match(outfitsScreenSource, /accessibilityLabel="Styling prompt input"/);
+  assert.match(outfitsScreenSource, /onSubmitPrompt=\{.*handleAskAssistant/);
+  assert.match(composerComponentSource, /onSubmitPrompt\(/);
+  assert.match(composerComponentSource, /accessibilityLabel="Styling prompt input"/);
 });
 
 test('6. Near-zero-length recording fails duration validation before upload and deletes temp file', async () => {
@@ -501,14 +506,15 @@ test('11. Speech completion callback, ~300ms echo guard, and cancellation/interr
 });
 
 test('12. Stylist screen uses single Start/Stop Voice Chat control without Tap to Speak, Send Now or End Voice Chat, auto-submits on silence, resumes after speech, and guards cleanup', () => {
-  assert.match(outfitsScreenSource, /Start Voice Chat/);
-  assert.match(outfitsScreenSource, /Stop Voice Chat/);
+  const combinedVoiceUiSource = `${composerComponentSource}\n${outfitsScreenSource}`;
+  assert.match(composerComponentSource, /Start Voice Chat/);
+  assert.match(composerComponentSource, /Stop Voice Chat/);
   assert.match(outfitsScreenSource, /toggleVoiceChatSession/);
-  assert.match(outfitsScreenSource, /Interrupt \/ Speak Now/);
-  assert.equal(/Tap to Speak/.test(outfitsScreenSource), false);
-  assert.equal(/handleVoicePress/.test(outfitsScreenSource), false);
-  assert.equal(/Send Now/.test(outfitsScreenSource), false);
-  assert.equal(/End Voice Chat/.test(outfitsScreenSource), false);
+  assert.match(composerComponentSource, /Interrupt \/ Speak Now/);
+  assert.equal(/Tap to Speak/.test(combinedVoiceUiSource), false);
+  assert.equal(/handleVoicePress/.test(combinedVoiceUiSource), false);
+  assert.equal(/Send Now/.test(combinedVoiceUiSource), false);
+  assert.equal(/End Voice Chat/.test(combinedVoiceUiSource), false);
 
   // Confirm recording stops before runVoiceTranscriptionFlow uploads audio
   const stopIdx = outfitsScreenSource.indexOf('await audioRecorder.stop();');
@@ -759,7 +765,7 @@ test('16. Provider 503 unavailability triggers provider-busy message (never sile
   assert.match(outfitsScreenSource, /consecutiveProviderUnavailableRef/);
   assert.match(
     outfitsScreenSource,
-    /recordingPhaseRef\.current !== 'recording' \|\| inFlightTranscriptionRef\.current/
+    /recordingPhaseRef\.current !== 'recording'\s*\|\|\s*inFlightTranscriptionRef\.current/
   );
   assert.match(
     outfitsScreenSource,
@@ -778,8 +784,9 @@ test('17. Continuous Voice Chat guards focus reload and Alert modals, preserves 
   );
   assert.match(
     outfitsScreenSource,
-    /if\s*\(\s*!voiceChatActiveRef\.current\s*\)\s*\{\s*Alert\.alert\(\s*'Assistant unavailable'/
+    /if\s*\(\s*!voiceChatActiveRef\.current\s*\)\s*\{\s*setStudioToast\(\{\s*variant:\s*'error',\s*title:\s*'Assistant Unavailable'/
   );
+  assert.doesNotMatch(outfitsScreenSource, /Alert\.alert\(/);
   assert.match(
     outfitsScreenSource,
     /speakStylistReply[\s\S]*?scheduleContinuousRearm\(sessionId\)/

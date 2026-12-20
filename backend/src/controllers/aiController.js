@@ -1,4 +1,19 @@
 import { imageUpload } from '../middleware/uploadMiddleware.js';
+import { suggestFabricFromGarmentCues } from '../services/stylistIntelligenceService.js';
+
+export const suggestGarmentFabric = (req, res) => {
+  const { name, category, season, notes } = req.body || {};
+  const suggestion = suggestFabricFromGarmentCues({
+    name: typeof name === 'string' ? name : '',
+    category: typeof category === 'string' ? category : '',
+    season: typeof season === 'string' ? season : '',
+    notes: typeof notes === 'string' ? notes : '',
+  });
+  return res.json({
+    success: true,
+    ...suggestion,
+  });
+};
 
 const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000')
   .trim()

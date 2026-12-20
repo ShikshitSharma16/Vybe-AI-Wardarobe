@@ -19,12 +19,12 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: VybeColors.obsidian,
-        tabBarInactiveTintColor: VybeColors.mutedStone,
+        tabBarActiveTintColor: VybeColors.ink,
+        tabBarInactiveTintColor: VybeColors.mutedSage,
         tabBarStyle: {
           backgroundColor: VybeColors.white,
           borderTopWidth: StyleSheet.hairlineWidth,
-          borderTopColor: VybeColors.hairline,
+          borderTopColor: VybeColors.warmTaupe,
           height: VybeLayout.tabBarBaseHeight + bottomInset - 6,
           paddingBottom: bottomInset,
           paddingTop: 6,
@@ -147,21 +147,24 @@ const styles = StyleSheet.create({
     height: 26,
   },
   activeDot: {
-    width: 4,
-    height: 4,
+    width: 5,
+    height: 5,
     borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.champagneBronze,
+    backgroundColor: VybeColors.softGold,
     marginTop: 2,
   },
   addCenterPill: {
-    width: 42,
+    width: 44,
     height: 30,
     borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.atelierOlive,
+    backgroundColor: VybeColors.obsidian,
+    borderWidth: 1,
+    borderColor: VybeColors.softGold,
     alignItems: 'center',
     justifyContent: 'center',
   },
   addCenterPillActive: {
-    backgroundColor: VybeColors.obsidian,
+    backgroundColor: VybeColors.atelierOlive,
+    borderColor: VybeColors.champagne,
   },
 });

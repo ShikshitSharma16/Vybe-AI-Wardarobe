@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <!-- Concept B2: Luxury Geometric — Architectural mitered hanger frame with nested Champagne Gold V-chevron -->
+  <path
+    d="M106 49 A 16 16 0 1 1 136 56 L120 74 L40 122 L50 138 L90 138 L120 202 L150 138 L190 138 L200 122 L130 80"
+    fill="none"
+    stroke="#181916"
+    stroke-width="11"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+  <!-- Nested architectural V lapel detail in Champagne Gold -->
+  <path
+    d="M88 118 L120 174 L152 118"
+    fill="none"
+    stroke="#C5A675"
+    stroke-width="7.5"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+</svg>

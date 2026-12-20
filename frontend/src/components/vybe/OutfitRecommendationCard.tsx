@@ -2,9 +2,7 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -13,11 +11,14 @@ import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 
 import {
   FEEDBACK_REASONS,
+  GARMENT_COLOR_SWATCHES,
   NEGATIVE_FEEDBACK_REASONS,
   POSITIVE_FEEDBACK_REASONS,
+  VybeAlpha,
   VybeColors,
-  VybeElevation,
   VybeFonts,
+  VybeLayout,
+  VybeMotion,
   VybeRadii,
   VybeSpacing,
   VybeTypeScale,
@@ -34,6 +35,7 @@ import {
   ShoppingProductLookupFn,
 } from './ShoppingMissingItemRow';
 import { ToastBanner } from './ToastBanner';
+import { VybeButton } from './VybeButton';
 
 export type OutfitWearFeedbackPayload = {
   rating?: number | null;
@@ -43,6 +45,7 @@ export type OutfitWearFeedbackPayload = {
 type OutfitRecommendationCardProps = {
   outfit: OutfitRecommendation;
   index?: number;
+  isFeaturedHero?: boolean;
   busyAction?: string | null;
   onSave?: () => void;
   onWear?: (feedback?: OutfitWearFeedbackPayload) => void;
@@ -52,6 +55,8 @@ type OutfitRecommendationCardProps = {
     reasons: string[];
   }) => Promise<string | void>;
   onStyleCheck?: () => void;
+  onTryOn?: () => void;
+  onDeleteSaved?: () => void;
   onFindShoppingProducts?: ShoppingProductLookupFn;
 };
 
@@ -64,17 +69,33 @@ const SLOT_LABELS: Record<string, string> = {
   accessory: 'Accessory',
 };
 
+function formatCompactWeatherChip(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const tempMatch = raw.match(/(-?\d+(?:\.\d+)?)\s*°\s*C/i);
+  const cityPart = raw.includes(':') ? raw.split(':')[0].split(',')[0].trim() : '';
+  if (tempMatch) {
+    const tempStr = `${Math.round(Number(tempMatch[1]))}°C`;
+    return cityPart && cityPart.length <= 14 ? `${cityPart} · ${tempStr}` : tempStr;
+  }
+  return raw.length > 22 ? `${raw.slice(0, 20).trim()}…` : raw;
+}
+
 export function OutfitRecommendationCard({
   outfit,
   index,
+  isFeaturedHero = false,
   busyAction,
   onSave,
   onWear,
   onFeedback,
   onRateSubmit,
   onStyleCheck,
+  onTryOn,
+  onDeleteSaved,
   onFindShoppingProducts,
 }: OutfitRecommendationCardProps) {
+  const [ratingExpanded, setRatingExpanded] = useState(false);
+  const [stylistNotesOpen, setStylistNotesOpen] = useState(false);
   const [selectedRating, setSelectedRating] = useState<number | null>(null);
   const [selectedReasons, setSelectedReasons] = useState<string[]>([]);
   const [ratingStatus, setRatingStatus] = useState<{
@@ -129,21 +150,101 @@ export function OutfitRecommendationCard({
     (outfit.missingItems && outfit.missingItems.length > 0) ||
     shoppingPresentation.shouldRenderCta;
 
+  const compactWeatherChip = formatCompactWeatherChip(
+    outfit.weatherGuidance?.summaryText
+  ) ||
+    (outfit.weatherGuidance?.conditionTags?.length
+      ? outfit.weatherGuidance.conditionTags.slice(0, 2).join(' · ')
+      : null);
+  const coveredAccessibilityHint =
+    shoppingPresentation.effectiveStatus === 'covered'
+      ? shoppingPresentation.emptyMessage ||
+        'Your wardrobe already covers the pieces needed for this outfit and current conditions.'
+      : shoppingPresentation.emptyMessage || undefined;
+
+  const leadItem = garmentsList[0] || null;
+  const secondaryItems = garmentsList.slice(1, 3);
+  const extraGarmentCount = Math.max(0, garmentsList.length - 3);
+
+  const renderGarmentTile = (
+    item: (typeof garmentsList)[number],
+    frameStyle: object,
+    badgeLabel?: string
+  ) => {
+    const garmentUri =
+      typeof item.garment.imageUrl === 'string'
+        ? item.garment.imageUrl.trim()
+        : '';
+    const trackKey = `${item.slot}-${item.garment._id}-${garmentUri}`;
+    const showFallback = !garmentUri || Boolean(failedGarmentUris[trackKey]);
+    const resolvedSlotLabel =
+      ['outerwear', 'shoes', 'accessory'].includes(item.slot) &&
+      item.garment.category &&
+      !['accessories', 'accessory', 'shoes'].includes(
+        item.garment.category.trim().toLowerCase()
+      )
+        ? item.garment.category
+        : SLOT_LABELS[item.slot] || item.slot;
+
+    return (
+      <Pressable
+        key={`${item.slot}-${item.garment._id}`}
+        style={({ pressed }) => [frameStyle, pressed && styles.pressed]}
+        onPress={() => router.push(`/garment/${item.garment._id}`)}
+        accessibilityRole="button"
+        accessibilityLabel={`Inspect ${item.garment.name}, ${resolvedSlotLabel}`}
+      >
+        {showFallback ? (
+          <View style={styles.pieceImageFallback}>
+            <AppIcon
+              name="hanger"
+              size={22}
+              color={VybeColors.champagneBronze}
+            />
+          </View>
+        ) : (
+          <Image
+            source={{ uri: garmentUri }}
+            style={styles.pieceImage}
+            contentFit="contain"
+            transition={180}
+            cachePolicy="memory-disk"
+            onError={() =>
+              setFailedGarmentUris((prev) => ({
+                ...prev,
+                [trackKey]: true,
+              }))
+            }
+          />
+        )}
+        <View style={styles.slotChip}>
+          <Text style={styles.slotChipText} numberOfLines={1}>
+            {resolvedSlotLabel.toUpperCase()}
+          </Text>
+        </View>
+        {badgeLabel ? (
+          <View style={styles.extraCountPill}>
+            <Text style={styles.extraCountText}>{badgeLabel}</Text>
+          </View>
+        ) : null}
+      </Pressable>
+    );
+  };
+
   return (
     <Animated.View
       entering={FadeIn.duration(200).reduceMotion(ReduceMotion.System)}
-      style={styles.card}
+      style={[styles.card, isFeaturedHero && styles.heroCard]}
     >
       {/* Editorial Header */}
       <View style={styles.headerRow}>
         <View style={styles.headerCopy}>
-          <View style={styles.eyebrowRow}>
-            <Text style={styles.eyebrow}>
-              {outfit.occasion.toUpperCase()} ·{' '}
-              {isPersonalized ? 'PERSONALIZED' : 'RULE-BASED'}
-            </Text>
-          </View>
-          <Text style={styles.title}>
+          <Text style={styles.eyebrow}>
+            {isFeaturedHero ? 'FEATURED · ' : ''}
+            {(outfit.occasion || 'Casual').toUpperCase()} ·{' '}
+            {isPersonalized ? 'PERSONALIZED' : 'RULE-BASED'}
+          </Text>
+          <Text style={styles.title} numberOfLines={2}>
             {index !== undefined ? `Look ${index + 1} · ` : ''}
             {outfit.title}
           </Text>
@@ -151,174 +252,317 @@ export function OutfitRecommendationCard({
 
         <View style={styles.scoreBadge}>
           <Text style={styles.scoreLabel}>MATCH</Text>
-          <Text style={styles.scoreText}>{safeMatchScore}/100</Text>
+          <Text style={styles.scoreText}>{safeMatchScore}%</Text>
         </View>
       </View>
 
-      {/* Wardrobe Ensemble Composition */}
-      <View style={styles.sectionHeaderRow}>
-        <Text style={styles.subLabel}>AVAILABLE IN YOUR WARDROBE</Text>
-        <Text style={styles.pieceCountMeta}>
-          {garmentsList.length} {garmentsList.length === 1 ? 'PIECE' : 'PIECES'}
-        </Text>
-      </View>
+      {/* Editorial Outfit Collage + Linked Piece Index */}
+      {leadItem ? (
+        <>
+          <View style={styles.collageRow}>
+            {renderGarmentTile(
+              leadItem,
+              secondaryItems.length > 0
+                ? styles.collageLeadFrame
+                : styles.collageSoloFrame
+            )}
+            {secondaryItems.length > 0 ? (
+              <View style={styles.collageSideCol}>
+                {secondaryItems.map((item, idx) =>
+                  renderGarmentTile(
+                    item,
+                    styles.collageSideFrame,
+                    idx === 1 && extraGarmentCount > 0
+                      ? `+${extraGarmentCount}`
+                      : undefined
+                  )
+                )}
+              </View>
+            ) : null}
+          </View>
 
-      {garmentsList.length > 0 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.itemsRow}
-        >
-          {garmentsList.map((item) => {
-            const garmentUri =
-              typeof item.garment.imageUrl === 'string'
-                ? item.garment.imageUrl.trim()
-                : '';
-            const trackKey = `${item.slot}-${item.garment._id}-${garmentUri}`;
-            const showFallback =
-              !garmentUri || Boolean(failedGarmentUris[trackKey]);
-            const resolvedSlotLabel =
-              ['outerwear', 'shoes', 'accessory'].includes(item.slot) &&
-              item.garment.category &&
-              !['accessories', 'accessory', 'shoes'].includes(
-                item.garment.category.trim().toLowerCase()
-              )
-                ? item.garment.category
-                : SLOT_LABELS[item.slot] || item.slot;
-
-            return (
-              <Pressable
-                key={`${item.slot}-${item.garment._id}`}
-                style={({ pressed }) => [
-                  styles.pieceCard,
-                  pressed && styles.pressed,
-                ]}
-                onPress={() => router.push(`/garment/${item.garment._id}`)}
-                accessibilityRole="button"
-                accessibilityLabel={`Inspect ${item.garment.name}, ${resolvedSlotLabel}`}
-              >
-                <View style={styles.pieceImageFrame}>
-                  {showFallback ? (
-                    <View style={styles.pieceImageFallback}>
-                      <AppIcon
-                        name="hanger"
-                        size={22}
-                        color={VybeColors.champagneBronze}
-                      />
-                    </View>
-                  ) : (
-                    <Image
-                      source={{ uri: garmentUri }}
-                      style={StyleSheet.absoluteFill}
-                      contentFit="cover"
-                      transition={180}
-                      cachePolicy="memory-disk"
-                      onError={() =>
-                        setFailedGarmentUris((prev) => ({
-                          ...prev,
-                          [trackKey]: true,
-                        }))
-                      }
+          <View style={styles.pieceLedgerRow}>
+            {garmentsList.map((item) => {
+              const swatch = GARMENT_COLOR_SWATCHES[item.garment.color] || null;
+              return (
+                <Pressable
+                  key={`legend-${item.slot}-${item.garment._id}`}
+                  style={({ pressed }) => [
+                    styles.pieceLedgerChip,
+                    pressed && styles.pressed,
+                  ]}
+                  onPress={() => router.push(`/garment/${item.garment._id}`)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${item.garment.name}`}
+                >
+                  {swatch ? (
+                    <View
+                      style={[styles.colorDot, { backgroundColor: swatch }]}
                     />
-                  )}
-                  <View style={styles.slotChip}>
-                    <Text style={styles.slotChipText} numberOfLines={1}>
-                      {resolvedSlotLabel.toUpperCase()}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text style={styles.pieceName} numberOfLines={1}>
-                  {item.garment.name}
-                </Text>
-                <Text style={styles.pieceColor} numberOfLines={1}>
-                  {item.garment.color}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                  ) : null}
+                  <Text style={styles.pieceLedgerName} numberOfLines={1}>
+                    {item.garment.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </>
       ) : (
         <View style={styles.emptyPiecesBox}>
-          <Text style={styles.emptyPiecesText}>
-            No wardrobe garments linked to this look entry.
-          </Text>
+          <Text style={styles.emptyPiecesText}>No garments linked</Text>
         </View>
       )}
 
-      {/* Styling Rationale & Fallback Honesty */}
-      {outfit.explanation || outfit.rejectedFallback ? (
-        <View style={styles.explanationBox}>
-          <Text style={styles.explanationTitle}>WHY THIS WORKS</Text>
+      {/* Compact Climate Suitability Bar & Layer Ledger (Zero Flexbox Collapse) */}
+      {outfit.rejectedFallback || outfit.weatherGuidance ? (
+        <View style={styles.visualClimateBox}>
           {outfit.rejectedFallback ? (
-            <Text style={styles.fallbackNotice}>
-              All available options for this request were previously marked not for me — showing your best available fallback.
+            <View style={styles.fallbackBadgeRow}>
+              <AppIcon name="info" size={13} color={VybeColors.warning} />
+              <Text style={styles.fallbackBadgeText}>FALLBACK PICK</Text>
+            </View>
+          ) : null}
+
+          {outfit.weatherGuidance ? (
+            <View style={styles.weatherBox}>
+              <View style={styles.weatherHeaderRow}>
+                <View style={styles.weatherTitleRow}>
+                  <AppIcon
+                    name="cloud"
+                    size={14}
+                    color={VybeColors.atelierOlive}
+                    active
+                  />
+                  <Text style={styles.explanationTitle} numberOfLines={1}>
+                    WEATHER LAYERS &amp; ACCESSORIES
+                  </Text>
+                </View>
+                {compactWeatherChip ? (
+                  <View style={styles.weatherTempPill}>
+                    <Text style={styles.weatherTempText} numberOfLines={1}>
+                      {compactWeatherChip}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              {outfit.weatherGuidance.ownedAdditions.length > 0 ? (
+                <View style={styles.weatherLedgerRow}>
+                  <AppIcon
+                    name="checkmark.circle"
+                    size={12}
+                    color={VybeColors.success}
+                  />
+                  <Text style={styles.weatherSubLabel}>IN YOUR WARDROBE</Text>
+                  <Text style={styles.weatherLedgerValue} numberOfLines={1}>
+                    {outfit.weatherGuidance.ownedAdditions
+                      .map((item) => item.garment?.name || item.label)
+                      .join(' · ')}
+                  </Text>
+                </View>
+              ) : null}
+
+              {outfit.weatherGuidance.missingEssentials.length > 0 ? (
+                <View style={styles.weatherLedgerRow}>
+                  <View style={styles.essentialDot} />
+                  <Text style={styles.weatherSubLabel}>MISSING ESSENTIALS</Text>
+                  <Text style={styles.weatherEssentialValue} numberOfLines={2}>
+                    {outfit.weatherGuidance.missingEssentials
+                      .map((item) => item.label)
+                      .join(' · ')}
+                  </Text>
+                </View>
+              ) : null}
+
+              {outfit.weatherGuidance.missingOptional.length > 0 ? (
+                <View style={styles.weatherLedgerRow}>
+                  <Text style={styles.optionalPlus}>+</Text>
+                  <Text style={styles.weatherSubLabel}>OPTIONAL ADDITIONS</Text>
+                  <Text style={styles.weatherLedgerValue} numberOfLines={1}>
+                    {outfit.weatherGuidance.missingOptional
+                      .map((item) => item.label)
+                      .join(' · ')}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* Progressive Disclosure: Fabric, Accessories & Fragrance Stylist Notes */}
+      {outfit.fabricGuidance || outfit.accessoryGuidance || outfit.fragranceGuidance ? (
+        <View style={styles.stylistNotesContainer}>
+          <Pressable
+            onPress={() => setStylistNotesOpen((prev) => !prev)}
+            style={({ pressed }) => [
+              styles.stylistToggleBtn,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Toggle fabric, accessory, and fragrance styling notes"
+          >
+            <AppIcon
+              name="sparkles"
+              size={13}
+              color={VybeColors.atelierOlive}
+              active
+            />
+            <Text style={styles.stylistToggleText}>
+              Fabric · Accessories · Fragrance
             </Text>
-          ) : null}
-          {outfit.explanation ? (
-            <Text style={styles.explanationText}>{outfit.explanation}</Text>
+            <AppIcon
+              name={stylistNotesOpen ? 'chevron_up' : 'chevron_down'}
+              size={14}
+              color={VybeColors.slateInk}
+            />
+          </Pressable>
+
+          {stylistNotesOpen ? (
+            <View style={styles.stylistDetailsCard}>
+              {outfit.fabricGuidance ? (
+                <View style={styles.stylistDetailRow}>
+                  <Text style={styles.stylistDetailLabel}>FABRIC</Text>
+                  <Text style={styles.stylistDetailText}>
+                    {outfit.fabricGuidance.summary}
+                  </Text>
+                  {outfit.fabricGuidance.garmentFabrics &&
+                  outfit.fabricGuidance.garmentFabrics.length > 0 ? (
+                    <View style={styles.fabricStatusList}>
+                      {outfit.fabricGuidance.garmentFabrics.map((gf, gIdx) => {
+                        const statusText =
+                          gf.statusLabel ||
+                          (gf.source === 'confirmed'
+                            ? 'Confirmed'
+                            : gf.source === 'hint'
+                              ? 'Estimated'
+                              : 'Not specified');
+                        const needsEdit = gf.source !== 'confirmed' && Boolean(gf.garmentId);
+                        return (
+                          <Pressable
+                            key={`${gf.garmentId || gf.name}-${gIdx}`}
+                            disabled={!needsEdit}
+                            onPress={() => {
+                              if (gf.garmentId) {
+                                router.push(`/garment/${gf.garmentId}`);
+                              }
+                            }}
+                            style={styles.fabricStatusRow}
+                            accessibilityRole={needsEdit ? 'button' : 'text'}
+                            accessibilityLabel={`${gf.name}: ${gf.fabric} (${statusText})`}
+                          >
+                            <Text style={styles.fabricGarmentName} numberOfLines={1}>
+                              {gf.name}: {gf.fabric}
+                            </Text>
+                            <Text
+                              style={
+                                gf.source === 'confirmed'
+                                  ? styles.fabricBadgeConfirmed
+                                  : styles.fabricBadgePending
+                              }
+                            >
+                              {statusText}
+                              {needsEdit ? ' · Edit ›' : ''}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {outfit.accessoryGuidance &&
+              outfit.accessoryGuidance.items.length > 0 ? (
+                <View style={styles.stylistDetailRow}>
+                  <Text style={styles.stylistDetailLabel}>ACCESSORIES</Text>
+                  {outfit.accessoryGuidance.items
+                    .filter((a) => a.owned)
+                    .map((a, idx) => (
+                      <Text
+                        key={`owned-acc-${a.kind}-${idx}`}
+                        style={styles.stylistOwnedRow}
+                      >
+                        ✓ Owned · {a.garment?.name || a.label}
+                      </Text>
+                    ))}
+                  {outfit.accessoryGuidance.items
+                    .filter((a) => !a.owned)
+                    .map((a, idx) => (
+                      <ShoppingMissingItemRow
+                        key={`missing-acc-${a.kind}-${idx}`}
+                        missing={{
+                          slot: a.slot || 'accessory',
+                          label: a.label,
+                          reason: a.reason,
+                          priority: 'low',
+                          importance: 'optional',
+                          requirementType: 'styling_improvement',
+                          searchQuery: a.searchQuery || a.label,
+                        }}
+                        occasion={outfit.occasion}
+                        outfitKey={`${outfit.combinationKey || outfit.title}::acc-${a.kind}`}
+                        outfitItems={garmentsList}
+                        showDivider={idx > 0}
+                        onLookupProducts={onFindShoppingProducts}
+                      />
+                    ))}
+                </View>
+              ) : null}
+
+              {outfit.fragranceGuidance ? (
+                <View style={styles.stylistDetailRow}>
+                  <Text style={styles.stylistDetailLabel}>FRAGRANCE</Text>
+                  <Text style={styles.stylistDetailText}>
+                    {outfit.fragranceGuidance.scentFamily} (
+                    {outfit.fragranceGuidance.intensity}) ·{' '}
+                    {outfit.fragranceGuidance.notes.join(', ')}
+                  </Text>
+                  {outfit.fragranceGuidance.ownedMatch ? (
+                    <Text style={styles.stylistOwnedRow}>
+                      ✓ Owned · {outfit.fragranceGuidance.ownedMatch}
+                    </Text>
+                  ) : (
+                    <ShoppingMissingItemRow
+                      missing={{
+                        slot: 'fragrance',
+                        label: outfit.fragranceGuidance.scentFamily,
+                        reason: outfit.fragranceGuidance.reason,
+                        priority: 'low',
+                        importance: 'optional',
+                        requirementType: 'styling_improvement',
+                        searchQuery:
+                          outfit.fragranceGuidance.searchQuery ||
+                          `${outfit.fragranceGuidance.scentFamily} eau de parfum`,
+                      }}
+                      occasion={outfit.occasion}
+                      outfitKey={`${outfit.combinationKey || outfit.title}::fragrance`}
+                      outfitItems={garmentsList}
+                      showDivider={false}
+                      onLookupProducts={onFindShoppingProducts}
+                    />
+                  )}
+                </View>
+              ) : null}
+            </View>
           ) : null}
         </View>
       ) : null}
 
-      {/* Weather Layering, Owned Accessories & Missing Protection */}
-      {outfit.weatherGuidance ? (
-        <View style={styles.weatherBox}>
-          <Text style={styles.explanationTitle}>WEATHER LAYERS &amp; ACCESSORIES</Text>
-          <Text style={styles.explanationText}>
-            {outfit.weatherGuidance.layeringGuidance}
-            {outfit.weatherGuidance.hourlyComfortNote
-              ? ` ${outfit.weatherGuidance.hourlyComfortNote}`
-              : ''}
-          </Text>
-
-          {outfit.weatherGuidance.ownedAdditions.length > 0 ? (
-            <View style={styles.weatherListBlock}>
-              <Text style={styles.weatherSubLabel}>IN YOUR WARDROBE</Text>
-              {outfit.weatherGuidance.ownedAdditions.map((item) => (
-                <Text key={item.key} style={styles.weatherOwnedText}>
-                  • {item.garment?.name || item.label} ({item.importance}) — {item.reason}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-
-          {outfit.weatherGuidance.missingEssentials.length > 0 ? (
-            <View style={styles.weatherListBlock}>
-              <Text style={styles.weatherSubLabel}>MISSING ESSENTIALS</Text>
-              {outfit.weatherGuidance.missingEssentials.map((item) => (
-                <Text key={item.label} style={styles.weatherEssentialText}>
-                  • {item.label} — {item.reason}
-                </Text>
-              ))}
-              <Text style={styles.weatherOptionalText}>
-                Tap &quot;Tap to Find Products&quot; in the shopping section below to browse options.
-              </Text>
-            </View>
-          ) : null}
-
-          {outfit.weatherGuidance.missingOptional.length > 0 ? (
-            <View style={styles.weatherListBlock}>
-              <Text style={styles.weatherSubLabel}>OPTIONAL ADDITIONS</Text>
-              {outfit.weatherGuidance.missingOptional.map((item) => (
-                <Text key={item.label} style={styles.weatherOptionalText}>
-                  • {item.label} — {item.reason}
-                </Text>
-              ))}
-              <Text style={styles.weatherOptionalText}>
-                Tap &quot;Tap to Find Products&quot; below to browse optional additions.
-              </Text>
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-
-      {/* Completing Pieces & Shopping Guidance */}
+      {/* Completing Pieces & Authoritative Purchase Discovery */}
       {hasAuthoritativeMissingRows ? (
         <View style={styles.missingBox}>
-          <Text style={styles.subLabel}>
-            SUGGESTED MISSING ITEMS &amp; SHOPPING
-          </Text>
+          <View style={styles.missingHeaderRow}>
+            <Text style={styles.subLabel}>
+              SUGGESTED MISSING ITEMS &amp; SHOPPING
+            </Text>
+            <View style={styles.missingCountBadge}>
+              <Text style={styles.missingCountText}>
+                {shoppingPresentation.displayMissingItems.length}
+              </Text>
+            </View>
+          </View>
           {shoppingPresentation.displayMissingItems.map((missing, idx) => (
             <ShoppingMissingItemRow
               key={getShoppingItemLookupKey({
@@ -338,31 +582,50 @@ export function OutfitRecommendationCard({
           ))}
         </View>
       ) : (
-        <View style={styles.completeShoppingNote}>
-          <Text style={styles.completeShoppingTitle}>
-            {shoppingPresentation.effectiveStatus === 'covered'
-              ? shoppingPresentation.emptyHeadline || 'NO ADDITIONAL PURCHASE NEEDED'
-              : shoppingPresentation.emptyHeadline || 'CORE OUTFIT COVERED'}
-          </Text>
-          <Text style={styles.completeShoppingText}>
-            {shoppingPresentation.effectiveStatus === 'covered'
-              ? shoppingPresentation.emptyMessage ||
-                'Your wardrobe already covers the pieces needed for this outfit and current conditions.'
-              : shoppingPresentation.emptyMessage}
-          </Text>
+        <View
+          style={styles.completeShoppingStrip}
+          accessible
+          accessibilityLabel={
+            shoppingPresentation.effectiveStatus === 'covered'
+              ? shoppingPresentation.emptyHeadline ||
+                'NO ADDITIONAL PURCHASE NEEDED'
+              : shoppingPresentation.emptyHeadline || 'CORE OUTFIT COVERED'
+          }
+          accessibilityHint={coveredAccessibilityHint}
+        >
+          <View style={styles.completeStripRow}>
+            <AppIcon
+              name={
+                shoppingPresentation.effectiveStatus === 'covered'
+                  ? 'checkmark.circle'
+                  : 'info'
+              }
+              size={15}
+              color={VybeColors.atelierOlive}
+              active
+            />
+            <Text style={styles.completeShoppingTitle} numberOfLines={1}>
+              {shoppingPresentation.effectiveStatus === 'covered'
+                ? shoppingPresentation.emptyHeadline ||
+                  'NO ADDITIONAL PURCHASE NEEDED'
+                : shoppingPresentation.emptyHeadline || 'CORE OUTFIT COVERED'}
+            </Text>
+          </View>
         </View>
       )}
 
-      {/* Primary Editorial Actions */}
+      {/* Primary Editorial Actions (Standardized VybeButton) */}
       {onWear || onSave ? (
         <View style={styles.actionsRow}>
           {onWear ? (
-            <Pressable
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                busyAction === 'wear' && styles.disabled,
-                pressed && !busyAction && styles.pressed,
-              ]}
+            <VybeButton
+              label="Mark as Worn"
+              loadingLabel="Logging..."
+              icon="checkmark.circle"
+              variant="primary"
+              size="compact"
+              loading={busyAction === 'wear'}
+              disabled={Boolean(busyAction)}
               onPress={() =>
                 onWear(
                   selectedRating !== null || selectedReasons.length > 0
@@ -373,58 +636,56 @@ export function OutfitRecommendationCard({
                     : undefined
                 )
               }
-              disabled={Boolean(busyAction)}
-              accessibilityRole="button"
               accessibilityLabel="Mark outfit as worn"
-            >
-              {busyAction === 'wear' ? (
-                <ActivityIndicator color={VybeColors.white} size="small" />
-              ) : (
-                <View style={styles.btnContentRow}>
-                  <AppIcon
-                    name="checkmark.circle"
-                    size={16}
-                    color={VybeColors.white}
-                  />
-                  <Text style={styles.primaryBtnText}>Mark as Worn</Text>
-                </View>
-              )}
-            </Pressable>
+              style={styles.wearFlex}
+            />
           ) : null}
 
           {onSave ? (
-            <Pressable
-              style={({ pressed }) => [
-                styles.secondaryBtn,
-                busyAction === 'save' && styles.disabled,
-                pressed && !busyAction && styles.pressed,
-              ]}
-              onPress={onSave}
+            <VybeButton
+              label="Save Look"
+              loadingLabel="Saving..."
+              variant="secondary"
+              size="compact"
+              loading={busyAction === 'save'}
               disabled={Boolean(busyAction)}
-              accessibilityRole="button"
+              onPress={onSave}
               accessibilityLabel="Save look to collection"
-            >
-              {busyAction === 'save' ? (
-                <ActivityIndicator
-                  color={VybeColors.obsidian}
-                  size="small"
-                />
-              ) : (
-                <Text style={styles.secondaryBtnText}>Save Look</Text>
-              )}
-            </Pressable>
+              style={styles.saveFlex}
+            />
           ) : null}
         </View>
       ) : null}
 
-      {/* Feedback & Visual Style Check Row */}
-      {onFeedback || onStyleCheck ? (
-        <View style={styles.feedbackRow}>
+      {/* Secondary Quick Actions & Progressive Rating Drawer */}
+      {onFeedback || onStyleCheck || onTryOn || onRateSubmit || onDeleteSaved ? (
+        <View style={styles.secondaryToolbar}>
+          {onTryOn ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.tryOnPill,
+                pressed && styles.pressed,
+              ]}
+              onPress={onTryOn}
+              disabled={Boolean(busyAction)}
+              accessibilityRole="button"
+              accessibilityLabel={`Try on ${outfit.title} in Virtual Try-On Studio`}
+            >
+              <AppIcon
+                name="person"
+                size={14}
+                color={VybeColors.softGold}
+                active
+              />
+              <Text style={styles.tryOnPillText}>Try On</Text>
+            </Pressable>
+          ) : null}
+
           {onFeedback ? (
-            <View style={styles.feedbackLeftGroup}>
+            <>
               <Pressable
                 style={({ pressed }) => [
-                  styles.feedbackPill,
+                  styles.utilityPill,
                   pressed && styles.pressed,
                 ]}
                 onPress={() => onFeedback('accepted')}
@@ -437,12 +698,12 @@ export function OutfitRecommendationCard({
                   size={14}
                   color={VybeColors.atelierOlive}
                 />
-                <Text style={styles.feedbackText}>Like</Text>
+                <Text style={styles.utilityPillText}>Like</Text>
               </Pressable>
 
               <Pressable
                 style={({ pressed }) => [
-                  styles.feedbackPill,
+                  styles.utilityPill,
                   pressed && styles.pressed,
                 ]}
                 onPress={() => onFeedback('rejected')}
@@ -455,9 +716,9 @@ export function OutfitRecommendationCard({
                   size={14}
                   color={VybeColors.mutedStone}
                 />
-                <Text style={styles.feedbackText}>Not for me</Text>
+                <Text style={styles.utilityPillText}>Skip</Text>
               </Pressable>
-            </View>
+            </>
           ) : null}
 
           {onStyleCheck ? (
@@ -479,12 +740,57 @@ export function OutfitRecommendationCard({
               <Text style={styles.styleCheckText}>Style Check</Text>
             </Pressable>
           ) : null}
+
+          {onRateSubmit ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.utilityPill,
+                ratingExpanded && styles.utilityPillActive,
+                pressed && styles.pressed,
+              ]}
+              onPress={() => setRatingExpanded((prev) => !prev)}
+              disabled={Boolean(busyAction)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                ratingExpanded ? 'Hide rating controls' : 'Rate this look'
+              }
+              accessibilityState={{ expanded: ratingExpanded }}
+            >
+              <Text
+                style={[
+                  styles.utilityPillText,
+                  ratingExpanded && styles.utilityPillTextActive,
+                ]}
+              >
+                {selectedRating ? `Rated ${selectedRating}/5` : 'Rate ☆'}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {onDeleteSaved ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.removeIconPill,
+                pressed && styles.pressed,
+              ]}
+              onPress={onDeleteSaved}
+              disabled={Boolean(busyAction)}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${outfit.title} from Saved Looks`}
+            >
+              <AppIcon name="trash" size={14} color={VybeColors.error} />
+              <Text style={styles.removePillText}>Remove</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
-      {/* Granular Star & Reason Rating */}
-      {onRateSubmit ? (
-        <View style={styles.ratingBox}>
+      {/* Expandable Star Rating & Reasons Drawer */}
+      {onRateSubmit && (ratingExpanded || ratingStatus) ? (
+        <Animated.View
+          entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}
+          style={styles.ratingBox}
+        >
           <View style={styles.starHeader}>
             <Text style={styles.starLabel}>RATE THIS LOOK</Text>
             <View style={styles.starsRow}>
@@ -532,35 +838,28 @@ export function OutfitRecommendationCard({
                 onSelect={toggleReason}
               />
               <View style={styles.ratingActionRow}>
-                <Pressable
-                  style={[
-                    styles.submitRatingBtn,
-                    busyAction === 'rate' && styles.disabled,
-                  ]}
-                  onPress={() => void handleSubmitRating()}
+                <VybeButton
+                  label="Save Feedback"
+                  loadingLabel="Saving..."
+                  variant="olive"
+                  size="compact"
+                  loading={busyAction === 'rate'}
                   disabled={Boolean(busyAction)}
-                  accessibilityRole="button"
+                  onPress={() => void handleSubmitRating()}
                   accessibilityLabel="Save star rating and feedback"
-                >
-                  {busyAction === 'rate' ? (
-                    <ActivityIndicator color={VybeColors.white} size="small" />
-                  ) : (
-                    <Text style={styles.submitRatingText}>Save Feedback</Text>
-                  )}
-                </Pressable>
-                <Pressable
-                  style={styles.clearRatingBtn}
+                />
+                <VybeButton
+                  label="Clear"
+                  variant="ghost"
+                  size="compact"
+                  disabled={Boolean(busyAction)}
                   onPress={() => {
                     setSelectedRating(null);
                     setSelectedReasons([]);
                     setRatingStatus(null);
                   }}
-                  disabled={Boolean(busyAction)}
-                  accessibilityRole="button"
                   accessibilityLabel="Clear rating"
-                >
-                  <Text style={styles.clearRatingText}>Clear</Text>
-                </Pressable>
+                />
               </View>
             </View>
           ) : null}
@@ -573,7 +872,7 @@ export function OutfitRecommendationCard({
               style={styles.ratingToast}
             />
           ) : null}
-        </View>
+        </Animated.View>
       ) : null}
     </Animated.View>
   );
@@ -582,19 +881,19 @@ export function OutfitRecommendationCard({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.lg,
-    padding: VybeSpacing.md + 2,
-    marginBottom: VybeSpacing.lg,
-    borderWidth: 1,
+    borderRadius: VybeRadii.sm,
+    padding: VybeSpacing.md,
+    marginBottom: VybeSpacing.md,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: VybeColors.hairline,
-    ...VybeElevation.subtleCard,
+  },
+  heroCard: {
+    borderColor: VybeColors.warmTaupe,
+    padding: VybeSpacing.md + 2,
   },
   pressed: {
     opacity: 0.85,
-    transform: [{ scale: 0.985 }],
-  },
-  disabled: {
-    opacity: 0.6,
+    transform: [{ scale: VybeMotion.pressScale }],
   },
   headerRow: {
     flexDirection: 'row',
@@ -609,89 +908,104 @@ const styles = StyleSheet.create({
   headerCopy: {
     flex: 1,
   },
-  eyebrowRow: {
-    marginBottom: 4,
-  },
   eyebrow: {
     ...VybeTypeScale.eyebrow,
     color: VybeColors.atelierOlive,
     letterSpacing: 1.4,
+    marginBottom: 4,
   },
   title: {
     ...VybeTypeScale.lookTitle,
     color: VybeColors.ink,
   },
   scoreBadge: {
-    backgroundColor: VybeColors.obsidian,
+    backgroundColor: VybeColors.atelierOlive,
     paddingHorizontal: VybeSpacing.sm,
     paddingVertical: VybeSpacing.xxs + 3,
-    borderRadius: VybeRadii.sm,
+    borderRadius: VybeRadii.xs,
     alignItems: 'flex-end',
   },
   scoreLabel: {
     fontFamily: VybeFonts.monoRegular,
     fontSize: 8.5,
     letterSpacing: 1.1,
-    color: 'rgba(255, 255, 255, 0.65)',
+    color: VybeAlpha.whiteMuted86,
   },
   scoreText: {
     ...VybeTypeScale.telemetry,
-    color: VybeColors.champagneSoft,
+    color: VybeColors.white,
     marginTop: 1,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: VybeSpacing.xs,
   },
   subLabel: {
     ...VybeTypeScale.eyebrow,
     letterSpacing: 1.3,
     color: VybeColors.mutedStone,
   },
-  pieceCountMeta: {
-    fontFamily: VybeFonts.monoRegular,
-    fontSize: 9.5,
-    letterSpacing: 1,
-    color: VybeColors.mutedStone,
+  collageRow: {
+    flexDirection: 'row',
+    gap: VybeSpacing.xs,
+    marginBottom: VybeSpacing.sm,
   },
-  itemsRow: {
-    gap: VybeSpacing.sm,
-    paddingBottom: VybeSpacing.xxs,
-  },
-  pieceCard: {
-    width: 118,
-  },
-  pieceImageFrame: {
-    width: 118,
+  collageLeadFrame: {
+    flex: 1.35,
     aspectRatio: 3 / 4,
+    borderRadius: VybeRadii.xs,
+    overflow: 'hidden',
+    backgroundColor: VybeColors.canvas,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+    padding: 4,
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  collageSoloFrame: {
+    width: '100%',
+    aspectRatio: 4 / 3,
     borderRadius: VybeRadii.md,
     overflow: 'hidden',
     backgroundColor: VybeColors.linen,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: VybeColors.hairline,
+    padding: 8,
     position: 'relative',
-    marginBottom: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  collageSideCol: {
+    flex: 1,
+    gap: VybeSpacing.xs,
+  },
+  collageSideFrame: {
+    flex: 1,
+    borderRadius: VybeRadii.md,
+    overflow: 'hidden',
+    backgroundColor: VybeColors.linen,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+    padding: 4,
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pieceImage: {
+    width: '100%',
+    height: '100%',
   },
   pieceImageFallback: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   slotChip: {
     position: 'absolute',
-    top: 7,
-    left: 7,
-    maxWidth: '88%',
-    backgroundColor: 'rgba(20, 21, 19, 0.78)',
+    top: 6,
+    left: 6,
+    maxWidth: '86%',
+    backgroundColor: VybeAlpha.obsidianOverlay82,
     borderRadius: VybeRadii.pill,
     paddingHorizontal: 7,
-    paddingVertical: 3,
+    paddingVertical: 2.5,
   },
   slotChipText: {
     fontFamily: VybeFonts.monoMedium,
@@ -699,17 +1013,45 @@ const styles = StyleSheet.create({
     letterSpacing: 0.9,
     color: VybeColors.white,
   },
-  pieceName: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 12.5,
-    lineHeight: 16,
-    color: VybeColors.ink,
+  extraCountPill: {
+    position: 'absolute',
+    bottom: 6,
+    right: 6,
+    backgroundColor: VybeColors.obsidian,
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
   },
-  pieceColor: {
-    ...VybeTypeScale.caption,
-    color: VybeColors.mutedStone,
-    textTransform: 'capitalize',
-    marginTop: 1,
+  extraCountText: {
+    ...VybeTypeScale.telemetry,
+    fontSize: 9.5,
+    color: VybeColors.champagneSoft,
+  },
+  pieceLedgerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: VybeSpacing.xs,
+    paddingBottom: VybeSpacing.xxs,
+  },
+  pieceLedgerChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 3,
+    paddingRight: 6,
+  },
+  colorDot: {
+    width: 8,
+    height: 8,
+    borderRadius: VybeRadii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.inputBorder,
+  },
+  pieceLedgerName: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 12,
+    color: VybeColors.ink,
+    maxWidth: 165,
   },
   emptyPiecesBox: {
     backgroundColor: VybeColors.canvas,
@@ -722,62 +1064,104 @@ const styles = StyleSheet.create({
     ...VybeTypeScale.bodySmall,
     color: VybeColors.mutedStone,
   },
-  explanationBox: {
-    backgroundColor: VybeColors.canvas,
-    borderRadius: VybeRadii.md,
-    padding: VybeSpacing.sm + 2,
+  visualClimateBox: {
     marginTop: VybeSpacing.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
+    gap: VybeSpacing.xs,
+  },
+  fallbackBadgeRow: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: VybeColors.warningBg,
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  fallbackBadgeText: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    letterSpacing: 0.6,
+    color: VybeColors.warning,
   },
   explanationTitle: {
     ...VybeTypeScale.eyebrow,
     color: VybeColors.champagneBronze,
-    marginBottom: 4,
-  },
-  explanationText: {
-    ...VybeTypeScale.bodySmall,
-    lineHeight: 20,
-    color: VybeColors.slateInk,
-  },
-  fallbackNotice: {
-    ...VybeTypeScale.caption,
-    lineHeight: 17,
-    color: VybeColors.warning,
-    marginBottom: 4,
   },
   weatherBox: {
-    backgroundColor: VybeColors.sageMist,
+    backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
-    padding: VybeSpacing.sm + 2,
-    marginTop: VybeSpacing.md,
+    padding: VybeSpacing.sm,
     borderWidth: 1,
-    borderColor: VybeColors.sageBorder,
+    borderColor: VybeColors.hairline,
+    gap: 6,
   },
-  weatherListBlock: {
-    marginTop: VybeSpacing.xs,
+  weatherHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: VybeSpacing.xs,
+  },
+  weatherTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 0,
+  },
+  weatherTempPill: {
+    flexShrink: 1,
+    maxWidth: '45%',
+    backgroundColor: VybeColors.white,
+    borderRadius: VybeRadii.pill,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  weatherTempText: {
+    ...VybeTypeScale.telemetry,
+    fontSize: 10,
+    color: VybeColors.atelierOlive,
+  },
+  weatherLedgerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: VybeColors.hairline,
   },
   weatherSubLabel: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
-    letterSpacing: 0.7,
+    fontSize: 9,
+    letterSpacing: 0.6,
     color: VybeColors.atelierOlive,
-    marginBottom: 2,
   },
-  weatherOwnedText: {
-    ...VybeTypeScale.caption,
-    lineHeight: 17,
-    color: VybeColors.success,
+  weatherLedgerValue: {
+    flex: 1,
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 11.5,
+    color: VybeColors.ink,
   },
-  weatherEssentialText: {
-    ...VybeTypeScale.caption,
-    lineHeight: 17,
+  weatherEssentialValue: {
+    flex: 1,
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 11.5,
     color: VybeColors.warning,
   },
-  weatherOptionalText: {
-    ...VybeTypeScale.caption,
-    lineHeight: 17,
-    color: VybeColors.slateInk,
+  essentialDot: {
+    width: 7,
+    height: 7,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.warning,
+    marginHorizontal: 2.5,
+  },
+  optionalPlus: {
+    fontFamily: VybeFonts.monoSemiBold,
+    fontSize: 12,
+    color: VybeColors.champagneBronze,
+    width: 12,
+    textAlign: 'center',
   },
   missingBox: {
     marginTop: VybeSpacing.md,
@@ -787,95 +1171,107 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: VybeColors.hairline,
   },
-  completeShoppingNote: {
-    marginTop: VybeSpacing.md,
+  missingHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: VybeSpacing.xs,
+  },
+  missingCountBadge: {
+    minWidth: 22,
+    height: 20,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  missingCountText: {
+    fontFamily: VybeFonts.monoSemiBold,
+    fontSize: 10,
+    color: VybeColors.champagneSoft,
+  },
+  completeShoppingStrip: {
+    marginTop: VybeSpacing.sm + 2,
+    minHeight: VybeLayout.touchTargetMin,
+    justifyContent: 'center',
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
-    padding: VybeSpacing.sm + 2,
+    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingVertical: VybeSpacing.xs,
     borderWidth: 1,
     borderColor: VybeColors.hairline,
   },
+  completeStripRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.xs,
+  },
   completeShoppingTitle: {
+    flex: 1,
     ...VybeTypeScale.eyebrow,
     fontSize: 9.5,
     color: VybeColors.atelierOlive,
-    marginBottom: 3,
-  },
-  completeShoppingText: {
-    ...VybeTypeScale.caption,
-    color: VybeColors.slateInk,
-    lineHeight: 17,
   },
   actionsRow: {
     flexDirection: 'row',
     gap: VybeSpacing.xs,
     marginTop: VybeSpacing.md,
   },
-  primaryBtn: {
+  wearFlex: {
     flex: 1.2,
-    minHeight: 46,
-    backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.pill,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: VybeSpacing.md,
   },
-  btnContentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  primaryBtnText: {
-    ...VybeTypeScale.button,
-    fontSize: 13,
-    color: VybeColors.white,
-  },
-  secondaryBtn: {
+  saveFlex: {
     flex: 1,
-    minHeight: 46,
-    backgroundColor: VybeColors.canvas,
-    borderRadius: VybeRadii.pill,
-    borderWidth: 1,
-    borderColor: VybeColors.inputBorder,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: VybeSpacing.md,
   },
-  secondaryBtnText: {
-    ...VybeTypeScale.button,
-    fontSize: 13,
-    color: VybeColors.obsidian,
-  },
-  feedbackRow: {
+  secondaryToolbar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: VybeSpacing.xs,
     marginTop: VybeSpacing.sm,
   },
-  feedbackLeftGroup: {
+  utilityPill: {
+    minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: VybeSpacing.xs,
-  },
-  feedbackPill: {
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    gap: 5,
     paddingHorizontal: VybeSpacing.sm,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.canvas,
     borderWidth: 1,
     borderColor: VybeColors.hairline,
   },
-  feedbackText: {
+  utilityPillActive: {
+    backgroundColor: VybeColors.obsidian,
+    borderColor: VybeColors.obsidian,
+  },
+  utilityPillText: {
     ...VybeTypeScale.caption,
     fontSize: 12,
     color: VybeColors.slateInk,
   },
+  utilityPillTextActive: {
+    color: VybeColors.champagneSoft,
+  },
+  tryOnPill: {
+    minHeight: VybeLayout.touchTargetMin,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: VybeSpacing.sm + 2,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.obsidian,
+    borderWidth: 1,
+    borderColor: VybeAlpha.goldBorder35,
+  },
+  tryOnPillText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.white,
+  },
   styleCheckPill: {
-    minHeight: 40,
+    minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -883,12 +1279,28 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.champagneSoft,
     borderWidth: 1,
-    borderColor: 'rgba(154, 123, 79, 0.35)',
+    borderColor: VybeAlpha.goldBorder35,
   },
   styleCheckText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
     color: VybeColors.champagneBronze,
+  },
+  removeIconPill: {
+    minHeight: VybeLayout.touchTargetMin,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: VybeSpacing.sm,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.errorBg,
+    borderWidth: 1,
+    borderColor: VybeColors.errorBorder,
+  },
+  removePillText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.error,
   },
   ratingBox: {
     marginTop: VybeSpacing.md,
@@ -910,11 +1322,11 @@ const styles = StyleSheet.create({
   starsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   starBtn: {
-    width: 38,
-    height: 38,
+    width: VybeLayout.touchTargetMin,
+    height: VybeLayout.touchTargetMin,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.canvas,
     borderWidth: 1,
@@ -924,10 +1336,10 @@ const styles = StyleSheet.create({
   },
   starBtnActive: {
     backgroundColor: VybeColors.obsidian,
-    borderColor: VybeColors.obsidian,
+    borderColor: VybeColors.softGold,
   },
   starGlyph: {
-    fontSize: 15,
+    fontSize: 16,
     color: VybeColors.mutedStone,
   },
   starGlyphActive: {
@@ -951,30 +1363,80 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.xs,
     marginTop: VybeSpacing.xxs,
   },
-  submitRatingBtn: {
-    minHeight: 38,
-    backgroundColor: VybeColors.atelierOlive,
-    borderRadius: VybeRadii.pill,
-    paddingHorizontal: VybeSpacing.md,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  submitRatingText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 12,
-    color: VybeColors.white,
-  },
-  clearRatingBtn: {
-    minHeight: 38,
-    paddingHorizontal: VybeSpacing.sm,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  clearRatingText: {
-    ...VybeTypeScale.caption,
-    color: VybeColors.mutedStone,
-  },
   ratingToast: {
     marginTop: VybeSpacing.xs,
+  },
+  stylistNotesContainer: {
+    marginTop: VybeSpacing.sm,
+    gap: VybeSpacing.xs,
+  },
+  stylistToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: VybeSpacing.xs,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.xs + 2,
+    borderRadius: VybeRadii.md,
+    backgroundColor: VybeColors.canvas,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+  },
+  stylistToggleText: {
+    flex: 1,
+    ...VybeTypeScale.caption,
+    color: VybeColors.ink,
+  },
+  stylistDetailsCard: {
+    padding: VybeSpacing.sm,
+    borderRadius: VybeRadii.md,
+    backgroundColor: VybeColors.canvas,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    gap: VybeSpacing.xs,
+  },
+  stylistDetailRow: {
+    gap: 2,
+  },
+  stylistDetailLabel: {
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    color: VybeColors.champagneBronze,
+  },
+  stylistDetailText: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.ink,
+    lineHeight: 16,
+  },
+  fabricStatusList: {
+    marginTop: 4,
+    gap: 4,
+  },
+  fabricStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: VybeSpacing.xs,
+    paddingVertical: 2,
+  },
+  fabricGarmentName: {
+    flex: 1,
+    ...VybeTypeScale.caption,
+    color: VybeColors.ink,
+  },
+  fabricBadgeConfirmed: {
+    ...VybeTypeScale.caption,
+    fontSize: 10.5,
+    color: VybeColors.success,
+  },
+  fabricBadgePending: {
+    ...VybeTypeScale.caption,
+    fontSize: 10.5,
+    color: VybeColors.champagneBronze,
+  },
+  stylistOwnedRow: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.success,
+    marginTop: 2,
   },
 });

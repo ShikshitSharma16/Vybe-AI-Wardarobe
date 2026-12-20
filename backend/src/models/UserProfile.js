@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { DEFAULT_USER_ID } from '../middleware/userContext.js';
+import { LANGUAGE_PREFERENCE_VALUES } from '../services/languageService.js';
 
 const userProfileSchema = new mongoose.Schema(
   {
@@ -47,6 +48,12 @@ const userProfileSchema = new mongoose.Schema(
       default: 'All-Season',
     },
 
+    preferredLanguage: {
+      type: String,
+      enum: LANGUAGE_PREFERENCE_VALUES,
+      default: 'auto',
+    },
+
     defaultLocation: {
       type: String,
       default: '',
@@ -74,6 +81,12 @@ const userProfileSchema = new mongoose.Schema(
     personalizationEnabled: {
       type: Boolean,
       default: true,
+    },
+
+    fragrancePreferences: {
+      preferredNotes: { type: [String], default: [] },
+      avoidNotes: { type: [String], default: [] },
+      ownedFragrances: { type: [String], default: [] },
     },
 
     // Learned counters updated incrementally from accepted/rejected outfit feedback.

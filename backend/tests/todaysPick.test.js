@@ -389,15 +389,25 @@ test('OutfitsScreen source wires preferredSeason sync, season selector, and assi
     __dirname,
     '../../frontend/src/app/(tabs)/outfits.tsx'
   );
+  const generateSectionPath = resolve(
+    __dirname,
+    '../../frontend/src/components/vybe/OutfitsGenerateSection.tsx'
+  );
+  const threadSectionPath = resolve(
+    __dirname,
+    '../../frontend/src/components/vybe/OutfitsAssistantThread.tsx'
+  );
   const outfitsSource = fs.readFileSync(outfitsPath, 'utf8');
+  const generateSectionSource = fs.readFileSync(generateSectionPath, 'utf8');
+  const threadSectionSource = fs.readFileSync(threadSectionPath, 'utf8');
 
-  assert.match(outfitsSource, /TODAY_SEASONS/);
+  assert.match(generateSectionSource, /TODAY_SEASONS/);
   assert.match(outfitsSource, /resolveInitialTodaySeason\(/);
   assert.match(outfitsSource, /resolveSeasonQueryParam\(/);
   assert.match(outfitsSource, /vybeApi\.recommendOutfits\([\s\S]*resolveSeasonQueryParam\(/);
   assert.match(outfitsSource, /vybeApi\.getProfile\(\)/);
   assert.match(outfitsSource, /selectedAlternativeIndex/);
-  assert.match(outfitsSource, /ALTERNATIVE OPTIONS/);
-  assert.match(outfitsSource, /Back to Top Pick/);
+  assert.match(threadSectionSource, /ALTERNATIVE OPTIONS/);
+  assert.match(threadSectionSource, /Back to Top Pick/);
 });
 

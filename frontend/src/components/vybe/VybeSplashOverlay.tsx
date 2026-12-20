@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -8,9 +8,9 @@ import Animated, {
   withDelay,
   withTiming,
 } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
 
-import { VybeColors, VybeFontFallbacks, VybeFonts } from '@/constants/vybe';
+import { VybeColors, VybeMotion } from '@/constants/vybe';
+import { VybeBrandMark } from './VybeBrandMark';
 
 type VybeSplashOverlayProps = {
   appReady: boolean;
@@ -19,7 +19,8 @@ type VybeSplashOverlayProps = {
 
 /**
  * Restrained VYBE Atelier splash overlay bridging native splash dismissal
- * smoothly into the Alabaster workspace while honoring reduced motion.
+ * smoothly into the Warm Ivory workspace while honoring reduced motion
+ * and guaranteeing clean unmounting on native and web.
  */
 export function VybeSplashOverlay({
   appReady,
@@ -28,7 +29,7 @@ export function VybeSplashOverlay({
   const reducedMotion = useReducedMotion();
   const [visible, setVisible] = useState(true);
   const overlayOpacity = useSharedValue(1);
-  const contentOpacity = useSharedValue(reducedMotion ? 1 : 0.86);
+  const contentOpacity = useSharedValue(reducedMotion ? 1 : 0.88);
   const contentScale = useSharedValue(reducedMotion ? 1 : 0.97);
 
   useEffect(() => {
@@ -38,35 +39,32 @@ export function VybeSplashOverlay({
       return;
     }
     contentOpacity.value = withTiming(1, {
-      duration: 260,
+      duration: VybeMotion.fast,
       easing: Easing.out(Easing.cubic),
     });
     contentScale.value = withTiming(1, {
-      duration: 320,
+      duration: VybeMotion.normal,
       easing: Easing.out(Easing.cubic),
     });
   }, [contentOpacity, contentScale, reducedMotion]);
 
   useEffect(() => {
     if (!appReady) return;
-    const delayMs = reducedMotion ? 40 : 120;
-    const durationMs = reducedMotion ? 160 : 380;
+    const delayMs = reducedMotion ? 20 : 90;
+    const durationMs = reducedMotion ? 120 : 280;
     overlayOpacity.value = withDelay(
       delayMs,
-      withTiming(
-        0,
-        {
-          duration: durationMs,
-          easing: Easing.out(Easing.quad),
-        },
-        (finished) => {
-          'worklet';
-          if (finished) {
-            scheduleOnRN(setVisible, false);
-          }
-        }
-      )
+      withTiming(0, {
+        duration: durationMs,
+        easing: Easing.out(Easing.quad),
+      })
     );
+    // Deterministic JS unmount guarantees overlay never lingers on web or slow frames
+    const unmountTimer = setTimeout(() => {
+      setVisible(false);
+    }, delayMs + durationMs + 40);
+
+    return () => clearTimeout(unmountTimer);
   }, [appReady, overlayOpacity, reducedMotion]);
 
   const containerStyle = useAnimatedStyle(() => ({
@@ -87,31 +85,14 @@ export function VybeSplashOverlay({
       accessibilityElementsHidden
     >
       <Animated.View style={[styles.brandLockup, brandStyle]}>
-        <Text
-          style={[
-            styles.wordmark,
-            {
-              fontFamily: fontsReady
-                ? VybeFonts.serifBold
-                : VybeFontFallbacks.serif,
-            },
-          ]}
-        >
-          VYBE
-        </Text>
-        <View style={styles.rule} />
-        <Text
-          style={[
-            styles.tagline,
-            {
-              fontFamily: fontsReady
-                ? VybeFonts.monoMedium
-                : VybeFontFallbacks.mono,
-            },
-          ]}
-        >
-          WARDROBE INTELLIGENCE
-        </Text>
+        <View style={styles.frameCornerTL} />
+        <View style={styles.frameCornerBR} />
+        <VybeBrandMark
+          tone="dark"
+          size="hero"
+          showTagline
+          fontsReady={fontsReady}
+        />
       </Animated.View>
     </Animated.View>
   );
@@ -127,22 +108,28 @@ const styles = StyleSheet.create({
   },
   brandLockup: {
     alignItems: 'center',
-    paddingHorizontal: 32,
+    paddingHorizontal: 36,
+    paddingVertical: 28,
+    position: 'relative',
   },
-  wordmark: {
-    fontSize: 44,
-    letterSpacing: 7,
-    color: VybeColors.canvas,
+  frameCornerTL: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: 14,
+    height: 14,
+    borderTopWidth: 1.5,
+    borderLeftWidth: 1.5,
+    borderColor: VybeColors.softGold,
   },
-  rule: {
-    width: 36,
-    height: 1.5,
-    backgroundColor: VybeColors.champagneBronze,
-    marginVertical: 14,
-  },
-  tagline: {
-    fontSize: 10,
-    letterSpacing: 3.2,
-    color: VybeColors.sageMist,
+  frameCornerBR: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 14,
+    height: 14,
+    borderBottomWidth: 1.5,
+    borderRightWidth: 1.5,
+    borderColor: VybeColors.softGold,
   },
 });

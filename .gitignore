@@ -16,3 +16,6 @@ coverage/
 *.bin
 *.pt
 *.pth
+
+# Local migration backups & dumps
+migration-backup-*.json

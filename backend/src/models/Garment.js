@@ -46,6 +46,18 @@ const garmentSchema = new mongoose.Schema(
       trim: true,
     },
 
+    fabric: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+
+    subcategory: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+
     notes: {
       type: String,
       default: '',
@@ -57,6 +69,47 @@ const garmentSchema = new mongoose.Schema(
       required: true,
     },
 
+    catalogueImageUrl: {
+      type: String,
+      default: null,
+    },
+
+    cataloguePresentationStatus: {
+      type: String,
+      enum: ['not_generated', 'pending', 'ready', 'failed', 'unavailable'],
+      default: 'not_generated',
+    },
+
+    catalogueFraming: {
+      type: String,
+      enum: [
+        'upper_body',
+        'lower_body',
+        'waist_to_knee',
+        'three_quarter',
+        'footwear',
+        'full_or_detail',
+      ],
+      default: null,
+    },
+
+    catalogueGeneratedAt: {
+      type: Date,
+      default: null,
+    },
+
+    catalogueGenerationError: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+
+    catalogueProvider: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+
     wearCount: {
       type: Number,
       default: 0,
@@ -66,6 +119,65 @@ const garmentSchema = new mongoose.Schema(
     lastWornAt: {
       type: Date,
       default: null,
+    },
+
+    // Optional purchase & evaluation metadata (backward-compatible)
+    purchasePrice: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+
+    purchaseDate: {
+      type: Date,
+      default: null,
+    },
+
+    condition: {
+      type: String,
+      enum: ['new', 'excellent', 'good', 'fair', 'worn', ''],
+      default: '',
+      trim: true,
+    },
+
+    size: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 24,
+    },
+
+    retailer: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 100,
+    },
+
+    source: {
+      type: String,
+      enum: ['manual', 'gmail', 'retailer_export', 'retailer_api', 'android_notification', 'sms'],
+      default: 'manual',
+    },
+
+    purchaseRecordId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'PurchaseRecord',
+      default: null,
+    },
+
+    sourceOrderId: {
+      type: String,
+      default: null,
+      trim: true,
+      maxlength: 120,
+    },
+
+    sourceSku: {
+      type: String,
+      default: null,
+      trim: true,
+      maxlength: 80,
     },
   },
   {

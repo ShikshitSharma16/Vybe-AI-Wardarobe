@@ -16,10 +16,15 @@ import { EditorialHeader } from '@/components/vybe/EditorialHeader';
 import { EmptyStateCard } from '@/components/vybe/EmptyStateCard';
 import { ScreenContainer } from '@/components/vybe/ScreenContainer';
 import { SectionCard } from '@/components/vybe/SectionCard';
+import { OutfitCardSkeleton } from '@/components/vybe/SkeletonLoader';
 import { StatusBanner } from '@/components/vybe/StatusBanner';
+import { VybeButton } from '@/components/vybe/VybeButton';
 import {
+  VybeAlpha,
   VybeColors,
   VybeFonts,
+  VybeLayout,
+  VybeMotion,
   VybeRadii,
   VybeSpacing,
   VybeTypeScale,
@@ -32,7 +37,11 @@ function getTimelineBucket(wornAt: string): string {
   if (Number.isNaN(date.getTime())) return 'Archive';
 
   const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  );
   const startOfEntry = new Date(
     date.getFullYear(),
     date.getMonth(),
@@ -56,20 +65,22 @@ function formatEntryDate(wornAt: string): string {
   const date = new Date(wornAt);
   if (Number.isNaN(date.getTime())) return wornAt;
   return date.toLocaleDateString(undefined, {
-    day: 'numeric',
     month: 'short',
+    day: 'numeric',
     year: 'numeric',
   });
 }
 
-export default function OutfitHistoryScreen() {
+export default function WearHistoryScreen() {
   const [history, setHistory] = useState<WearHistoryEntry[]>([]);
   const [stats, setStats] = useState<WardrobeStats | null>(null);
   const [selectedOccasion, setSelectedOccasion] = useState<string>('All');
-  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>(
+    {}
+  );
 
   const loadHistory = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -77,16 +88,17 @@ export default function OutfitHistoryScreen() {
     setError(null);
 
     try {
-      const [histRes, statsRes] = await Promise.all([
+      const [historyRes, statsRes] = await Promise.all([
         vybeApi.getWearHistory(),
-        vybeApi.getWardrobeStats(),
+        vybeApi.getWardrobeStats().catch(() => null),
       ]);
-      setHistory(histRes.history);
-      setStats(statsRes.stats);
-      setFailedThumbIds({});
+      setHistory(historyRes.history);
+      if (statsRes?.stats) {
+        setStats(statsRes.stats);
+      }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to load outfit history.'
+        err instanceof Error ? err.message : 'Unable to load wear history.'
       );
     } finally {
       setLoading(false);
@@ -101,14 +113,10 @@ export default function OutfitHistoryScreen() {
   );
 
   const occasionOptions = useMemo(() => {
-    const unique = Array.from(
-      new Set(
-        history
-          .map((item) => item.occasion?.trim())
-          .filter((val): val is string => Boolean(val))
-      )
+    const distinct = Array.from(
+      new Set(history.map((h) => h.occasion).filter(Boolean))
     );
-    return unique.length > 1 ? ['All', ...unique] : [];
+    return distinct.length > 0 ? ['All', ...distinct] : [];
   }, [history]);
 
   const filteredHistory = useMemo(() => {
@@ -135,20 +143,39 @@ export default function OutfitHistoryScreen() {
 
   return (
     <ScreenContainer
-      edges={['bottom']}
+      edges={['top', 'bottom']}
       contentContainerStyle={styles.scrollContent}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
-          onRefresh={() => loadHistory(true)}
+          onRefresh={() => void loadHistory(true)}
           tintColor={VybeColors.atelierOlive}
         />
       }
     >
+      <View style={styles.topNavRow}>
+        <VybeButton
+          label="Back"
+          icon="arrow_back"
+          variant="secondary"
+          size="compact"
+          onPress={() => router.back()}
+          accessibilityLabel="Back to profile"
+        />
+
+        <VybeButton
+          label="Studio"
+          icon="sparkles"
+          variant="ghost"
+          size="compact"
+          onPress={() => router.push('/(tabs)/outfits')}
+          accessibilityLabel="Open Outfits Studio"
+        />
+      </View>
+
       <EditorialHeader
         eyebrow="ROTATION ARCHIVE"
         title="Wear Ledger"
-        subtitle="Track outfit frequency, revisit favorite pairings, and monitor how often pieces rotate."
         rightSlot={
           history.length > 0 ? (
             <View style={styles.countBadge}>
@@ -161,17 +188,25 @@ export default function OutfitHistoryScreen() {
       />
 
       <StatusBanner
-        loading={loading && history.length === 0}
-        loadingText="Loading wear ledger..."
+        loading={false}
         error={error}
-        onRetry={() => loadHistory()}
+        onRetry={() => void loadHistory()}
       />
 
+      {loading && history.length === 0 ? (
+        <OutfitCardSkeleton />
+      ) : null}
+
       {stats ? (
-        <SectionCard variant="obsidian" padding={VybeSpacing.lg} style={styles.telemetryCard}>
+        <SectionCard
+          variant="obsidian"
+          padding={VybeSpacing.lg}
+          style={styles.telemetryCard}
+        >
           <View style={styles.telemetryTopRow}>
             <Text style={styles.telemetryEyebrow}>WARDROBE USAGE TELEMETRY</Text>
-            {typeof stats.neverWornCount === 'number' && stats.neverWornCount > 0 ? (
+            {typeof stats.neverWornCount === 'number' &&
+            stats.neverWornCount > 0 ? (
               <View style={styles.unwornPill}>
                 <Text style={styles.unwornPillText}>
                   {stats.neverWornCount} UNWORN
@@ -206,7 +241,10 @@ export default function OutfitHistoryScreen() {
                     {stats.mostWorn.map((g) => (
                       <Pressable
                         key={`most-${g._id}`}
-                        style={styles.rotationChip}
+                        style={({ pressed }) => [
+                          styles.rotationChip,
+                          pressed && styles.pressed,
+                        ]}
                         onPress={() => router.push(`/garment/${g._id}`)}
                         accessibilityRole="button"
                         accessibilityLabel={`View ${g.name}, worn ${g.wearCount} times`}
@@ -227,12 +265,18 @@ export default function OutfitHistoryScreen() {
                     {stats.leastWorn.map((g) => (
                       <Pressable
                         key={`least-${g._id}`}
-                        style={styles.rotationChipMuted}
+                        style={({ pressed }) => [
+                          styles.rotationChipMuted,
+                          pressed && styles.pressed,
+                        ]}
                         onPress={() => router.push(`/garment/${g._id}`)}
                         accessibilityRole="button"
                         accessibilityLabel={`View ${g.name}, worn ${g.wearCount} times`}
                       >
-                        <Text style={styles.rotationChipMutedText} numberOfLines={1}>
+                        <Text
+                          style={styles.rotationChipMutedText}
+                          numberOfLines={1}
+                        >
                           {g.name} · {g.wearCount}×
                         </Text>
                       </Pressable>
@@ -251,6 +295,7 @@ export default function OutfitHistoryScreen() {
           <ChipSelector
             options={occasionOptions}
             selected={selectedOccasion}
+            scrollable
             onSelect={setSelectedOccasion}
           />
         </View>
@@ -260,7 +305,7 @@ export default function OutfitHistoryScreen() {
         <EmptyStateCard
           icon="history"
           title="No wear history yet"
-          description="When you mark a look or garment as worn from Outfits or Wardrobe, VYBE archives the date and pieces here."
+          description="Logged worn looks appear here."
           actionLabel="Explore Outfits"
           onAction={() => router.push('/(tabs)/outfits')}
         />
@@ -268,7 +313,7 @@ export default function OutfitHistoryScreen() {
         <EmptyStateCard
           icon="history"
           title="No matching occasions"
-          description={`No outfits have been logged under ${selectedOccasion} yet.`}
+          description={`No ${selectedOccasion} looks logged yet.`}
           actionLabel="Show All Looks"
           onAction={() => setSelectedOccasion('All')}
         />
@@ -279,7 +324,8 @@ export default function OutfitHistoryScreen() {
               <Text style={styles.groupTitle}>{group.bucket.toUpperCase()}</Text>
               <View style={styles.groupHairline} />
               <Text style={styles.groupCount}>
-                {group.entries.length}
+                {group.entries.length}{' '}
+                {group.entries.length === 1 ? 'LOOK' : 'LOOKS'}
               </Text>
             </View>
 
@@ -343,7 +389,10 @@ export default function OutfitHistoryScreen() {
                       return (
                         <Pressable
                           key={g._id}
-                          style={styles.thumbItem}
+                          style={({ pressed }) => [
+                            styles.thumbItem,
+                            pressed && styles.pressed,
+                          ]}
                           onPress={() => router.push(`/garment/${g._id}`)}
                           accessibilityRole="button"
                           accessibilityLabel={`Inspect ${g.name}`}
@@ -360,8 +409,8 @@ export default function OutfitHistoryScreen() {
                             ) : (
                               <Image
                                 source={{ uri }}
-                                style={StyleSheet.absoluteFill}
-                                contentFit="cover"
+                                style={styles.thumbImage}
+                                contentFit="contain"
                                 transition={160}
                                 onError={() =>
                                   setFailedThumbIds((prev) => ({
@@ -396,8 +445,18 @@ export default function OutfitHistoryScreen() {
 
 const styles = StyleSheet.create({
   scrollContent: {
-    paddingTop: VybeSpacing.md,
+    paddingTop: VybeSpacing.xs,
     paddingBottom: VybeSpacing.xxl,
+  },
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: VybeMotion.pressScale }],
+  },
+  topNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: VybeSpacing.md,
   },
   countBadge: {
     paddingHorizontal: VybeSpacing.sm,
@@ -431,8 +490,8 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: VybeRadii.pill,
     borderWidth: 1,
-    borderColor: 'rgba(243, 236, 225, 0.4)',
-    backgroundColor: 'rgba(154, 123, 79, 0.2)',
+    borderColor: VybeAlpha.champagneBorder30,
+    backgroundColor: VybeAlpha.goldTint22,
   },
   unwornPillText: {
     fontFamily: VybeFonts.monoMedium,
@@ -446,7 +505,7 @@ const styles = StyleSheet.create({
     marginTop: VybeSpacing.md,
     paddingBottom: VybeSpacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(255, 255, 255, 0.14)',
+    borderBottomColor: VybeAlpha.whiteLine14,
   },
   metricBlock: {
     flex: 1,
@@ -454,7 +513,7 @@ const styles = StyleSheet.create({
   metricDivider: {
     width: StyleSheet.hairlineWidth,
     height: 32,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    backgroundColor: VybeAlpha.whiteLine14,
     marginHorizontal: VybeSpacing.xs,
   },
   metricValue: {
@@ -466,22 +525,22 @@ const styles = StyleSheet.create({
   metricLabel: {
     fontFamily: VybeFonts.monoRegular,
     fontSize: 9.5,
-    letterSpacing: 1.1,
-    color: 'rgba(255, 255, 255, 0.65)',
-    marginTop: 3,
+    letterSpacing: 1.2,
+    color: VybeAlpha.whiteMuted65,
+    marginTop: 2,
   },
   rotationBlock: {
     marginTop: VybeSpacing.md,
-    gap: VybeSpacing.md,
+    gap: VybeSpacing.sm,
   },
   rotationGroup: {
-    gap: VybeSpacing.xxs + 2,
+    gap: VybeSpacing.xs,
   },
   rotationLabel: {
     fontFamily: VybeFonts.monoMedium,
     fontSize: 9.5,
     letterSpacing: 1.2,
-    color: 'rgba(255, 255, 255, 0.6)',
+    color: VybeAlpha.whiteMuted65,
   },
   rotationChips: {
     flexDirection: 'row',
@@ -489,13 +548,15 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.xxs + 2,
   },
   rotationChip: {
+    minHeight: VybeLayout.touchTargetMin - 8,
+    justifyContent: 'center',
     maxWidth: '100%',
     paddingHorizontal: VybeSpacing.xs + 4,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: VybeRadii.pill,
-    backgroundColor: 'rgba(154, 123, 79, 0.22)',
+    backgroundColor: VybeAlpha.goldTint22,
     borderWidth: 1,
-    borderColor: 'rgba(243, 236, 225, 0.35)',
+    borderColor: VybeAlpha.goldBorder35,
   },
   rotationChipText: {
     fontFamily: VybeFonts.sansMedium,
@@ -504,19 +565,21 @@ const styles = StyleSheet.create({
     color: VybeColors.white,
   },
   rotationChipMuted: {
+    minHeight: VybeLayout.touchTargetMin - 8,
+    justifyContent: 'center',
     maxWidth: '100%',
     paddingHorizontal: VybeSpacing.xs + 4,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: VybeRadii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: VybeAlpha.whiteTint08,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderColor: VybeAlpha.whiteLine14,
   },
   rotationChipMutedText: {
     fontFamily: VybeFonts.sansRegular,
     fontSize: 11,
     lineHeight: 15,
-    color: 'rgba(255, 255, 255, 0.82)',
+    color: VybeAlpha.whiteMuted86,
   },
   filterSection: {
     marginBottom: VybeSpacing.lg,
@@ -535,10 +598,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: VybeSpacing.xs,
     marginBottom: VybeSpacing.md,
+    paddingHorizontal: 2,
   },
   groupTitle: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.6,
+    letterSpacing: 1.4,
     color: VybeColors.atelierOlive,
   },
   groupHairline: {
@@ -597,7 +661,7 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.sm,
     backgroundColor: VybeColors.champagneSoft,
     borderWidth: 1,
-    borderColor: 'rgba(154, 123, 79, 0.25)',
+    borderColor: VybeAlpha.goldBorder35,
   },
   feedbackText: {
     ...VybeTypeScale.caption,
@@ -614,24 +678,25 @@ const styles = StyleSheet.create({
     paddingTop: VybeSpacing.md,
   },
   thumbItem: {
-    width: 78,
+    width: 82,
   },
   thumbFrame: {
-    width: 78,
+    width: 82,
     aspectRatio: 3 / 4,
     borderRadius: VybeRadii.sm,
     overflow: 'hidden',
     backgroundColor: VybeColors.linen,
     borderWidth: 1,
     borderColor: VybeColors.hairline,
+    padding: 4,
     position: 'relative',
   },
+  thumbImage: {
+    width: '100%',
+    height: '100%',
+  },
   thumbFallback: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

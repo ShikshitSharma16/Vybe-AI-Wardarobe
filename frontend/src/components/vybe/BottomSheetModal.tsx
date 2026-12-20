@@ -1,7 +1,9 @@
-import { ReactNode } from 'react';
+import { ReactNode, useEffect, useMemo } from 'react';
 import {
+  Animated,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  VybeAlpha,
   VybeColors,
   VybeElevation,
   VybeLayout,
@@ -48,6 +51,46 @@ export function BottomSheetModal({
   contentStyle,
 }: BottomSheetModalProps) {
   const insets = useSafeAreaInsets();
+  const translateY = useMemo(() => new Animated.Value(0), []);
+
+  useEffect(() => {
+    if (visible) {
+      translateY.setValue(0);
+    }
+  }, [translateY, visible]);
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderMove: (_, gesture) => {
+          if (gesture.dy > 0) {
+            translateY.setValue(gesture.dy);
+          }
+        },
+        onPanResponderRelease: (_, gesture) => {
+          if (gesture.dy > 90 || gesture.vy > 0.85) {
+            Animated.timing(translateY, {
+              toValue: 420,
+              duration: 180,
+              useNativeDriver: true,
+            }).start(() => {
+              translateY.setValue(0);
+              onClose();
+            });
+          } else {
+            Animated.spring(translateY, {
+              toValue: 0,
+              bounciness: 4,
+              useNativeDriver: true,
+            }).start();
+          }
+        },
+      }),
+    [onClose, translateY]
+  );
 
   return (
     <Modal
@@ -67,38 +110,41 @@ export function BottomSheetModal({
           accessibilityLabel="Close modal backdrop"
         />
 
-        <View
+        <Animated.View
           style={[
             styles.sheet,
             {
               maxHeight: `${Math.round(maxHeightRatio * 100)}%`,
               paddingBottom: Math.max(insets.bottom, VybeSpacing.md),
+              transform: [{ translateY }],
             },
           ]}
         >
-          <View style={styles.handleWrap}>
-            <View style={styles.handle} />
-          </View>
-
-          <View style={styles.headerRow}>
-            <View style={styles.headerTextWrap}>
-              {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
-              <Text style={styles.title}>{title}</Text>
+          <View {...panResponder.panHandlers}>
+            <View style={styles.handleWrap}>
+              <View style={styles.handle} />
             </View>
-            <Pressable
-              onPress={onClose}
-              style={styles.closeBtn}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel={`Close ${title}`}
-            >
-              <AppIcon
-                name="close"
-                size={20}
-                color={VybeColors.ink}
-                accessibilityLabel="Close"
-              />
-            </Pressable>
+
+            <View style={styles.headerRow}>
+              <View style={styles.headerTextWrap}>
+                {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
+                <Text style={styles.title}>{title}</Text>
+              </View>
+              <Pressable
+                onPress={onClose}
+                style={styles.closeBtn}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel={`Close ${title}`}
+              >
+                <AppIcon
+                  name="close"
+                  size={20}
+                  color={VybeColors.ink}
+                  accessibilityLabel="Close"
+                />
+              </Pressable>
+            </View>
           </View>
 
           <ScrollView
@@ -110,7 +156,7 @@ export function BottomSheetModal({
           </ScrollView>
 
           {footer ? <View style={styles.footer}>{footer}</View> : null}
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -119,7 +165,7 @@ export function BottomSheetModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(20, 21, 19, 0.48)',
+    backgroundColor: VybeAlpha.obsidianOverlay48,
     justifyContent: 'flex-end',
   },
   sheet: {

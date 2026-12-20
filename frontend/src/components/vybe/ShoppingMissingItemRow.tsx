@@ -1,8 +1,6 @@
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   Linking,
   Pressable,
   StyleSheet,
@@ -13,6 +11,7 @@ import {
 import {
   VybeColors,
   VybeFonts,
+  VybeLayout,
   VybeRadii,
   VybeSpacing,
   VybeTypeScale,
@@ -36,6 +35,8 @@ import {
   mapShoppingResponseToViewState,
 } from '@/utils/shopping';
 import { AppIcon } from './AppIcon';
+import { ToastBanner } from './ToastBanner';
+import { VybeButton } from './VybeButton';
 
 export type ShoppingProductLookupFn = (
   payload: ShoppingProductsRequest,
@@ -65,6 +66,7 @@ export function ShoppingMissingItemRow({
   const [failedProductImages, setFailedProductImages] = useState<
     Record<string, boolean>
   >({});
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   // Synchronous lock guarantees rapid repeated taps never fire duplicate requests
   const inFlightRef = useRef(false);
@@ -82,6 +84,7 @@ export function ShoppingMissingItemRow({
     activeAbortRef.current = null;
     inFlightRef.current = false;
     setFailedProductImages({});
+    setLinkError(null);
     setViewState(createInitialShoppingViewState(missing));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missingIdentityKey]);
@@ -96,22 +99,20 @@ export function ShoppingMissingItemRow({
 
   const handleOpenExternalUrl = async (url: string) => {
     if (!isSafeHttpsExternalUrl(url)) {
-      Alert.alert('Invalid link', 'This shopping URL is not valid.');
+      setLinkError('This shopping URL is not valid.');
       return;
     }
 
     try {
       const supported = await Linking.canOpenURL(url);
       if (supported) {
+        setLinkError(null);
         await Linking.openURL(url);
       } else {
-        Alert.alert(
-          'Unable to open link',
-          'No browser handler found on this device.'
-        );
+        setLinkError('No browser handler found on this device.');
       }
     } catch {
-      Alert.alert('Unable to open link', 'Could not open shopping page.');
+      setLinkError('Could not open the external shopping page.');
     }
   };
 
@@ -183,8 +184,8 @@ export function ShoppingMissingItemRow({
             ) : (
               <Image
                 source={{ uri: productImageUri }}
-                style={StyleSheet.absoluteFill}
-                contentFit="cover"
+                style={styles.productThumbImage}
+                contentFit="contain"
                 transition={150}
                 cachePolicy="memory-disk"
                 onError={() =>
@@ -265,39 +266,18 @@ export function ShoppingMissingItemRow({
           </View>
         </View>
 
-        <Pressable
-          style={({ pressed }) => [
-            linkPresentation.isDirectMerchantPage
-              ? styles.buyBtn
-              : styles.listingBtn,
-            !validProductUrl && styles.disabledBtn,
-            pressed && validProductUrl && styles.pressed,
-          ]}
+        <VybeButton
+          variant={
+            linkPresentation.isDirectMerchantPage ? 'primary' : 'secondary'
+          }
+          size="compact"
+          label={linkPresentation.ctaLabel}
+          rightIcon="chevron_right"
           disabled={!validProductUrl}
           onPress={() => void handleOpenExternalUrl(product.productUrl)}
-          accessibilityRole="button"
           accessibilityLabel={`${linkPresentation.ctaLabel}: ${product.title}`}
           accessibilityHint={linkPresentation.accessibilityHint}
-        >
-          <Text
-            style={
-              linkPresentation.isDirectMerchantPage
-                ? styles.buyBtnText
-                : styles.listingBtnText
-            }
-          >
-            {linkPresentation.ctaLabel}
-          </Text>
-          <AppIcon
-            name="chevron_right"
-            size={14}
-            color={
-              linkPresentation.isDirectMerchantPage
-                ? VybeColors.white
-                : VybeColors.atelierOlive
-            }
-          />
-        </Pressable>
+        />
       </View>
     );
   };
@@ -367,25 +347,48 @@ export function ShoppingMissingItemRow({
         </View>
       </View>
 
-      <Text style={styles.missingReason}>{missing.reason}</Text>
+      {missing.pairsWithSummary || missing.reason ? (
+        <View style={styles.pairingMetaBox}>
+          {missing.pairsWithSummary ? (
+            <Text style={styles.pairingMetaText}>{missing.pairsWithSummary}</Text>
+          ) : null}
+          {missing.reason ? (
+            <Text style={styles.pairingReasonText} numberOfLines={2}>
+              {missing.reason}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
 
-      {viewState.buyingTip ? (
-        <Text style={styles.buyingTip}>Styling tip: {viewState.buyingTip}</Text>
+      {linkError ? (
+        <ToastBanner
+          visible
+          variant="error"
+          title="Unable to Open Link"
+          message={linkError}
+          onDismiss={() => setLinkError(null)}
+          style={styles.linkToast}
+        />
       ) : null}
 
       {/* On-demand live catalog lookup CTA */}
       <View style={styles.lookupActionBar}>
-        <Pressable
-          style={({ pressed }) => [
-            usePrimaryCtaStyle
-              ? styles.findProductsBtn
-              : styles.refreshProductsBtn,
-            isLoading && styles.disabledBtn,
-            pressed && !isLoading && styles.pressed,
-          ]}
-          onPress={() => void handleFindProducts()}
+        <VybeButton
+          variant={usePrimaryCtaStyle ? 'primary' : 'secondary'}
+          size={usePrimaryCtaStyle ? 'regular' : 'compact'}
+          icon="search"
+          label={
+            hasLoadedProducts
+              ? 'Refresh Product Search'
+              : 'Tap to Find Products'
+          }
+          loading={isLoading}
+          loadingLabel="Searching catalog..."
           disabled={isLoading}
-          accessibilityRole="button"
+          onPress={() => void handleFindProducts()}
+          style={
+            usePrimaryCtaStyle ? styles.fullWidthBtn : styles.refreshBtnAlign
+          }
           accessibilityLabel={
             isLoading
               ? `Finding products for ${missing.label}`
@@ -393,50 +396,7 @@ export function ShoppingMissingItemRow({
                 ? `Find products for ${missing.label}`
                 : `Refresh products for ${missing.label}`
           }
-        >
-          {isLoading ? (
-            <View style={styles.btnInlineRow}>
-              <ActivityIndicator
-                size="small"
-                color={
-                  usePrimaryCtaStyle ? VybeColors.white : VybeColors.obsidian
-                }
-              />
-              <Text
-                style={
-                  usePrimaryCtaStyle
-                    ? styles.findProductsBtnText
-                    : styles.refreshProductsBtnText
-                }
-              >
-                Searching catalog...
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.btnInlineRow}>
-              <AppIcon
-                name="search"
-                size={14}
-                color={
-                  usePrimaryCtaStyle
-                    ? VybeColors.white
-                    : VybeColors.atelierOlive
-                }
-              />
-              <Text
-                style={
-                  usePrimaryCtaStyle
-                    ? styles.findProductsBtnText
-                    : styles.refreshProductsBtnText
-                }
-              >
-                {hasLoadedProducts
-                  ? 'Refresh Product Search'
-                  : 'Tap to Find Products'}
-              </Text>
-            </View>
-          )}
-        </Pressable>
+        />
       </View>
 
       {/* Within-budget live products */}
@@ -505,24 +465,22 @@ export function ShoppingMissingItemRow({
             </Text>
           </View>
           {viewState.canRetry ? (
-            <Pressable
-              style={({ pressed }) => [
-                styles.retryBtn,
-                pressed && styles.pressed,
-              ]}
+            <VybeButton
+              variant="primary"
+              size="compact"
+              icon="refresh"
+              label="Retry Search"
               onPress={() => void handleFindProducts()}
-              accessibilityRole="button"
+              style={styles.refreshBtnAlign}
               accessibilityLabel={`Retry product search for ${missing.label}`}
-            >
-              <Text style={styles.retryBtnText}>Retry Search</Text>
-            </Pressable>
+            />
           ) : null}
         </View>
       ) : null}
 
       {showResultsHeaderDisclaimer ? (
         <Text style={styles.priceDisclaimer}>
-          Prices and stock availability are checked when requested and may vary on the retailer&apos;s site.
+          Live retailer price &amp; stock may vary.
         </Text>
       ) : null}
 
@@ -589,12 +547,6 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     color: VybeColors.atelierOlive,
   },
-  missingReason: {
-    ...VybeTypeScale.bodySmall,
-    fontSize: 12.5,
-    color: VybeColors.slateInk,
-    marginTop: 4,
-  },
   requirementTagRow: {
     flexDirection: 'row',
     marginTop: 4,
@@ -624,50 +576,18 @@ const styles = StyleSheet.create({
   requirementTagOptionalText: {
     color: VybeColors.slateInk,
   },
-  buyingTip: {
-    ...VybeTypeScale.caption,
-    lineHeight: 17,
-    color: VybeColors.champagneBronze,
-    marginTop: 4,
+  linkToast: {
+    marginTop: VybeSpacing.xs,
   },
   lookupActionBar: {
     marginTop: VybeSpacing.sm,
     width: '100%',
   },
-  findProductsBtn: {
-    minHeight: 42,
+  fullWidthBtn: {
     width: '100%',
-    backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.pill,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: VybeSpacing.md,
   },
-  findProductsBtnText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 12.5,
-    color: VybeColors.white,
-  },
-  refreshProductsBtn: {
-    minHeight: 36,
-    backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.pill,
-    borderWidth: 1,
-    borderColor: VybeColors.inputBorder,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: VybeSpacing.md,
+  refreshBtnAlign: {
     alignSelf: 'flex-start',
-  },
-  refreshProductsBtnText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11.5,
-    color: VybeColors.atelierOlive,
-  },
-  btnInlineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
   },
   productsList: {
     marginTop: VybeSpacing.sm,
@@ -701,13 +621,18 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.sm,
   },
   productThumbFrame: {
-    width: 64,
-    height: 80,
+    width: 68,
+    height: 84,
     borderRadius: VybeRadii.sm,
-    backgroundColor: VybeColors.linen,
+    backgroundColor: VybeColors.white,
+    padding: 4,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: VybeColors.hairline,
+  },
+  productThumbImage: {
+    width: '100%',
+    height: '100%',
   },
   productThumbFallback: {
     flex: 1,
@@ -804,38 +729,6 @@ const styles = StyleSheet.create({
     ...VybeTypeScale.caption,
     color: VybeColors.slateInk,
   },
-  buyBtn: {
-    minHeight: 38,
-    backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.pill,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: VybeSpacing.md,
-  },
-  buyBtnText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 12,
-    color: VybeColors.white,
-  },
-  listingBtn: {
-    minHeight: 38,
-    backgroundColor: VybeColors.canvas,
-    borderRadius: VybeRadii.pill,
-    borderWidth: 1,
-    borderColor: VybeColors.inputBorder,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: VybeSpacing.md,
-  },
-  listingBtnText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 12,
-    color: VybeColors.atelierOlive,
-  },
   noticeCard: {
     marginTop: VybeSpacing.sm,
     borderRadius: VybeRadii.md,
@@ -866,20 +759,6 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     color: VybeColors.ink,
   },
-  retryBtn: {
-    alignSelf: 'flex-start',
-    minHeight: 32,
-    paddingHorizontal: VybeSpacing.md,
-    borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.obsidian,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  retryBtnText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11.5,
-    color: VybeColors.white,
-  },
   priceDisclaimer: {
     ...VybeTypeScale.caption,
     fontSize: 10.5,
@@ -902,21 +781,32 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   searchLinkPill: {
+    minHeight: VybeLayout.touchTargetMin,
+    justifyContent: 'center',
     backgroundColor: VybeColors.white,
     borderWidth: 1,
     borderColor: VybeColors.inputBorder,
     borderRadius: VybeRadii.pill,
-    paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: 6,
+    paddingHorizontal: VybeSpacing.md,
+    paddingVertical: 10,
   },
   searchLinkText: {
     ...VybeTypeScale.caption,
     color: VybeColors.atelierOlive,
   },
-  disabledBtn: {
-    opacity: 0.55,
-  },
   pressed: {
     opacity: 0.85,
+  },
+  pairingMetaBox: {
+    marginTop: VybeSpacing.xs,
+    gap: 2,
+  },
+  pairingMetaText: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.atelierOlive,
+  },
+  pairingReasonText: {
+    ...VybeTypeScale.caption,
+    color: VybeColors.slateInk,
   },
 });

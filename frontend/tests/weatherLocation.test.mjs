@@ -23,8 +23,12 @@ const outfitsScreenSource = readFileSync(
   resolve(__dirname, '../src/app/(tabs)/outfits.tsx'),
   'utf8'
 );
+const assistantComposerSource = readFileSync(
+  resolve(__dirname, '../src/components/vybe/OutfitsAssistantComposer.tsx'),
+  'utf8'
+);
 const profileScreenSource = readFileSync(
-  resolve(__dirname, '../src/app/(tabs)/profile.tsx'),
+  resolve(__dirname, '../src/app/account-settings.tsx'),
   'utf8'
 );
 const outfitCardSource = readFileSync(
@@ -77,7 +81,7 @@ test('2. Weather API, AI Stylist & Voice Chat wiring, Profile fallback city, and
   assert.match(outfitsScreenSource, /weatherLocationInput/);
   assert.match(outfitsScreenSource, /weatherPayload/);
   assert.match(outfitsScreenSource, /Open-Meteo\.com/);
-  assert.match(outfitsScreenSource, /What should I wear today\?/);
+  assert.match(assistantComposerSource, /What should I wear today\?/);
   assert.match(outfitsScreenSource, /askAssistantRef\.current\(transcript\)/);
 
   // Profile preserves Default Weather City fallback without new native packages

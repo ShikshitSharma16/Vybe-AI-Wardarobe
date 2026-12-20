@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <!-- Concept B1: Original Refined — Symmetrical hook curvature, balanced shoulders, non-overlapping collar joint -->
+  <path
+    d="M104 50 C104 28, 138 28, 138 49 C138 60, 120 65, 120 78 L46 122 C37 127, 40 139, 52 139 L91 139 L120 198 L149 139 L188 139 C200 139, 203 127, 194 122 L130 84"
+    fill="none"
+    stroke="#181916"
+    stroke-width="10.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Restrained Champagne Gold lapel diamond -->
+  <polygon points="120,104 128,115 120,126 112,115" fill="#C5A675" />
+</svg>

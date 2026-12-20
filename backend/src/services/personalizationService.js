@@ -21,6 +21,7 @@ export const PERSONALIZATION_BOUNDS = {
   maxLearnedStyleBonus: 2,
   maxLearnedStylePenalty: -4,
   maxLearnedOccasionBonus: 2,
+  preferredBrandBonus: 2,
   recentWearPenalty: -8,
 };
 
@@ -193,6 +194,23 @@ export const computePersonalizationDelta = ({
       acceptedOccasionCount,
       PERSONALIZATION_BOUNDS.maxLearnedOccasionBonus
     );
+  }
+
+  // Reward garments matching repeated preferred brands (explicit or purchase history)
+  const preferredBrands = new Set(
+    (Array.isArray(profile.preferredBrands) ? profile.preferredBrands : [])
+      .map(normalizeText)
+      .filter(Boolean)
+  );
+  if (preferredBrands.size > 0) {
+    const hasPreferredBrand = (candidate.items || []).some((it) => {
+      const b = normalizeText(it?.garment?.brand || '');
+      return b && preferredBrands.has(b);
+    });
+    if (hasPreferredBrand) {
+      delta += PERSONALIZATION_BOUNDS.preferredBrandBonus;
+      personalReasons.push('Includes a brand matching your wardrobe history.');
+    }
   }
 
   // Penalize repeating an exact outfit worn recently

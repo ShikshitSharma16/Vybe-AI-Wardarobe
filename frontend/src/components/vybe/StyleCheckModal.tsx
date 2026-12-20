@@ -1,17 +1,12 @@
 import { Image } from 'expo-image';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   OCCASIONS,
   VybeColors,
   VybeFonts,
+  VybeLayout,
   VybeRadii,
   VybeSpacing,
   VybeTypeScale,
@@ -21,6 +16,8 @@ import { AppIcon } from './AppIcon';
 import { BottomSheetModal } from './BottomSheetModal';
 import { ChipSelector } from './ChipSelector';
 import { ToastBanner } from './ToastBanner';
+import { VybeButton } from './VybeButton';
+import { VybeTextInput } from './VybeTextInput';
 
 type StyleCheckModalProps = {
   visible: boolean;
@@ -63,6 +60,8 @@ export function StyleCheckModal({
   styleEvaluation,
   onRunStyleCheck,
 }: StyleCheckModalProps) {
+  const [notesExpanded, setNotesExpanded] = useState(false);
+
   const dualConsentReady = Boolean(
     styleCheckPhoto && photoConsentGranted && nonPersonalImageConfirmed
   );
@@ -75,7 +74,7 @@ export function StyleCheckModal({
       onClose={onClose}
       maxHeightRatio={0.92}
     >
-      {/* Mode / Context Indicator */}
+      {/* Context Indicator */}
       <View style={styles.modeContextPill}>
         <Text style={styles.modeContextPillText}>
           {styleCheckOutfit
@@ -84,63 +83,37 @@ export function StyleCheckModal({
         </Text>
       </View>
 
-      <Text style={styles.modalSub}>
-        {styleCheckOutfit
-          ? 'Evaluate color harmony, occasion suitability, and outfit balance using saved wardrobe tags—or attach a non-personal garment photo for visual AI feedback.'
-          : 'Upload a non-personal flat-lay, mannequin, or garment photo to evaluate color coordination, layering, visible balance, and occasion fit without linking wardrobe items.'}
-      </Text>
-
-      <Text style={styles.modalSectionLabel}>OCCASION</Text>
-      <ChipSelector
-        options={OCCASIONS}
-        selected={styleCheckOccasion}
-        onSelect={onOccasionChange}
-        scrollable
-      />
-
-      {/* Photo Selection Studio Frame */}
+      {/* Primary Action First: Studio Garment / Look Photo Picker */}
       <Text style={styles.modalSectionLabel}>GARMENT OR LOOK PHOTOGRAPH</Text>
       <View style={styles.photoPickerRow}>
-        <Pressable
-          style={({ pressed }) => [
-            styles.photoAttachBtn,
-            styleCheckLoading && styles.disabled,
-            pressed && !styleCheckLoading && styles.pressed,
-          ]}
-          disabled={styleCheckLoading}
-          onPress={onPickPhoto}
-          accessibilityRole="button"
-          accessibilityLabel={
-            styleCheckPhoto ? 'Change outfit photo' : 'Choose outfit photo'
-          }
-        >
-          <AppIcon
-            name="photo_library"
-            size={16}
-            color={VybeColors.atelierOlive}
-          />
-          <Text style={styles.photoAttachText}>
-            {styleCheckPhoto
+        <VybeButton
+          label={
+            styleCheckPhoto
               ? 'Change Outfit Photo'
               : styleCheckOutfit
                 ? 'Attach Photo (Optional)'
-                : 'Select Outfit Photo'}
-          </Text>
-        </Pressable>
+                : 'Select Outfit Photo'
+          }
+          icon="photo_library"
+          variant={styleCheckPhoto ? 'secondary' : 'olive'}
+          size="compact"
+          disabled={styleCheckLoading}
+          onPress={onPickPhoto}
+          accessibilityLabel={
+            styleCheckPhoto ? 'Change outfit photo' : 'Choose outfit photo'
+          }
+          style={styles.flexOne}
+        />
 
         {styleCheckPhoto ? (
-          <Pressable
-            style={({ pressed }) => [
-              styles.photoRemoveBtn,
-              pressed && styles.pressed,
-            ]}
+          <VybeButton
+            label="Remove"
+            variant="destructive"
+            size="compact"
             disabled={styleCheckLoading}
             onPress={onClearPhoto}
-            accessibilityRole="button"
             accessibilityLabel="Remove attached photo"
-          >
-            <Text style={styles.photoRemoveText}>Remove</Text>
-          </Pressable>
+          />
         ) : null}
       </View>
 
@@ -148,14 +121,14 @@ export function StyleCheckModal({
         <>
           <View style={styles.photoSelectedPill}>
             <Text style={styles.photoSelectedPillText}>
-              IMAGE SELECTED · MAX 5 MB (JPEG / PNG / WEBP)
+              READY · MAX 5 MB
             </Text>
           </View>
           <View style={styles.previewFrame}>
             <Image
               source={{ uri: styleCheckPhoto }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
+              style={styles.previewImg}
+              contentFit="contain"
               transition={180}
             />
           </View>
@@ -241,40 +214,51 @@ export function StyleCheckModal({
           {dualConsentReady ? (
             <View style={styles.photoReadyNotice}>
               <Text style={styles.photoReadyBadgeText}>
-                Visual AI Ready (Both Confirmations Checked)
-              </Text>
-              <Text style={styles.photoReadySubText}>
-                Submitting will transmit this photo transiently to Gemini 2.5
-                Flash for clothing-only analysis. Confirmations reset
-                automatically after submission.
+                Visual AI Ready (Consent Active)
               </Text>
             </View>
           ) : (
             <View style={styles.photoFallbackNotice}>
               <Text style={styles.photoFallbackBadgeText}>
-                Consent Not Complete — Metadata-Only Review Active
-              </Text>
-              <Text style={styles.photoFallbackSubText}>
-                VYBE will NOT send your photo to Gemini unless both boxes above
-                are checked. Submitting now runs metadata-only Style Check{' '}
-                {styleCheckOutfit
-                  ? 'using your linked wardrobe items.'
-                  : '(baseline occasion rules only, since no wardrobe items are linked).'}
+                Metadata-Only Mode (Consent Unchecked)
               </Text>
             </View>
           )}
         </>
       ) : null}
 
-      <Text style={styles.modalSectionLabel}>STYLING NOTES (OPTIONAL)</Text>
-      <TextInput
-        style={styles.notesField}
-        placeholder="Any context? (e.g. evening outdoor reception)"
-        placeholderTextColor={VybeColors.mutedStone}
-        value={styleCheckNotes}
-        onChangeText={onNotesChange}
-        accessibilityLabel="Styling notes"
+      <Text style={styles.modalSectionLabel}>OCCASION</Text>
+      <ChipSelector
+        options={OCCASIONS}
+        selected={styleCheckOccasion}
+        onSelect={onOccasionChange}
+        scrollable
       />
+
+      {/* Progressive Optional Styling Notes */}
+      {!notesExpanded && !styleCheckNotes.trim() ? (
+        <Pressable
+          onPress={() => setNotesExpanded(true)}
+          style={styles.notesToggleRow}
+          accessibilityRole="button"
+          accessibilityLabel="Add optional styling notes"
+        >
+          <AppIcon name="add" size={15} color={VybeColors.champagneBronze} />
+          <Text style={styles.notesToggleText}>
+            Add Styling Notes (Optional)
+          </Text>
+        </Pressable>
+      ) : (
+        <VybeTextInput
+          label="STYLING NOTES (OPTIONAL)"
+          placeholder="Any context? (e.g. evening outdoor reception)"
+          value={styleCheckNotes}
+          onChangeText={onNotesChange}
+          onClear={() => onNotesChange('')}
+          accessibilityLabel="Styling notes"
+          containerStyle={styles.notesWrap}
+        />
+      )}
 
       {styleCheckError ? (
         <ToastBanner
@@ -285,43 +269,27 @@ export function StyleCheckModal({
         />
       ) : null}
 
-      <Pressable
-        style={({ pressed }) => [
-          styles.submitBtn,
-          styleCheckLoading && styles.disabled,
-          pressed && !styleCheckLoading && styles.pressed,
-        ]}
-        onPress={onRunStyleCheck}
+      <VybeButton
+        label={
+          dualConsentReady
+            ? 'Analyze Outfit Photo with Visual AI'
+            : styleCheckPhoto
+              ? 'Run Metadata-Only Review'
+              : 'Analyze Outfit Styling'
+        }
+        loadingLabel={
+          dualConsentReady
+            ? 'Uploading & Analyzing Photo…'
+            : 'Analyzing Styling…'
+        }
+        icon="sparkles"
+        variant="primary"
+        loading={styleCheckLoading}
         disabled={styleCheckLoading}
-        accessibilityRole="button"
+        onPress={onRunStyleCheck}
         accessibilityLabel="Run Style Check analysis"
-      >
-        {styleCheckLoading ? (
-          <View style={styles.loadingBtnRow}>
-            <ActivityIndicator color={VybeColors.white} size="small" />
-            <Text style={styles.submitBtnText}>
-              {dualConsentReady
-                ? 'Uploading & Analyzing Photo…'
-                : 'Analyzing Styling…'}
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.loadingBtnRow}>
-            <AppIcon
-              name="sparkles"
-              size={16}
-              color={VybeColors.champagneSoft}
-            />
-            <Text style={styles.submitBtnText}>
-              {dualConsentReady
-                ? 'Analyze Outfit Photo with Visual AI'
-                : styleCheckPhoto
-                  ? 'Run Metadata-Only Review'
-                  : 'Analyze Outfit Styling'}
-            </Text>
-          </View>
-        )}
-      </Pressable>
+        style={styles.submitBtnGap}
+      />
 
       {/* Editorial Analysis Report */}
       {styleEvaluation
@@ -476,11 +444,8 @@ export function StyleCheckModal({
 }
 
 const styles = StyleSheet.create({
-  pressed: {
-    opacity: 0.85,
-  },
-  disabled: {
-    opacity: 0.62,
+  flexOne: {
+    flex: 1,
   },
   modeContextPill: {
     backgroundColor: VybeColors.sageMist,
@@ -497,12 +462,6 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     color: VybeColors.atelierOlive,
   },
-  modalSub: {
-    ...VybeTypeScale.bodySmall,
-    lineHeight: 19,
-    color: VybeColors.slateInk,
-    marginBottom: VybeSpacing.sm,
-  },
   modalSectionLabel: {
     ...VybeTypeScale.eyebrow,
     letterSpacing: 1.3,
@@ -513,37 +472,6 @@ const styles = StyleSheet.create({
   photoPickerRow: {
     flexDirection: 'row',
     gap: VybeSpacing.xs,
-  },
-  photoAttachBtn: {
-    flex: 1,
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: VybeSpacing.xs,
-    borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.sageMist,
-    borderWidth: 1,
-    borderColor: VybeColors.sageBorder,
-    paddingHorizontal: VybeSpacing.md,
-  },
-  photoAttachText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 13,
-    color: VybeColors.atelierOlive,
-  },
-  photoRemoveBtn: {
-    minHeight: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.errorBg,
-    paddingHorizontal: VybeSpacing.md,
-  },
-  photoRemoveText: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 12,
-    color: VybeColors.error,
   },
   photoSelectedPill: {
     alignSelf: 'flex-start',
@@ -567,8 +495,13 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.linen,
     borderWidth: 1,
     borderColor: VybeColors.inputBorder,
+    padding: VybeSpacing.xs,
     marginTop: VybeSpacing.xs,
     position: 'relative',
+  },
+  previewImg: {
+    width: '100%',
+    height: '100%',
   },
   consentCard: {
     marginTop: VybeSpacing.md,
@@ -590,6 +523,7 @@ const styles = StyleSheet.create({
     marginBottom: VybeSpacing.sm,
   },
   checkboxRow: {
+    minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: VybeSpacing.xs + 2,
@@ -627,7 +561,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     color: VybeColors.slateInk,
-    marginTop: 6,
+    marginTop: 4,
     paddingLeft: 32,
   },
   photoReadyNotice: {
@@ -643,19 +577,12 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: VybeColors.success,
   },
-  photoReadySubText: {
-    ...VybeTypeScale.caption,
-    fontSize: 11.5,
-    lineHeight: 17,
-    color: VybeColors.slateInk,
-    marginTop: 3,
-  },
   photoFallbackNotice: {
     marginTop: VybeSpacing.sm,
     backgroundColor: VybeColors.warningBg,
     borderRadius: VybeRadii.md,
     borderWidth: 1,
-    borderColor: '#EAD0A6',
+    borderColor: VybeColors.warningBorder,
     padding: VybeSpacing.sm + 2,
   },
   photoFallbackBadgeText: {
@@ -663,45 +590,26 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: VybeColors.warning,
   },
-  photoFallbackSubText: {
-    ...VybeTypeScale.caption,
-    fontSize: 11.5,
-    lineHeight: 17,
-    color: VybeColors.slateInk,
-    marginTop: 3,
-  },
-  notesField: {
-    minHeight: 46,
-    backgroundColor: VybeColors.canvas,
-    borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
-    paddingHorizontal: VybeSpacing.sm + 2,
-    paddingVertical: VybeSpacing.xs + 3,
-    ...VybeTypeScale.body,
-    color: VybeColors.ink,
-    marginBottom: VybeSpacing.md,
-  },
-  errorToast: {
-    marginBottom: VybeSpacing.md,
-  },
-  submitBtn: {
-    minHeight: 50,
-    backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: VybeSpacing.lg,
-  },
-  loadingBtnRow: {
+  notesToggleRow: {
+    minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: VybeSpacing.xs,
+    gap: 6,
+    marginTop: VybeSpacing.sm,
   },
-  submitBtnText: {
-    ...VybeTypeScale.button,
-    fontSize: 13.5,
-    color: VybeColors.white,
+  notesToggleText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12.5,
+    color: VybeColors.champagneBronze,
+  },
+  notesWrap: {
+    marginTop: VybeSpacing.md,
+  },
+  errorToast: {
+    marginTop: VybeSpacing.sm,
+  },
+  submitBtnGap: {
+    marginTop: VybeSpacing.md,
   },
   evalBox: {
     marginTop: VybeSpacing.lg,
@@ -856,4 +764,3 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 });
-

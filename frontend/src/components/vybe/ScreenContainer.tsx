@@ -32,7 +32,7 @@ export function ScreenContainer({
   scrollable = true,
   edges = ['top'],
   horizontalPadding = VybeSpacing.screenGutter,
-  backgroundColor = VybeColors.canvas,
+  backgroundColor = VybeColors.canvasWarm,
   refreshControl,
   style,
   contentContainerStyle,
@@ -40,7 +40,7 @@ export function ScreenContainer({
   const insets = useSafeAreaInsets();
 
   const insetStyle: ViewStyle = {
-    paddingTop: edges.includes('top') ? Math.max(insets.top, VybeSpacing.md) : 0,
+    paddingTop: edges.includes('top') ? insets.top + VybeSpacing.xs : 0,
     paddingBottom: edges.includes('bottom')
       ? Math.max(insets.bottom, VybeSpacing.md)
       : VybeSpacing.lg,

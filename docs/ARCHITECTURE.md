@@ -96,3 +96,9 @@ A physical phone cannot reach `localhost` on your development PC. Use your compu
    ```
    Scan the QR code with Expo Go on Android or Camera/Expo Go on iOS (same Wi-Fi network). Wardrobe, Outfit Studio, Style Check, typed and Tap-to-Talk Styling Assistant (with `expo-speech` TTS), and on-demand Live Shopping run directly in Expo Go without requiring Android Studio or a native development build. Note: `backend/src/index.js` sets `dns.setServers(['8.8.8.8'])` for MongoDB Atlas SRV lookup, which requires external DNS access on port 53.
 
+---
+
+## 6. Frontend Design System Standard
+
+All UI/UX tokens (`frontend/src/constants/vybe.ts`), shared editorial components (`frontend/src/components/vybe/`), light-first + Obsidian AI surface conventions, and future-feature rules (including **Try-On Studio**) are defined in [`docs/VYBE_DESIGN_SYSTEM.md`](./VYBE_DESIGN_SYSTEM.md). Future contributors and AI coding agents must consult it before implementing frontend changes.
+
