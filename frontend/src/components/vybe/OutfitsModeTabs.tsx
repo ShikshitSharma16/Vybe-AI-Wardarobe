@@ -142,7 +142,7 @@ export function OutfitsModeTabs({
           </View>
           <View style={styles.standaloneLaunchBadge}>
             <AppIcon
-              name="sparkles"
+              name="eye"
               size={14}
               color={VybeColors.champagne}
             />

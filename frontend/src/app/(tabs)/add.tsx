@@ -513,7 +513,7 @@ export default function AddClothingScreen() {
             <View style={styles.aiReadoutHeader}>
               <View style={styles.aiBadgeRow}>
                 <AppIcon
-                  name="sparkles"
+                  name="scan"
                   size={15}
                   color={VybeColors.champagneSoft}
                 />

@@ -724,7 +724,7 @@ export default function VirtualTryOnScreen() {
               ]}
             >
               <AppIcon
-                name={validPreviewUri ? 'sparkles' : 'person'}
+                name={validPreviewUri ? 'eye' : 'person'}
                 size={12}
                 color={validPreviewUri ? VybeColors.softGold : VybeColors.white}
                 active
@@ -989,7 +989,7 @@ export default function VirtualTryOnScreen() {
         <VybeButton
           label={hasGeneratedResult ? 'Regenerate Try-On' : 'Generate Try-On Preview'}
           loadingLabel="Synthesizing Look…"
-          icon="sparkles"
+          icon="layers"
           variant="primary"
           loading={generating}
           disabled={generating || (selectedGarmentIds.length === 0 && unownedItems.length === 0)}

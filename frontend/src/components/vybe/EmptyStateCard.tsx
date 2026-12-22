@@ -21,7 +21,7 @@ type EmptyStateCardProps = {
 };
 
 export function EmptyStateCard({
-  icon = 'sparkles',
+  icon = 'hanger',
   illustration,
   title,
   description,

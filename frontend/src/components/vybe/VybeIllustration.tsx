@@ -18,7 +18,7 @@ type VybeIllustrationProps = {
 
 const VARIANT_ICON: Record<VybeIllustrationVariant, AppIconPlatformName> = {
   'wardrobe-empty': 'hanger',
-  'outfit-empty': 'sparkles',
+  'outfit-empty': 'layers',
   'search-empty': 'search',
   'ai-focus': 'mic',
   'studio-frame': 'photo_camera',

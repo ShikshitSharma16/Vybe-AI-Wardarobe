@@ -118,8 +118,8 @@ export function OutfitsAssistantComposer({
             <ActivityIndicator size="small" color={VybeColors.white} />
           ) : (
             <AppIcon
-              name="sparkles"
-              size={17}
+              name="send"
+              size={18}
               color={VybeColors.white}
               active
             />

@@ -590,7 +590,7 @@ export default function HomeScreen() {
             <View style={styles.discoveryScrim}>
               <View style={styles.discoveryLabelRow}>
                 <AppIcon
-                  name="sparkles"
+                  name="chat"
                   size={12}
                   color={VybeColors.champagne}
                   active

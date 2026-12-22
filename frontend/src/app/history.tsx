@@ -368,7 +368,7 @@ export default function WearHistoryScreen() {
                   {feedbackText ? (
                     <View style={styles.feedbackRow}>
                       <AppIcon
-                        name="sparkles"
+                        name="star"
                         size={13}
                         color={VybeColors.champagneBronze}
                       />
