@@ -15,12 +15,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppIcon } from '@/components/vybe/AppIcon';
 import { BottomSheetModal } from '@/components/vybe/BottomSheetModal';
+import { ChipSelector } from '@/components/vybe/ChipSelector';
 import { EditorialHeader } from '@/components/vybe/EditorialHeader';
 import { EmptyStateCard } from '@/components/vybe/EmptyStateCard';
 import { ScreenContainer } from '@/components/vybe/ScreenContainer';
 import { ToastBanner } from '@/components/vybe/ToastBanner';
 import { TryOnCompletionPanel } from '@/components/vybe/TryOnCompletionPanel';
 import { VybeButton } from '@/components/vybe/VybeButton';
+import { VybeTextInput } from '@/components/vybe/VybeTextInput';
 import {
   VybeAlpha,
   VybeBreakpoints,
@@ -40,14 +42,22 @@ import type {
   TryOnEvaluateResponse,
   TryOnJob,
   TryOnModelType,
+  TryOnUnownedItem,
+  VerifiedDealItem,
 } from '@/types/vybe';
 import { mapSavedOutfitToRecommendation } from '@/utils/shopping';
 import {
   BUILTIN_STUDIO_MODELS,
+  TRYON_EXPERIMENT_CATEGORIES,
   TryOnOutfitSeed,
   buildTryOnContextKey,
   consumePendingTryOnSeed,
+  getTryOnSession,
+  isCategorySupportedByWearo,
+  isValidHttpsProductUrl,
   mapTryOnErrorMessage,
+  patchTryOnSession,
+  resetTryOnSession,
   validatePersonalTryOnSelection,
 } from '@/utils/tryOn';
 
@@ -61,28 +71,54 @@ export default function VirtualTryOnScreen() {
   const insets = useSafeAreaInsets();
   const isWideLayout = width >= VybeBreakpoints.tablet;
 
+  const initialSession = getTryOnSession();
   const [config, setConfig] = useState<TryOnConfigResponse | null>(null);
-  const [modelType, setModelType] = useState<TryOnModelType>('builtin');
+  const [modelType, setModelType] = useState<TryOnModelType>(initialSession.modelType);
   const [builtinModelId, setBuiltinModelId] = useState<'studio-woman' | 'studio-man'>(
-    'studio-woman'
+    initialSession.builtinModelId
   );
-  const [personalPhotoUri, setPersonalPhotoUri] = useState<string | null>(null);
-  const [photoConsentGranted, setPhotoConsentGranted] = useState(false);
-  const [fitDisclaimerAccepted, setFitDisclaimerAccepted] = useState(false);
+  const [personalPhotoUri, setPersonalPhotoUri] = useState<string | null>(
+    initialSession.personalPhotoUri
+  );
+  const [photoConsentGranted, setPhotoConsentGranted] = useState(
+    initialSession.photoConsentGranted
+  );
+  const [fitDisclaimerAccepted, setFitDisclaimerAccepted] = useState(
+    initialSession.fitDisclaimerAccepted
+  );
 
-  const [outfitTitle, setOutfitTitle] = useState('Curated Look');
-  const [occasion, setOccasion] = useState('Casual');
-  const [outfitId, setOutfitId] = useState<string | null>(null);
-  const [selectedGarmentIds, setSelectedGarmentIds] = useState<string[]>([]);
-  const [weatherLocation, setWeatherLocation] = useState<string | null>(null);
+  const [outfitTitle, setOutfitTitle] = useState(initialSession.outfitTitle);
+  const [occasion, setOccasion] = useState(initialSession.occasion);
+  const [outfitId, setOutfitId] = useState<string | null>(initialSession.outfitId);
+  const [selectedGarmentIds, setSelectedGarmentIds] = useState<string[]>(
+    initialSession.selectedGarmentIds
+  );
+  const [unownedItems, setUnownedItems] = useState<TryOnUnownedItem[]>(
+    initialSession.unownedItems
+  );
+  const [wishlistTempIds, setWishlistTempIds] = useState<string[]>(
+    initialSession.wishlistTempIds
+  );
+  const [weatherLocation, setWeatherLocation] = useState<string | null>(
+    initialSession.weatherLocation
+  );
 
   const [evaluation, setEvaluation] = useState<TryOnEvaluateResponse | null>(null);
   const [evaluating, setEvaluating] = useState(false);
 
-  const [activeJob, setActiveJob] = useState<TryOnJob | null>(null);
+  const [activeJob, setActiveJob] = useState<TryOnJob | null>(
+    initialSession.latestResultJob
+  );
   const [generating, setGenerating] = useState(false);
-  const [previewUri, setPreviewUri] = useState<string | null>(null);
-  const [previewContextKey, setPreviewContextKey] = useState<string | null>(null);
+  const [previewUri, setPreviewUri] = useState<string | null>(
+    initialSession.latestResultUri
+  );
+  const [previewContextKey, setPreviewContextKey] = useState<string | null>(
+    initialSession.latestResultContextKey
+  );
+  const [viewMode, setViewMode] = useState<'result' | 'original'>(
+    initialSession.viewMode
+  );
   const [statusFeedback, setStatusFeedback] = useState<{
     variant: 'error' | 'warning' | 'success' | 'info';
     title: string;
@@ -92,6 +128,18 @@ export default function VirtualTryOnScreen() {
   const [outfitPickerOpen, setOutfitPickerOpen] = useState(false);
   const [availableOutfits, setAvailableOutfits] = useState<OutfitRecommendation[]>([]);
   const [loadingOutfits, setLoadingOutfits] = useState(false);
+
+  // Add unowned temporary item modal state
+  const [unownedSheetOpen, setUnownedSheetOpen] = useState(false);
+  const [unownedTab, setUnownedTab] = useState<'shopping' | 'upload' | 'url'>('shopping');
+  const [shopQuery, setShopQuery] = useState('');
+  const [shopLoading, setShopLoading] = useState(false);
+  const [shopResults, setShopResults] = useState<VerifiedDealItem[]>([]);
+  const [draftName, setDraftName] = useState('');
+  const [draftCategory, setDraftCategory] = useState<string>('Shirt');
+  const [draftColor, setDraftColor] = useState('Black');
+  const [draftImageUrl, setDraftImageUrl] = useState('');
+  const [uploadingTempPhoto, setUploadingTempPhoto] = useState(false);
 
   const evalAbortRef = useRef<AbortController | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
@@ -107,6 +155,44 @@ export default function VirtualTryOnScreen() {
     };
   }, []);
 
+  useEffect(() => {
+    patchTryOnSession({
+      modelType,
+      builtinModelId,
+      personalPhotoUri,
+      photoConsentGranted,
+      fitDisclaimerAccepted,
+      outfitId,
+      outfitTitle,
+      occasion,
+      weatherLocation,
+      selectedGarmentIds,
+      unownedItems,
+      latestResultUri: previewUri,
+      latestResultContextKey: previewContextKey,
+      latestResultJob: activeJob,
+      viewMode,
+      wishlistTempIds,
+    });
+  }, [
+    activeJob,
+    builtinModelId,
+    fitDisclaimerAccepted,
+    modelType,
+    occasion,
+    outfitId,
+    outfitTitle,
+    personalPhotoUri,
+    photoConsentGranted,
+    previewContextKey,
+    previewUri,
+    selectedGarmentIds,
+    unownedItems,
+    viewMode,
+    weatherLocation,
+    wishlistTempIds,
+  ]);
+
   const currentContextKey = useMemo(
     () =>
       buildTryOnContextKey({
@@ -114,13 +200,15 @@ export default function VirtualTryOnScreen() {
         builtinModelId,
         personalPhotoUri,
         garmentIds: selectedGarmentIds,
+        unownedItemIds: unownedItems.map((it) => it.tempId),
       }),
-    [builtinModelId, modelType, personalPhotoUri, selectedGarmentIds]
+    [builtinModelId, modelType, personalPhotoUri, selectedGarmentIds, unownedItems]
   );
 
-  // Stale-preview protection: never show an old result if model or garments changed
+  // Persistent session: keep latest successful result visible while generating another outfit or after errors
+  const hasGeneratedResult = Boolean(previewUri);
   const validPreviewUri =
-    previewUri && previewContextKey === currentContextKey ? previewUri : null;
+    previewUri && viewMode === 'result' ? previewUri : null;
 
   const runCompletenessEvaluation = useCallback(
     async (
@@ -170,10 +258,8 @@ export default function VirtualTryOnScreen() {
 
   const applyOutfitSeed = useCallback(
     (seed: TryOnOutfitSeed) => {
+      // Preserve persistent base photo/model and latest successful preview until user generates a new one
       requestSeqRef.current += 1;
-      setPreviewUri(null);
-      setPreviewContextKey(null);
-      setActiveJob(null);
       setGenerating(false);
       setStatusFeedback(null);
 
@@ -302,9 +388,7 @@ export default function VirtualTryOnScreen() {
     requestSeqRef.current += 1;
     setModelType('personal');
     setPersonalPhotoUri(picked.uri);
-    setPreviewUri(null);
-    setPreviewContextKey(null);
-    setActiveJob(null);
+    setViewMode('original');
     setGenerating(false);
   };
 
@@ -324,10 +408,18 @@ export default function VirtualTryOnScreen() {
     requestSeqRef.current += 1;
     const jobIdToDelete = activeJob?._id || activeJobIdRef.current;
     activeJobIdRef.current = null;
+    resetTryOnSession();
     setGenerating(false);
     setPreviewUri(null);
     setPreviewContextKey(null);
     setActiveJob(null);
+    setUnownedItems([]);
+    setWishlistTempIds([]);
+    setPersonalPhotoUri(null);
+    setPhotoConsentGranted(false);
+    setFitDisclaimerAccepted(false);
+    setModelType('builtin');
+    setViewMode('original');
 
     if (jobIdToDelete) {
       try {
@@ -343,8 +435,6 @@ export default function VirtualTryOnScreen() {
     const nextIds = [...selectedGarmentIds, garmentId];
     requestSeqRef.current += 1;
     setSelectedGarmentIds(nextIds);
-    setPreviewUri(null);
-    setPreviewContextKey(null);
     void runCompletenessEvaluation(nextIds, {
       occasion,
       title: outfitTitle,
@@ -353,12 +443,10 @@ export default function VirtualTryOnScreen() {
   };
 
   const handleRemoveGarment = (garmentId: string) => {
-    if (selectedGarmentIds.length <= 1) return;
+    if (selectedGarmentIds.length + unownedItems.length <= 1) return;
     const nextIds = selectedGarmentIds.filter((id) => id !== garmentId);
     requestSeqRef.current += 1;
     setSelectedGarmentIds(nextIds);
-    setPreviewUri(null);
-    setPreviewContextKey(null);
     void runCompletenessEvaluation(nextIds, {
       occasion,
       title: outfitTitle,
@@ -366,15 +454,107 @@ export default function VirtualTryOnScreen() {
     });
   };
 
+  const handleRemoveUnownedItem = (tempId: string) => {
+    setUnownedItems((prev) => prev.filter((it) => it.tempId !== tempId));
+  };
+
+  const handleToggleWishlistTempItem = (tempId: string) => {
+    setWishlistTempIds((prev) =>
+      prev.includes(tempId) ? prev.filter((id) => id !== tempId) : [...prev, tempId]
+    );
+    setStatusFeedback({
+      variant: 'success',
+      title: 'Wishlist Updated',
+      message: 'Saved for shopping consideration only — not added to wardrobe or purchases.',
+    });
+  };
+
+  const handleSearchShoppingForTryOn = async () => {
+    const q = shopQuery.trim();
+    if (!q) return;
+    setShopLoading(true);
+    try {
+      const res = await vybeApi.searchBudgetAwareSales({
+        query: q,
+        category: 'All',
+      });
+      setShopResults((res.deals || []).filter((d) => isValidHttpsProductUrl(d.imageUrl)));
+    } catch {
+      setShopResults([]);
+    } finally {
+      if (mountedRef.current) setShopLoading(false);
+    }
+  };
+
+  const handlePickTempUnownedImage = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setStatusFeedback({
+        variant: 'warning',
+        title: 'Permission Required',
+        message: 'Allow photo access to experiment with a temporary item image.',
+      });
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.85,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    const picked = result.assets[0];
+    setUploadingTempPhoto(true);
+    try {
+      const uploadedUrl = await vybeApi.uploadImage(picked.uri);
+      setDraftImageUrl(uploadedUrl);
+      if (!draftName.trim()) {
+        setDraftName(`Temp ${draftCategory}`);
+      }
+    } catch (err) {
+      setStatusFeedback({
+        variant: 'error',
+        title: 'Upload Failed',
+        message: err instanceof Error ? err.message : 'Could not upload temporary item image.',
+      });
+    } finally {
+      if (mountedRef.current) setUploadingTempPhoto(false);
+    }
+  };
+
+  const handleAddDraftUnownedItem = () => {
+    const name = draftName.trim();
+    const imageUrl = draftImageUrl.trim();
+    if (!name || !isValidHttpsProductUrl(imageUrl)) {
+      setStatusFeedback({
+        variant: 'warning',
+        title: 'Details Required',
+        message: 'Provide an item name and a valid https:// image URL.',
+      });
+      return;
+    }
+    const nextItem: TryOnUnownedItem = {
+      tempId: `temp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      name,
+      category: draftCategory,
+      color: draftColor.trim() || 'Neutral',
+      imageUrl,
+      ownership: 'unowned',
+      source: unownedTab === 'upload' ? 'upload' : 'url',
+    };
+    setUnownedItems((prev) => [...prev, nextItem]);
+    setDraftName('');
+    setDraftImageUrl('');
+    setUnownedSheetOpen(false);
+  };
+
   const handleGenerateTryOn = async () => {
     if (generating || generatingRef.current) return;
     setStatusFeedback(null);
 
-    if (selectedGarmentIds.length === 0) {
+    if (selectedGarmentIds.length === 0 && unownedItems.length === 0) {
       setStatusFeedback({
         variant: 'warning',
         title: 'Select an Outfit',
-        message: 'Choose an outfit before generating a Virtual Try-On preview.',
+        message: 'Choose an owned or temporary item before generating a Virtual Try-On preview.',
       });
       return;
     }
@@ -431,6 +611,7 @@ export default function VirtualTryOnScreen() {
         outfitTitle,
         occasion,
         selectedGarmentIds,
+        unownedItems,
         photoConsentGranted:
           modelType === 'personal' ? photoConsentGranted : true,
         fitDisclaimerAccepted:
@@ -469,6 +650,7 @@ export default function VirtualTryOnScreen() {
           }
           setPreviewUri(`${imgUrl}?t=${Date.now()}`);
           setPreviewContextKey(targetContextKey);
+          setViewMode('result');
           generatingRef.current = false;
           setGenerating(false);
           return;
@@ -805,15 +987,116 @@ export default function VirtualTryOnScreen() {
         ) : null}
 
         <VybeButton
-          label={validPreviewUri ? 'Regenerate Try-On' : 'Generate Try-On Preview'}
+          label={hasGeneratedResult ? 'Regenerate Try-On' : 'Generate Try-On Preview'}
           loadingLabel="Synthesizing Look…"
           icon="sparkles"
           variant="primary"
           loading={generating}
-          disabled={generating || selectedGarmentIds.length === 0}
+          disabled={generating || (selectedGarmentIds.length === 0 && unownedItems.length === 0)}
           onPress={() => void handleGenerateTryOn()}
           accessibilityLabel="Generate Virtual Try-On Preview"
         />
+
+        {hasGeneratedResult ? (
+          <View style={styles.viewToggleRow}>
+            <Pressable
+              style={[
+                styles.viewToggleBtn,
+                viewMode === 'result' && styles.viewToggleBtnActive,
+              ]}
+              onPress={() => setViewMode('result')}
+              accessibilityRole="button"
+              accessibilityLabel="View latest try-on result"
+            >
+              <Text
+                style={[
+                  styles.viewToggleText,
+                  viewMode === 'result' && styles.viewToggleTextActive,
+                ]}
+              >
+                Try-On Result
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.viewToggleBtn,
+                viewMode === 'original' && styles.viewToggleBtnActive,
+              ]}
+              onPress={() => setViewMode('original')}
+              accessibilityRole="button"
+              accessibilityLabel="View original selected model or photo"
+            >
+              <Text
+                style={[
+                  styles.viewToggleText,
+                  viewMode === 'original' && styles.viewToggleTextActive,
+                ]}
+              >
+                Original Photo
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.experimentSection}>
+          <View style={styles.experimentHeaderRow}>
+            <Text style={styles.experimentEyebrow}>
+              EXPERIMENT ITEMS ({selectedGarmentIds.length} OWNED · {unownedItems.length} NEW)
+            </Text>
+            <Pressable
+              onPress={() => setUnownedSheetOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Add unowned item to Try-On"
+            >
+              <Text style={styles.experimentAddLink}>+ Add Unowned Item</Text>
+            </Pressable>
+          </View>
+
+          {unownedItems.map((item) => {
+            const supported = isCategorySupportedByWearo(item.category);
+            const inWishlist = wishlistTempIds.includes(item.tempId);
+            return (
+              <View key={item.tempId} style={styles.unownedRow}>
+                <Image
+                  source={{ uri: item.imageUrl }}
+                  style={styles.unownedThumb}
+                  contentFit="cover"
+                />
+                <View style={styles.unownedInfo}>
+                  <Text style={styles.unownedName} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.unownedBadgeLine}>
+                    NOT IN WARDROBE · {item.category}
+                    {supported ? '' : ' · Preview unavailable'}
+                  </Text>
+                  <View style={styles.unownedActionsRow}>
+                    <Pressable
+                      onPress={() => handleToggleWishlistTempItem(item.tempId)}
+                      hitSlop={6}
+                    >
+                      <Text style={styles.unownedActionText}>
+                        {inWishlist ? 'In Wishlist' : 'Save Wishlist'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => router.push('/shopping-intelligence')}
+                      hitSlop={6}
+                    >
+                      <Text style={styles.unownedActionText}>Find Similar</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleRemoveUnownedItem(item.tempId)}
+                      hitSlop={6}
+                    >
+                      <Text style={styles.unownedRemoveText}>Remove</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            );
+          })}
+        </View>
       </View>
     </View>
   );
@@ -883,6 +1166,140 @@ export default function VirtualTryOnScreen() {
           </View>
         </View>
       )}
+
+      <BottomSheetModal
+        visible={unownedSheetOpen}
+        eyebrow="EXPERIMENT"
+        title="Add Unowned Item"
+        onClose={() => setUnownedSheetOpen(false)}
+      >
+        <View style={styles.sheetTabRow}>
+          {(['shopping', 'upload', 'url'] as const).map((tab) => (
+            <Pressable
+              key={tab}
+              style={[
+                styles.sheetTabBtn,
+                unownedTab === tab && styles.sheetTabBtnActive,
+              ]}
+              onPress={() => setUnownedTab(tab)}
+            >
+              <Text
+                style={[
+                  styles.sheetTabText,
+                  unownedTab === tab && styles.sheetTabTextActive,
+                ]}
+              >
+                {tab === 'shopping' ? 'Shopping' : tab === 'upload' ? 'Upload' : 'URL'}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <ChipSelector
+          options={[...TRYON_EXPERIMENT_CATEGORIES]}
+          selected={draftCategory}
+          onSelect={setDraftCategory}
+          scrollable
+        />
+
+        {unownedTab === 'shopping' ? (
+          <View style={styles.unownedSheetBody}>
+            <VybeTextInput
+              label="SEARCH PRODUCTS"
+              placeholder="Black blazer, white sneakers, silk tie..."
+              value={shopQuery}
+              onChangeText={setShopQuery}
+            />
+            <VybeButton
+              label="Search Shopping"
+              variant="secondary"
+              size="compact"
+              loading={shopLoading}
+              onPress={() => void handleSearchShoppingForTryOn()}
+            />
+            {shopResults.slice(0, 5).map((deal) => (
+              <Pressable
+                key={deal.id}
+                style={styles.shopResultRow}
+                onPress={() => {
+                  const imgUrl = deal.imageUrl;
+                  if (!imgUrl) return;
+                  setUnownedItems((prev) => [
+                    ...prev,
+                    {
+                      tempId: `shop-${deal.id}-${Date.now()}`,
+                      name: deal.title,
+                      category: draftCategory,
+                      color: 'Neutral',
+                      imageUrl: imgUrl,
+                      ownership: 'unowned',
+                      retailer: deal.retailer,
+                      priceInr: deal.priceInr,
+                      productUrl: deal.url || null,
+                      source: 'shopping',
+                    },
+                  ]);
+                  setUnownedSheetOpen(false);
+                }}
+              >
+                {deal.imageUrl ? (
+                  <Image
+                    source={{ uri: deal.imageUrl }}
+                    style={styles.unownedThumb}
+                    contentFit="cover"
+                  />
+                ) : null}
+                <View style={styles.unownedInfo}>
+                  <Text style={styles.unownedName} numberOfLines={1}>
+                    {deal.title}
+                  </Text>
+                  <Text style={styles.unownedBadgeLine}>
+                    {deal.retailer}
+                    {deal.priceInr !== null ? ` · ₹${Math.round(deal.priceInr)}` : ''}
+                  </Text>
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        ) : (
+          <View style={styles.unownedSheetBody}>
+            <VybeTextInput
+              label="ITEM NAME"
+              placeholder="Navy Wool Blazer"
+              value={draftName}
+              onChangeText={setDraftName}
+            />
+            <VybeTextInput
+              label="COLOR"
+              placeholder="Navy"
+              value={draftColor}
+              onChangeText={setDraftColor}
+            />
+            {unownedTab === 'upload' ? (
+              <VybeButton
+                label={draftImageUrl ? 'Replace Temp Photo' : 'Pick Temporary Photo'}
+                variant="secondary"
+                size="compact"
+                loading={uploadingTempPhoto}
+                onPress={() => void handlePickTempUnownedImage()}
+              />
+            ) : (
+              <VybeTextInput
+                label="HTTPS IMAGE URL"
+                placeholder="https://example.com/product.jpg"
+                value={draftImageUrl}
+                onChangeText={setDraftImageUrl}
+                autoCapitalize="none"
+              />
+            )}
+            <VybeButton
+              label="Add as NOT IN WARDROBE"
+              variant="primary"
+              onPress={handleAddDraftUnownedItem}
+            />
+          </View>
+        )}
+      </BottomSheetModal>
 
       <BottomSheetModal
         visible={outfitPickerOpen}
@@ -958,7 +1375,6 @@ const styles = StyleSheet.create({
     borderBottomColor: VybeColors.hairline,
   },
   scrollContent: {
-    paddingTop: VybeSpacing.sm,
     paddingBottom: VybeSpacing.xxl,
   },
   flexOne: {
@@ -1225,5 +1641,135 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: VybeColors.ink,
     marginTop: 2,
+  },
+  viewToggleRow: {
+    flexDirection: 'row',
+    gap: VybeSpacing.xs,
+    marginTop: VybeSpacing.xs,
+  },
+  viewToggleBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: VybeRadii.pill,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    backgroundColor: VybeColors.canvas,
+  },
+  viewToggleBtnActive: {
+    backgroundColor: VybeColors.ink,
+    borderColor: VybeColors.ink,
+  },
+  viewToggleText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.charcoal,
+  },
+  viewToggleTextActive: {
+    color: VybeColors.white,
+  },
+  experimentSection: {
+    marginTop: VybeSpacing.sm,
+    gap: VybeSpacing.xs,
+    paddingTop: VybeSpacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: VybeColors.hairline,
+  },
+  experimentHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  experimentEyebrow: {
+    ...VybeTypeScale.eyebrow,
+    fontSize: 9.5,
+    color: VybeColors.slateInk,
+  },
+  experimentAddLink: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.atelierOlive,
+  },
+  unownedRow: {
+    flexDirection: 'row',
+    gap: VybeSpacing.xs + 2,
+    padding: VybeSpacing.xs + 2,
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.canvas,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+  },
+  unownedThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: VybeRadii.xs,
+    backgroundColor: VybeColors.canvasWarm,
+  },
+  unownedInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  unownedName: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12.5,
+    color: VybeColors.ink,
+  },
+  unownedBadgeLine: {
+    fontFamily: VybeFonts.monoMedium,
+    fontSize: 9.5,
+    color: VybeColors.champagneBronze,
+  },
+  unownedActionsRow: {
+    flexDirection: 'row',
+    gap: VybeSpacing.sm,
+    marginTop: 2,
+  },
+  unownedActionText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 11,
+    color: VybeColors.atelierOlive,
+  },
+  unownedRemoveText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 11,
+    color: VybeColors.error,
+  },
+  sheetTabRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: VybeSpacing.sm,
+  },
+  sheetTabBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: VybeRadii.pill,
+    alignItems: 'center',
+    backgroundColor: VybeColors.canvasWarm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+  },
+  sheetTabBtnActive: {
+    backgroundColor: VybeColors.ink,
+    borderColor: VybeColors.ink,
+  },
+  sheetTabText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 12,
+    color: VybeColors.charcoal,
+  },
+  sheetTabTextActive: {
+    color: VybeColors.white,
+  },
+  unownedSheetBody: {
+    gap: VybeSpacing.xs + 2,
+    marginTop: VybeSpacing.sm,
+  },
+  shopResultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.xs + 2,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: VybeColors.hairline,
   },
 });

@@ -660,11 +660,7 @@ export const searchSerpApiShoppingProducts = async ({
               cacheHit: false,
               _emptyProviderResults: true,
             };
-            writeCacheEntry(stageCacheKey, emptyCacheableResult, {
-              now: nowFn(),
-              ttlMs: cacheTtlMs,
-              maxEntries: cacheMaxEntries,
-            });
+            // Do NOT cache empty provider responses so retries/later searches recover immediately
             return emptyCacheableResult;
           }
 
@@ -702,7 +698,9 @@ export const searchSerpApiShoppingProducts = async ({
 
         const rawResults = Array.isArray(parsed.shopping_results)
           ? parsed.shopping_results
-          : [];
+          : Array.isArray(parsed.inline_shopping_results)
+            ? parsed.inline_shopping_results
+            : [];
         const mappedProducts = rawResults
           .map((item) => mapSerpApiShoppingItem(item, label || slot))
           .filter(Boolean);
@@ -712,13 +710,16 @@ export const searchSerpApiShoppingProducts = async ({
           provider: 'serpapi',
           products: mappedProducts,
           cacheHit: false,
+          ...(mappedProducts.length === 0 ? { _emptyProviderResults: true } : {}),
         };
 
-        writeCacheEntry(stageCacheKey, cacheableResult, {
-          now: nowFn(),
-          ttlMs: cacheTtlMs,
-          maxEntries: cacheMaxEntries,
-        });
+        if (mappedProducts.length > 0) {
+          writeCacheEntry(stageCacheKey, cacheableResult, {
+            now: nowFn(),
+            ttlMs: cacheTtlMs,
+            maxEntries: cacheMaxEntries,
+          });
+        }
 
         return cacheableResult;
       } catch (error) {
@@ -779,17 +780,29 @@ export const searchSerpApiShoppingProducts = async ({
 
   if (
     primaryResult.integrationStatus === 'configured' &&
-    primaryResult._emptyProviderResults === true &&
-    canAttemptFallback
+    primaryResult._emptyProviderResults === true
   ) {
-    // Attempt 2 (at most once, non-recursive): Broader slot-level query without upstream max_price ceiling
-    const fallbackResult = await executeSingleStageLookup({
-      queryText: explicitFallback,
-      queryStage: 'fallback',
-      includeMaxPrice: false,
-      relaxMaxPrice: false,
-    });
-    return finalizePublicResult(fallbackResult);
+    // Attempt 2: Retry same query WITHOUT max_price if primary had a price ceiling,
+    // otherwise try the broader fallback query without price ceiling.
+    const hadMaxPrice =
+      typeof effectiveBudget?.maxInr === 'number' &&
+      Number.isFinite(effectiveBudget.maxInr) &&
+      effectiveBudget.maxInr > 0;
+    const retryQuery = hadMaxPrice
+      ? normalizedPrimary
+      : canAttemptFallback
+        ? explicitFallback
+        : null;
+
+    if (retryQuery) {
+      const fallbackResult = await executeSingleStageLookup({
+        queryText: retryQuery,
+        queryStage: 'fallback',
+        includeMaxPrice: false,
+        relaxMaxPrice: false,
+      });
+      return finalizePublicResult(fallbackResult);
+    }
   }
 
   return finalizePublicResult(primaryResult);

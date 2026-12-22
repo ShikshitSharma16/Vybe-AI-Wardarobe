@@ -533,7 +533,7 @@ test('11. AI Stylist alternatives expose independent missing-item shopping rows 
     'utf8'
   );
   assert.match(threadSource, /altMissingSection/);
-  assert.match(threadSource, /SUGGESTED MISSING ITEMS/);
+  assert.match(threadSource, /MISSING/);
   assert.match(threadSource, /getAlternativeMissingItemLookupKey/);
   // Ensure ShoppingMissingItemRow appears in OutfitsAssistantThread.tsx for alternative cards and outer altOptionCard is a View
   assert.match(threadSource, /<View[\s\S]{0,160}styles\.altOptionCard/);
@@ -925,7 +925,7 @@ test('Task 21D: Tap to Find Products is wired across ordinary/weather/optional m
   assert.notEqual(keySocksA, keySocksB);
 
   // Owned additions & covered outfits do not render ShoppingMissingItemRow inside owned/covered branches
-  const ownedSection = cardSource.match(/IN YOUR WARDROBE[\s\S]*?MISSING ESSENTIALS/);
+  const ownedSection = cardSource.match(/OWNED[\s\S]*?NEEDED/);
   assert.ok(ownedSection);
   assert.equal(/ShoppingMissingItemRow/.test(ownedSection[0]), false);
 });

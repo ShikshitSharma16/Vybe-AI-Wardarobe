@@ -111,9 +111,9 @@ export default function MyActivityScreen() {
           accessibilityRole="button"
           accessibilityLabel="Open Saved Outfits"
         >
-          <AppIcon name="sparkles" size={20} color={VybeColors.atelierOlive} />
+          <AppIcon name="layers" size={20} color={VybeColors.atelierOlive} />
           <View style={styles.flexOne}>
-            <Text style={styles.rowTitle}>Saved Outfits &amp; Studio</Text>
+            <Text style={styles.rowTitle}>Saved Outfits</Text>
             <Text style={styles.rowSub}>
               {stats
                 ? `${stats.savedOutfitsCount} saved looks · ${stats.totalWears} total wears`

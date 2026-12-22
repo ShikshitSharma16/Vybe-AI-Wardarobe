@@ -20,6 +20,7 @@ import {
   VybeTypeScale,
 } from '@/constants/vybe';
 import { AppIcon, AppIconPlatformName } from './AppIcon';
+import { getMaterialRipple, isAndroid } from '@/utils/androidMaterial';
 
 export type VybeButtonVariant =
   | 'primary'
@@ -79,10 +80,18 @@ export function VybeButton({
             ? VybeColors.error
             : VybeColors.ink;
 
+  const rippleTone =
+    variant === 'primary' || variant === 'olive'
+      ? 'dark'
+      : variant === 'destructive'
+        ? 'danger'
+        : 'light';
+
   return (
     <Pressable
       onPress={onPress}
       disabled={isDisabled}
+      android_ripple={isDisabled ? undefined : getMaterialRipple(rippleTone)}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || label}
       accessibilityHint={accessibilityHint}
@@ -160,6 +169,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: VybeSpacing.lg,
+    overflow: isAndroid ? 'hidden' : 'visible',
   },
   regularHeight: {
     minHeight: VybeLayout.buttonHeight,
@@ -202,10 +212,12 @@ const styles = StyleSheet.create({
   disabled: {
     opacity: 0.6,
   },
-  pressed: {
-    opacity: 0.88,
-    transform: [{ scale: VybeMotion.pressScale }],
-  },
+  pressed: isAndroid
+    ? { opacity: 0.96 }
+    : {
+        opacity: 0.88,
+        transform: [{ scale: VybeMotion.pressScale }],
+      },
   label: {
     ...VybeTypeScale.button,
   },

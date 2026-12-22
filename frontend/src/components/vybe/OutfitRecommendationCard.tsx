@@ -25,6 +25,11 @@ import {
 } from '@/constants/vybe';
 import { OutfitRecommendation } from '@/types/vybe';
 import {
+  formatGarmentDisplayName,
+  formatShortOutfitName,
+  resolveGarmentCatalogueDisplay,
+} from '@/utils/cataloguePresentation';
+import {
   getShoppingItemLookupKey,
   resolveOutfitShoppingPresentation,
 } from '@/utils/shopping';
@@ -171,10 +176,8 @@ export function OutfitRecommendationCard({
     frameStyle: object,
     badgeLabel?: string
   ) => {
-    const garmentUri =
-      typeof item.garment.imageUrl === 'string'
-        ? item.garment.imageUrl.trim()
-        : '';
+    const catalogueDisplay = resolveGarmentCatalogueDisplay(item.garment, false);
+    const garmentUri = catalogueDisplay.displayUri;
     const trackKey = `${item.slot}-${item.garment._id}-${garmentUri}`;
     const showFallback = !garmentUri || Boolean(failedGarmentUris[trackKey]);
     const resolvedSlotLabel =
@@ -241,12 +244,11 @@ export function OutfitRecommendationCard({
         <View style={styles.headerCopy}>
           <Text style={styles.eyebrow}>
             {isFeaturedHero ? 'FEATURED · ' : ''}
-            {(outfit.occasion || 'Casual').toUpperCase()} ·{' '}
-            {isPersonalized ? 'PERSONALIZED' : 'RULE-BASED'}
+            {(outfit.occasion || 'Casual').toUpperCase()}
+            {isPersonalized ? ' · FOR YOU' : ''}
           </Text>
-          <Text style={styles.title} numberOfLines={2}>
-            {index !== undefined ? `Look ${index + 1} · ` : ''}
-            {outfit.title}
+          <Text style={styles.title} numberOfLines={1}>
+            {formatShortOutfitName(outfit, index ?? 0)}
           </Text>
         </View>
 
@@ -301,7 +303,7 @@ export function OutfitRecommendationCard({
                     />
                   ) : null}
                   <Text style={styles.pieceLedgerName} numberOfLines={1}>
-                    {item.garment.name}
+                    {formatGarmentDisplayName(item.garment)}
                   </Text>
                 </Pressable>
               );
@@ -320,7 +322,7 @@ export function OutfitRecommendationCard({
           {outfit.rejectedFallback ? (
             <View style={styles.fallbackBadgeRow}>
               <AppIcon name="info" size={13} color={VybeColors.warning} />
-              <Text style={styles.fallbackBadgeText}>FALLBACK PICK</Text>
+              <Text style={styles.fallbackBadgeText}>ALTERNATIVE PICK</Text>
             </View>
           ) : null}
 
@@ -335,7 +337,7 @@ export function OutfitRecommendationCard({
                     active
                   />
                   <Text style={styles.explanationTitle} numberOfLines={1}>
-                    WEATHER LAYERS &amp; ACCESSORIES
+                    WEATHER
                   </Text>
                 </View>
                 {compactWeatherChip ? (
@@ -354,10 +356,12 @@ export function OutfitRecommendationCard({
                     size={12}
                     color={VybeColors.success}
                   />
-                  <Text style={styles.weatherSubLabel}>IN YOUR WARDROBE</Text>
+                  <Text style={styles.weatherSubLabel}>OWNED</Text>
                   <Text style={styles.weatherLedgerValue} numberOfLines={1}>
                     {outfit.weatherGuidance.ownedAdditions
-                      .map((item) => item.garment?.name || item.label)
+                      .map((item) =>
+                        item.garment ? formatGarmentDisplayName(item.garment) : item.label
+                      )
                       .join(' · ')}
                   </Text>
                 </View>
@@ -366,7 +370,7 @@ export function OutfitRecommendationCard({
               {outfit.weatherGuidance.missingEssentials.length > 0 ? (
                 <View style={styles.weatherLedgerRow}>
                   <View style={styles.essentialDot} />
-                  <Text style={styles.weatherSubLabel}>MISSING ESSENTIALS</Text>
+                  <Text style={styles.weatherSubLabel}>NEEDED</Text>
                   <Text style={styles.weatherEssentialValue} numberOfLines={2}>
                     {outfit.weatherGuidance.missingEssentials
                       .map((item) => item.label)
@@ -378,7 +382,7 @@ export function OutfitRecommendationCard({
               {outfit.weatherGuidance.missingOptional.length > 0 ? (
                 <View style={styles.weatherLedgerRow}>
                   <Text style={styles.optionalPlus}>+</Text>
-                  <Text style={styles.weatherSubLabel}>OPTIONAL ADDITIONS</Text>
+                  <Text style={styles.weatherSubLabel}>OPTIONAL</Text>
                   <Text style={styles.weatherLedgerValue} numberOfLines={1}>
                     {outfit.weatherGuidance.missingOptional
                       .map((item) => item.label)
@@ -404,13 +408,13 @@ export function OutfitRecommendationCard({
             accessibilityLabel="Toggle fabric, accessory, and fragrance styling notes"
           >
             <AppIcon
-              name="sparkles"
+              name="layers"
               size={13}
               color={VybeColors.atelierOlive}
               active
             />
             <Text style={styles.stylistToggleText}>
-              Fabric · Accessories · Fragrance
+              Styling details
             </Text>
             <AppIcon
               name={stylistNotesOpen ? 'chevron_up' : 'chevron_down'}
@@ -733,9 +737,9 @@ export function OutfitRecommendationCard({
               accessibilityLabel="Run Style Check on this outfit"
             >
               <AppIcon
-                name="sparkles"
+                name="checkmark.circle"
                 size={14}
-                color={VybeColors.champagneBronze}
+                color={VybeColors.atelierOlive}
               />
               <Text style={styles.styleCheckText}>Style Check</Text>
             </Pressable>
@@ -926,9 +930,9 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   scoreLabel: {
-    fontFamily: VybeFonts.monoRegular,
-    fontSize: 8.5,
-    letterSpacing: 1.1,
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 9.5,
+    letterSpacing: 0.6,
     color: VybeAlpha.whiteMuted86,
   },
   scoreText: {
@@ -952,8 +956,6 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.xs,
     overflow: 'hidden',
     backgroundColor: VybeColors.canvas,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
     padding: 4,
     position: 'relative',
     alignItems: 'center',
@@ -965,8 +967,6 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.md,
     overflow: 'hidden',
     backgroundColor: VybeColors.linen,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
     padding: 8,
     position: 'relative',
     alignItems: 'center',
@@ -981,8 +981,6 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.md,
     overflow: 'hidden',
     backgroundColor: VybeColors.linen,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
     padding: 4,
     position: 'relative',
     alignItems: 'center',
@@ -1008,9 +1006,9 @@ const styles = StyleSheet.create({
     paddingVertical: 2.5,
   },
   slotChipText: {
-    fontFamily: VybeFonts.monoMedium,
-    fontSize: 8.5,
-    letterSpacing: 0.9,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 9.5,
+    letterSpacing: 0.4,
     color: VybeColors.white,
   },
   extraCountPill: {
@@ -1092,8 +1090,6 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
     padding: VybeSpacing.sm,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     gap: 6,
   },
   weatherHeaderRow: {
@@ -1113,8 +1109,6 @@ const styles = StyleSheet.create({
     maxWidth: '45%',
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.pill,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
@@ -1132,9 +1126,9 @@ const styles = StyleSheet.create({
     borderTopColor: VybeColors.hairline,
   },
   weatherSubLabel: {
-    fontFamily: VybeFonts.monoMedium,
-    fontSize: 9,
-    letterSpacing: 0.6,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 10,
+    letterSpacing: 0.3,
     color: VybeColors.atelierOlive,
   },
   weatherLedgerValue: {
@@ -1168,8 +1162,6 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.linen,
     borderRadius: VybeRadii.md,
     padding: VybeSpacing.sm + 2,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
   },
   missingHeaderRow: {
     flexDirection: 'row',
@@ -1199,8 +1191,6 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.md,
     paddingHorizontal: VybeSpacing.sm + 2,
     paddingVertical: VybeSpacing.xs,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
   },
   completeStripRow: {
     flexDirection: 'row',
@@ -1209,8 +1199,9 @@ const styles = StyleSheet.create({
   },
   completeShoppingTitle: {
     flex: 1,
-    ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 11,
+    letterSpacing: 0.2,
     color: VybeColors.atelierOlive,
   },
   actionsRow: {
@@ -1236,15 +1227,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: VybeSpacing.sm,
-    borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.canvas,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
+    paddingHorizontal: VybeSpacing.xs + 2,
+    borderRadius: VybeRadii.sm,
   },
   utilityPillActive: {
     backgroundColor: VybeColors.obsidian,
-    borderColor: VybeColors.obsidian,
+    paddingHorizontal: VybeSpacing.sm,
   },
   utilityPillText: {
     ...VybeTypeScale.caption,
@@ -1274,17 +1262,14 @@ const styles = StyleSheet.create({
     minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: VybeSpacing.sm + 2,
-    borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.champagneSoft,
-    borderWidth: 1,
-    borderColor: VybeAlpha.goldBorder35,
+    gap: 5,
+    paddingHorizontal: VybeSpacing.xs + 2,
+    borderRadius: VybeRadii.sm,
   },
   styleCheckText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
-    color: VybeColors.champagneBronze,
+    color: VybeColors.atelierOlive,
   },
   removeIconPill: {
     minHeight: VybeLayout.touchTargetMin,

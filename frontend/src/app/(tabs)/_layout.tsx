@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppIcon } from '@/components/vybe/AppIcon';
+import { isAndroid } from '@/utils/androidMaterial';
 import {
   VybeColors,
   VybeElevation,
@@ -49,14 +50,14 @@ export default function TabsLayout() {
           title: 'Home',
           tabBarAccessibilityLabel: 'Home tab',
           tabBarIcon: ({ color, focused }) => (
-            <View style={styles.iconSlot}>
+            <View style={[styles.iconSlot, isAndroid && focused && styles.m3ActivePill]}>
               <AppIcon
                 name="home"
                 size={21}
                 color={color}
                 active={focused}
               />
-              {focused ? <View style={styles.activeDot} /> : null}
+              {!isAndroid && focused ? <View style={styles.activeDot} /> : null}
             </View>
           ),
         }}
@@ -67,14 +68,14 @@ export default function TabsLayout() {
           title: 'Wardrobe',
           tabBarAccessibilityLabel: 'Wardrobe tab',
           tabBarIcon: ({ color, focused }) => (
-            <View style={styles.iconSlot}>
+            <View style={[styles.iconSlot, isAndroid && focused && styles.m3ActivePill]}>
               <AppIcon
                 name="hanger"
                 size={21}
                 color={color}
                 active={focused}
               />
-              {focused ? <View style={styles.activeDot} /> : null}
+              {!isAndroid && focused ? <View style={styles.activeDot} /> : null}
             </View>
           ),
         }}
@@ -106,14 +107,14 @@ export default function TabsLayout() {
           title: 'Outfits',
           tabBarAccessibilityLabel: 'Outfits Studio tab',
           tabBarIcon: ({ color, focused }) => (
-            <View style={styles.iconSlot}>
+            <View style={[styles.iconSlot, isAndroid && focused && styles.m3ActivePill]}>
               <AppIcon
-                name="sparkles"
+                name="layers"
                 size={21}
                 color={color}
                 active={focused}
               />
-              {focused ? <View style={styles.activeDot} /> : null}
+              {!isAndroid && focused ? <View style={styles.activeDot} /> : null}
             </View>
           ),
         }}
@@ -124,14 +125,14 @@ export default function TabsLayout() {
           title: 'Profile',
           tabBarAccessibilityLabel: 'Profile tab',
           tabBarIcon: ({ color, focused }) => (
-            <View style={styles.iconSlot}>
+            <View style={[styles.iconSlot, isAndroid && focused && styles.m3ActivePill]}>
               <AppIcon
                 name="person"
                 size={21}
                 color={color}
                 active={focused}
               />
-              {focused ? <View style={styles.activeDot} /> : null}
+              {!isAndroid && focused ? <View style={styles.activeDot} /> : null}
             </View>
           ),
         }}
@@ -144,7 +145,12 @@ const styles = StyleSheet.create({
   iconSlot: {
     alignItems: 'center',
     justifyContent: 'center',
-    height: 26,
+    height: 28,
+    minWidth: 50,
+    borderRadius: VybeRadii.pill,
+  },
+  m3ActivePill: {
+    backgroundColor: VybeColors.sageMist,
   },
   activeDot: {
     width: 5,

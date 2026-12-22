@@ -471,7 +471,7 @@ export default function ShoppingIntelligenceScreen() {
   const activeQueryForRetailers = dealQuery.trim() || dealCategory || 'clothing';
 
   return (
-    <ScreenContainer scrollable={false}>
+    <ScreenContainer scrollable={false} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -998,7 +998,7 @@ export default function ShoppingIntelligenceScreen() {
       {/* Sources, Manual Entry & Purchase History Sheet */}
       <BottomSheetModal
         visible={ledgerSheetOpen}
-        eyebrow="SHOPPING INTELLIGENCE"
+        eyebrow="SHOPPING"
         title="Sources & Purchase History"
         onClose={() => setLedgerSheetOpen(false)}
       >

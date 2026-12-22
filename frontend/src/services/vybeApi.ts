@@ -26,6 +26,7 @@ import {
   TryOnEvaluateResponse,
   TryOnJob,
   TryOnModelType,
+  TryOnUnownedItem,
   UserProfile,
   WardrobeStats,
   WearHistoryEntry,
@@ -869,6 +870,7 @@ export const vybeApi = {
       outfitTitle?: string;
       occasion?: string;
       selectedGarmentIds: string[];
+      unownedItems?: TryOnUnownedItem[];
       photoConsentGranted?: boolean;
       fitDisclaimerAccepted?: boolean;
     },
@@ -892,6 +894,20 @@ export const vybeApi = {
       'selectedGarmentIds',
       JSON.stringify(payload.selectedGarmentIds)
     );
+    if (payload.unownedItems && payload.unownedItems.length > 0) {
+      formData.append(
+        'unownedItems',
+        JSON.stringify(
+          payload.unownedItems.map((it) => ({
+            tempId: it.tempId,
+            name: it.name,
+            category: it.category,
+            color: it.color,
+            imageUrl: it.imageUrl,
+          }))
+        )
+      );
+    }
     formData.append(
       'photoConsentGranted',
       String(Boolean(payload.photoConsentGranted))

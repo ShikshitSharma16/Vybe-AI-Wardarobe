@@ -38,17 +38,17 @@ function walkFiles(dir, exts, out = []) {
   return out;
 }
 
-test('1. Centralized design tokens expose complete Warm Ivory light and Obsidian dark themes', () => {
+test('1. Centralized design tokens expose complete Studio Gallery light and Carbon dark themes', () => {
   assert.equal(VYBE_BRAND.name, 'VYBE');
   assert.equal(VYBE_BRAND.tagline, 'Simple. Stylish. Smart.');
 
-  assert.equal(VybeColors.canvas, '#F7F3EB');
-  assert.equal(VybeColors.champagne, '#E8D9C3');
-  assert.equal(VybeColors.softGold, '#C5A675');
-  assert.equal(VybeColors.warmTaupe, '#D8CEC0');
-  assert.equal(VybeColors.mutedSage, '#899487');
-  assert.equal(VybeColors.charcoal, '#343630');
-  assert.equal(VybeColors.obsidian, '#141513');
+  assert.equal(VybeColors.canvas, '#F6F7F9');
+  assert.equal(VybeColors.champagne, '#E5D7C4');
+  assert.equal(VybeColors.softGold, '#B8864B');
+  assert.equal(VybeColors.warmTaupe, '#D5DAE2');
+  assert.equal(VybeColors.mutedSage, '#8A909B');
+  assert.equal(VybeColors.charcoal, '#2E3138');
+  assert.equal(VybeColors.obsidian, '#111214');
 
   assert.equal(VybeThemes.light.mode, 'light');
   assert.equal(VybeThemes.dark.mode, 'dark');

@@ -39,6 +39,7 @@ export interface Garment {
   catalogueFraming?: CatalogueFraming | null;
   catalogueGeneratedAt?: string | null;
   catalogueGenerationError?: string | null;
+  catalogueProvider?: string | null;
   wearCount: number;
   lastWornAt: string | null;
   purchasePrice?: number | null;
@@ -955,5 +956,18 @@ export interface MultiAgentOrchestrateResponse {
   degradedAgents: DegradedAgentNotice[];
   clarificationRequired: boolean;
   clarificationOptions: string[];
+}
+
+export interface TryOnUnownedItem {
+  tempId: string;
+  name: string;
+  category: string;
+  color: string;
+  imageUrl: string;
+  ownership: 'unowned';
+  retailer?: string;
+  priceInr?: number | null;
+  productUrl?: string | null;
+  source?: 'shopping' | 'upload' | 'url';
 }
 

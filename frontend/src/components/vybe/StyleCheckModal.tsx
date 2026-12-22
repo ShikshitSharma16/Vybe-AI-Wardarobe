@@ -282,7 +282,7 @@ export function StyleCheckModal({
             ? 'Uploading & Analyzing Photo…'
             : 'Analyzing Styling…'
         }
-        icon="sparkles"
+        icon="checkmark.circle"
         variant="primary"
         loading={styleCheckLoading}
         disabled={styleCheckLoading}
@@ -305,10 +305,10 @@ export function StyleCheckModal({
                   styleEvaluation.analysisSource !== 'metadata-review'));
 
             const statusLabel = isGenuineVisual
-              ? 'Visual Outfit Analysis'
+              ? 'Photo Review'
               : isFallbackReview
-                ? 'Metadata-Based Review — Visual AI Analysis Not Performed'
-                : 'Metadata-Based Review';
+                ? 'Details Review · Photo not analyzed'
+                : 'Based on item details';
 
             return (
               <View style={styles.evalBox}>
@@ -340,16 +340,14 @@ export function StyleCheckModal({
 
                 {isGenuineVisual && styleEvaluation.provider ? (
                   <Text style={styles.provenanceMetaText}>
-                    SOURCE: {styleEvaluation.provider.toUpperCase()} (
-                    {styleEvaluation.model || 'gemini-2.5-flash'}) ·{' '}
                     {styleCheckOutfit
-                      ? `Image + ${styleCheckOutfit.items.length} wardrobe item(s)`
-                      : 'Standalone image (no linked wardrobe garments)'}
+                      ? `Reviewed from your photo and ${styleCheckOutfit.items.length} wardrobe item${styleCheckOutfit.items.length === 1 ? '' : 's'}`
+                      : 'Reviewed from your photo'}
                   </Text>
                 ) : null}
 
                 <View style={styles.scoreHeadlineRow}>
-                  <Text style={styles.evalScoreLabel}>STYLING SCORE</Text>
+                  <Text style={styles.evalScoreLabel}>SCORE</Text>
                   <Text style={styles.evalScoreValue}>
                     {styleEvaluation.stylingScore}
                     <Text style={styles.evalScoreDenom}>/100</Text>
@@ -388,7 +386,7 @@ export function StyleCheckModal({
                 styleEvaluation.improvements.length > 0 ? (
                   <View style={styles.evalListBlock}>
                     <Text style={styles.evalListTitle}>
-                      SUGGESTED IMPROVEMENTS
+                      IMPROVEMENTS
                     </Text>
                     {styleEvaluation.improvements.map((item, idx) => (
                       <Text key={`imp-${idx}`} style={styles.evalListItem}>
@@ -414,7 +412,7 @@ export function StyleCheckModal({
                 styleEvaluation.unobservableDetails.length > 0 ? (
                   <View style={styles.limitationsBox}>
                     <Text style={styles.limitationsTitle}>
-                      NOT VISIBLE / UNOBSERVABLE IN PHOTO
+                      NOT VISIBLE
                     </Text>
                     {styleEvaluation.unobservableDetails.map((det, i) => (
                       <Text key={`unobs-${i}`} style={styles.limitationText}>
@@ -450,8 +448,6 @@ const styles = StyleSheet.create({
   modeContextPill: {
     backgroundColor: VybeColors.sageMist,
     borderRadius: VybeRadii.sm,
-    borderWidth: 1,
-    borderColor: VybeColors.sageBorder,
     paddingHorizontal: VybeSpacing.sm,
     paddingVertical: VybeSpacing.xs,
     marginBottom: VybeSpacing.sm,
@@ -482,9 +478,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   photoSelectedPillText: {
-    fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
-    letterSpacing: 0.8,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 10.5,
+    letterSpacing: 0.3,
     color: VybeColors.champagneSoft,
   },
   previewFrame: {

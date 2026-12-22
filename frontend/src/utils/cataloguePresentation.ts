@@ -60,6 +60,12 @@ export const resolveGarmentCatalogueDisplay = (
   const status = garment.cataloguePresentationStatus || 'not_generated';
   const hasReadyModelImage = status === 'ready' && modelUri.length > 0;
   const isModelWorn = !preferOriginal && hasReadyModelImage;
+  const providerKey = String(garment.catalogueProvider || '').trim().toLowerCase();
+  const isCutout =
+    isModelWorn &&
+    (providerKey === 'removebg-bd' ||
+      providerKey.startsWith('rembg-') ||
+      providerKey.startsWith('repaired-'));
   const displayUri = isModelWorn ? modelUri : originalUri;
   const framingSpec = resolveFrontendCategoryFraming(
     garment.category,
@@ -72,9 +78,107 @@ export const resolveGarmentCatalogueDisplay = (
     modelUri,
     hasReadyModelImage,
     isModelWorn,
+    isCutout,
+    contentFit: isCutout ? ('contain' as const) : ('cover' as const),
     isPending: status === 'pending',
     isFailed: status === 'failed',
     isUnavailable: status === 'unavailable' || status === 'not_generated',
     framingSpec,
   };
+};
+
+const DISPLAY_NAME_WORD_FIXES: Record<string, string> = {
+  tshirt: 'T-shirt',
+  tshirts: 'T-shirts',
+  hoddie: 'Hoodie',
+  hoody: 'Hoodie',
+  bkack: 'Black',
+  trackpant: 'Trackpants',
+  trackpants: 'Trackpants',
+};
+
+/**
+ * Produces one clean, human-readable garment display name without duplicating
+ * category and color metadata. Never mutates stored database records.
+ */
+export const formatGarmentDisplayName = (garment: Pick<Garment, 'name' | 'category' | 'color'>): string => {
+  const raw = String(garment?.name || '').trim().replace(/\s+/g, ' ');
+  if (!raw) {
+    return [garment?.color, garment?.category].filter(Boolean).join(' ').trim() || 'Garment';
+  }
+  return raw
+    .split(' ')
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (DISPLAY_NAME_WORD_FIXES[lower]) return DISPLAY_NAME_WORD_FIXES[lower];
+      if (word === word.toLowerCase() || word === word.toUpperCase()) {
+        return lower.charAt(0).toUpperCase() + lower.slice(1);
+      }
+      return word;
+    })
+    .join(' ');
+};
+
+const OCCASION_STYLE_NAMES: Record<string, readonly string[]> = {
+  formal: ['Sharp Tailoring', 'Evening Sharp', 'Crisp Formal'],
+  office: ['Smart Everyday', 'Desk Classic', 'Clean Office'],
+  party: ['Night Edit', 'Evening Sleek', 'After Hours'],
+  date: ['Refined Evening', 'Soft Tailoring', 'Clean Classic'],
+  college: ['Campus Casual', 'Easy Everyday', 'Relaxed Edit'],
+  sports: ['Active Move', 'Clean Athletic', 'Street Sport'],
+  casual: ['Urban Casual', 'Minimal Edit', 'Easy Classic'],
+};
+
+const BANNED_NAME_WORDS = new Set([
+  'big', 'beautiful', 'amazing', 'perfect', 'awesome', 'outfit', 'look', 'style', 'combination',
+]);
+
+/**
+ * Generates short, modern 2-3 word fashion outfit titles (e.g., "Clean Classic",
+ * "Urban Casual", "Minimal Edit") without changing underlying outfit data.
+ */
+export const formatShortOutfitName = (
+  outfit: {
+    title?: string;
+    occasion?: string;
+    items?: { garment?: { color?: string; category?: string } }[];
+  },
+  index = 0
+): string => {
+  const colors = Array.from(
+    new Set(
+      (outfit.items || [])
+        .map((s) => String(s?.garment?.color || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+  const allNeutral =
+    colors.length > 0 &&
+    colors.every((c) => ['black', 'white', 'grey', 'gray', 'charcoal', 'beige', 'ivory'].includes(c));
+  const hasBlack = colors.includes('black');
+  const hasWhite = colors.includes('white');
+  const hasBlue = colors.includes('blue') || colors.includes('navy');
+  const occasionKey = String(outfit.occasion || 'casual').trim().toLowerCase();
+
+  // Palette-driven crisp editorial titles first
+  if (hasBlack && hasWhite && colors.length <= 2) return 'Minimal Edit';
+  if (allNeutral && hasBlack && !hasWhite) return 'Monochrome Dark';
+  if (hasWhite && hasBlue && colors.length <= 2) return 'Clean Classic';
+  if (hasBlack && hasBlue && occasionKey !== 'formal') return 'Urban Casual';
+
+  // Fallback to clean occasion-matched 2-word name if raw title is verbose or awkward
+  const rawWords = String(outfit.title || '')
+    .replace(/[&+\-/]/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length > 0 && !BANNED_NAME_WORDS.has(w.toLowerCase()));
+
+  if (rawWords.length >= 2 && rawWords.length <= 3) {
+    return rawWords
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+      .join(' ');
+  }
+
+  const pool = OCCASION_STYLE_NAMES[occasionKey] || OCCASION_STYLE_NAMES.casual;
+  return pool[Math.abs(index) % pool.length];
 };

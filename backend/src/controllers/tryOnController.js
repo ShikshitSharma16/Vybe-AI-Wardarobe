@@ -19,6 +19,7 @@ import {
 const activeJobAbortControllers = new Map();
 
 const parseGarmentIdList = (raw) => {
+  if (raw === undefined || raw === null || raw === '') return [];
   let list = raw;
   if (typeof raw === 'string') {
     try {
@@ -35,9 +36,96 @@ const parseGarmentIdList = (raw) => {
   return cleaned;
 };
 
-const verifyAndLoadOwnedGarments = async (userId, garmentIds) => {
-  if (!Array.isArray(garmentIds) || garmentIds.length === 0) {
+const isSafePublicHttpsUrl = (raw) => {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 1000) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      host.endsWith('.local')
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const parseAndValidateUnownedItems = (raw) => {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, items: [] };
+  }
+  let list = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return { ok: false, status: 400, message: 'Invalid unownedItems JSON payload.' };
+    }
+  }
+  if (!Array.isArray(list)) {
+    return { ok: false, status: 400, message: 'unownedItems must be an array.' };
+  }
+  if (list.length > 10) {
+    return { ok: false, status: 400, message: 'Maximum 10 temporary items allowed.' };
+  }
+
+  const normalized = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const entry = list[i];
+    if (!entry || typeof entry !== 'object') {
+      return { ok: false, status: 400, message: 'Each temporary item must be an object.' };
+    }
+    const name = String(entry.name || '').trim().slice(0, 160);
+    const category = String(entry.category || '').trim().slice(0, 60);
+    const color = String(entry.color || '').trim().slice(0, 40);
+    const imageUrl = String(entry.imageUrl || '').trim();
+    const tempId = String(entry.tempId || `temp-${i + 1}`).trim().slice(0, 64);
+
+    if (!name || !category) {
+      return {
+        ok: false,
+        status: 400,
+        message: 'Each temporary item requires a name and category.',
+      };
+    }
+    if (!isSafePublicHttpsUrl(imageUrl)) {
+      return {
+        ok: false,
+        status: 400,
+        message: 'Each temporary item requires a valid public https image URL.',
+      };
+    }
+
+    normalized.push({
+      _id: tempId,
+      name,
+      category,
+      color: color || 'Neutral',
+      imageUrl,
+      ownership: 'unowned',
+      isTemporary: true,
+    });
+  }
+  return { ok: true, items: normalized };
+};
+
+const verifyAndLoadOwnedGarments = async (userId, garmentIds, { allowEmpty = false } = {}) => {
+  if (!Array.isArray(garmentIds) || (!allowEmpty && garmentIds.length === 0)) {
     return { ok: false, status: 400, message: 'At least one garmentId is required.' };
+  }
+  if (garmentIds.length === 0 && allowEmpty) {
+    return { ok: true, allUserGarments: [], selectedGarments: [] };
   }
   if (garmentIds.length > 10) {
     return { ok: false, status: 400, message: 'Maximum 10 garments can be evaluated at once.' };
@@ -239,13 +327,41 @@ export const createTryOnJob = async (req, res) => {
     }
 
     const garmentIds = parseGarmentIdList(req.body?.selectedGarmentIds);
-    const owned = await verifyAndLoadOwnedGarments(req.userId, garmentIds);
+    const unownedParsed = parseAndValidateUnownedItems(req.body?.unownedItems);
+    if (!unownedParsed.ok) {
+      return res.status(unownedParsed.status).json({
+        success: false,
+        code: 'TRYON_INVALID_UNOWNED_ITEMS',
+        message: unownedParsed.message,
+      });
+    }
+    const unownedItems = unownedParsed.items;
+    if ((garmentIds?.length || 0) + unownedItems.length === 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'TRYON_NO_ITEMS_SELECTED',
+        message: 'Select at least one owned or temporary garment to generate a try-on.',
+      });
+    }
+    if ((garmentIds?.length || 0) + unownedItems.length > 10) {
+      return res.status(400).json({
+        success: false,
+        code: 'TRYON_TOO_MANY_ITEMS',
+        message: 'Maximum 10 garments can be tried on together.',
+      });
+    }
+
+    const owned = await verifyAndLoadOwnedGarments(req.userId, garmentIds || [], {
+      allowEmpty: unownedItems.length > 0,
+    });
     if (!owned.ok) {
       return res.status(owned.status).json({
         success: false,
         message: owned.message,
       });
     }
+
+    const combinedGarments = [...owned.selectedGarments, ...unownedItems];
 
     const rateCheck = checkTryOnUserRateLimit(req.userId);
     if (!rateCheck.allowed) {
@@ -272,7 +388,7 @@ export const createTryOnJob = async (req, res) => {
     const validation = validateTryOnGenerationInputs({
       modelType,
       builtinModelId,
-      selectedGarments: owned.selectedGarments,
+      selectedGarments: combinedGarments,
       photoConsentGranted,
       fitDisclaimerAccepted,
     });

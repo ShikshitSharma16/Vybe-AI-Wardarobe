@@ -18,7 +18,9 @@ import { StatusBanner } from '@/components/vybe/StatusBanner';
 import { VybeBrandMark } from '@/components/vybe/VybeBrandMark';
 import { VybeButton } from '@/components/vybe/VybeButton';
 import {
+  VybeAlpha,
   VybeColors,
+  VybeElevation,
   VybeFonts,
   VybeMotion,
   VybeRadii,
@@ -34,7 +36,12 @@ import {
   WardrobeStats,
   WeatherContextSummary,
 } from '@/types/vybe';
-import { resolveGarmentCatalogueDisplay } from '@/utils/cataloguePresentation';
+import { getMaterialRipple } from '@/utils/androidMaterial';
+import {
+  formatGarmentDisplayName,
+  formatShortOutfitName,
+  resolveGarmentCatalogueDisplay,
+} from '@/utils/cataloguePresentation';
 import {
   TODAY_SEASONS,
   TodaySeasonOption,
@@ -44,12 +51,8 @@ import {
   selectTodaysPick,
 } from '@/utils/todaysPick';
 
-const getContextualGreeting = () => {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
-};
+const STYLIST_DISCOVERY_IMAGE = require('../../../assets/tryon-models/model-woman-studio.jpg');
+const TRYON_DISCOVERY_IMAGE = require('../../../assets/tryon-models/model-man-studio.jpg');
 
 const formatInr = (amount?: number | null) => {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) {
@@ -140,7 +143,7 @@ export default function HomeScreen() {
         : 0;
 
       setStats(statsRes.stats);
-      setRecentGarments(garmentsRes.garments.slice(0, 6));
+      setRecentGarments(garmentsRes.garments.slice(0, 8));
       setRecommendedOutfits(picks);
       setFeaturedIndex(initialIdx);
       setProfile(profileRes.profile);
@@ -172,7 +175,7 @@ export default function HomeScreen() {
       setError(
         err instanceof Error
           ? err.message
-          : 'Could not reach VYBE backend. Pull down to retry.'
+          : 'Couldn’t load your wardrobe. Pull down to try again.'
       );
     } finally {
       setLoading(false);
@@ -210,29 +213,24 @@ export default function HomeScreen() {
 
   const featuredOutfit = recommendedOutfits[featuredIndex] || null;
   const featuredPrimary = featuredOutfit?.items?.[0] || null;
-  const featuredCompanion = featuredOutfit?.items?.slice(1, 4) || [];
+  const featuredCompanion = featuredOutfit?.items?.slice(1, 3) || [];
   const hasMultipleOutfits = recommendedOutfits.length > 1;
 
-  const firstName = (profile?.name || '').trim().split(' ')[0] || '';
   const initials = (profile?.name || 'V').trim().charAt(0).toUpperCase();
   const cityShort = profile?.defaultLocation?.split(',')[0]?.trim() || null;
-
-  const safeMatchScore = Number.isFinite(featuredOutfit?.score)
-    ? Math.max(0, Math.min(100, Math.round(featuredOutfit?.score || 0)))
-    : 0;
 
   const topCategories = useMemo(() => {
     if (!stats?.categoryBreakdown) return [];
     return Object.entries(stats.categoryBreakdown)
       .filter(([, count]) => count > 0)
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 3);
+      .slice(0, 2);
   }, [stats]);
 
-  const wardrobeCoverUri =
-    recentGarments[0]
-      ? resolveGarmentCatalogueDisplay(recentGarments[0], false).displayUri
-      : '';
+  const wardrobeCoverGarments = useMemo(
+    () => recentGarments.slice(0, 2),
+    [recentGarments]
+  );
 
   const handleCycleOutfit = () => {
     if (recommendedOutfits.length <= 1) return;
@@ -283,9 +281,33 @@ export default function HomeScreen() {
     shoppingOverview?.budget?.currentMonthSpentInr
   );
 
+  const heroSubtitleText = useMemo(() => {
+    if (!featuredOutfit) return '';
+    const pieces = (featuredOutfit.items || [])
+      .slice(0, 3)
+      .map((s) => formatGarmentDisplayName(s.garment))
+      .join(' · ');
+    if (
+      selectedSeason !== 'All-Season' &&
+      !hasExactSeasonMatch(featuredOutfit, selectedSeason)
+    ) {
+      return `${pieces} · Closest ${selectedSeason}`;
+    }
+    return pieces;
+  }, [featuredOutfit, selectedSeason]);
+
+  const wardrobeSummaryLine = useMemo(() => {
+    if (!stats) return null;
+    const parts = [`${stats.totalItems} pieces`];
+    if (stats.neverWornCount > 0) parts.push(`${stats.neverWornCount} unworn`);
+    if (topCategories[0]) parts.push(topCategories[0][0]);
+    return parts.join(' · ');
+  }, [stats, topCategories]);
+
   return (
     <ScreenContainer
       edges={['top']}
+      backgroundColor={VybeColors.canvas}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -294,50 +316,59 @@ export default function HomeScreen() {
         />
       }
     >
-      {/* 1. COMPACT EDITORIAL HEADER */}
+      {/* A. COMPACT PORCELAIN HEADER */}
       <View style={styles.headerBar}>
-        <View style={styles.headerBrandBlock}>
-          <VybeBrandMark tone="light" size="compact" showTagline={false} />
-          <Text style={styles.greetingLine} numberOfLines={1}>
-            {getContextualGreeting()}
-            {firstName ? `, ${firstName}` : ''}
-          </Text>
-        </View>
+        <VybeBrandMark tone="light" size="compact" showTagline={false} />
 
-        <View style={styles.headerRight}>
+        <View style={styles.headerActions}>
           {weather || cityShort ? (
             <Pressable
+              android_ripple={getMaterialRipple()}
               style={({ pressed }) => [
-                styles.weatherPill,
+                styles.tempPill,
                 pressed && styles.pressed,
               ]}
               onPress={() => router.push('/(tabs)/outfits')}
               accessibilityRole="button"
-              accessibilityLabel="Open weather-aware outfit studio"
+              accessibilityLabel="Open weather-aware outfits"
             >
               <AppIcon
-                name="location"
-                size={12}
+                name="cloud"
+                size={13}
                 color={VybeColors.atelierOlive}
               />
-              <Text style={styles.weatherPillText} numberOfLines={1}>
+              <Text style={styles.tempPillText} numberOfLines={1}>
                 {weather
-                  ? `${Math.round(weather.temperatureC)}°C · ${cityShort || weather.location.label.split(',')[0]}`
+                  ? `${Math.round(weather.temperatureC)}°C`
                   : cityShort}
               </Text>
             </Pressable>
           ) : null}
 
           <Pressable
+            android_ripple={getMaterialRipple()}
             style={({ pressed }) => [
-              styles.profileBtn,
+              styles.iconCircle,
+              pressed && styles.pressed,
+            ]}
+            onPress={() => router.push('/(tabs)/wardrobe')}
+            accessibilityRole="button"
+            accessibilityLabel="Search wardrobe"
+          >
+            <AppIcon name="search" size={18} color={VybeColors.ink} />
+          </Pressable>
+
+          <Pressable
+            android_ripple={getMaterialRipple('dark')}
+            style={({ pressed }) => [
+              styles.avatarCircle,
               pressed && styles.pressed,
             ]}
             onPress={() => router.push('/(tabs)/profile')}
             accessibilityRole="button"
             accessibilityLabel="Open Profile and Preferences"
           >
-            <Text style={styles.profileInitial}>{initials}</Text>
+            <Text style={styles.avatarInitial}>{initials}</Text>
           </Pressable>
         </View>
       </View>
@@ -348,38 +379,41 @@ export default function HomeScreen() {
         onRetry={() => loadDashboard()}
       />
 
-      {/* 2. TODAY'S OUTFIT — PRIMARY HERO */}
-      <View style={styles.heroSection}>
-        <View style={styles.heroTopRow}>
-          <Text style={styles.sectionEyebrow}>TODAY&apos;S OUTFIT</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.seasonChipsRow}
-          >
-            {TODAY_SEASONS.map((season) => {
-              const active = selectedSeason === season;
-              return (
-                <Pressable
-                  key={season}
-                  onPress={() => void handleSeasonSelect(season)}
-                  style={[styles.seasonChip, active && styles.seasonChipActive]}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
+      {/* B. PERSONALIZED OUTFIT FEED — DOMINANT PORTRAIT HERO */}
+      <View style={styles.feedSection}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.seasonTabsRow}
+        >
+          {TODAY_SEASONS.map((season) => {
+            const active = selectedSeason === season;
+            return (
+              <Pressable
+                key={season}
+                onPress={() => void handleSeasonSelect(season)}
+                style={styles.seasonTab}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+              >
+                <Text
+                  style={[
+                    styles.seasonTabText,
+                    active && styles.seasonTabTextActive,
+                  ]}
                 >
-                  <Text
-                    style={[
-                      styles.seasonChipText,
-                      active && styles.seasonChipTextActive,
-                    ]}
-                  >
-                    {season}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
+                  {season}
+                </Text>
+                <View
+                  style={[
+                    styles.seasonTabIndicator,
+                    active && styles.seasonTabIndicatorActive,
+                  ]}
+                />
+              </Pressable>
+            );
+          })}
+        </ScrollView>
 
         {loading && !featuredOutfit ? (
           <HeroLookSkeleton />
@@ -390,69 +424,93 @@ export default function HomeScreen() {
               accessibilityRole="button"
               accessibilityLabel={`View ${featuredOutfit.title}`}
             >
-              {/* Dominant Lead Outfit Photograph */}
-              <View style={styles.heroStage}>
-                {renderGarmentImage(featuredPrimary.garment, 'hero-lead', 32)}
-
-                <View style={styles.heroTagLeft}>
-                  <Text style={styles.heroTagLeftText}>
-                    {featuredOutfit.occasion.toUpperCase()}
-                  </Text>
+              <View style={styles.heroCollage}>
+                {/* Dominant Lead Piece */}
+                <View
+                  style={[
+                    styles.heroLeadPane,
+                    featuredCompanion.length === 0 && styles.flexOne,
+                  ]}
+                >
+                  {renderGarmentImage(featuredPrimary.garment, 'hero-lead', 36)}
                 </View>
 
-                <View style={styles.heroTagRight}>
-                  <Text style={styles.heroTagRightText}>
-                    {safeMatchScore}% MATCH
-                  </Text>
+                {/* Stacked Editorial Companion Column */}
+                {featuredCompanion.length > 0 ? (
+                  <View style={styles.heroSideColumn}>
+                    {featuredCompanion.map((slotItem, idx) => (
+                      <View
+                        key={slotItem.garment._id}
+                        style={[
+                          styles.heroSidePane,
+                          idx > 0 && styles.heroSidePaneDivider,
+                        ]}
+                      >
+                        {renderGarmentImage(
+                          slotItem.garment,
+                          'hero-comp',
+                          22
+                        )}
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                {/* Minimal Editorial Floating Tags */}
+                <View style={styles.heroOverlayRow}>
+                  <View style={styles.heroMinimalPill}>
+                    <Text style={styles.heroMinimalPillText}>
+                      {featuredOutfit.occasion.toUpperCase()}
+                    </Text>
+                  </View>
+                  {hasMultipleOutfits ? (
+                    <View style={styles.heroCounterPill}>
+                      <Text style={styles.heroCounterText}>
+                        {featuredIndex + 1} / {recommendedOutfits.length}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
               </View>
-
-              {/* Companion Pieces Strip */}
-              {featuredCompanion.length > 0 ? (
-                <View style={styles.companionStrip}>
-                  {featuredCompanion.map((slotItem) => (
-                    <View
-                      key={slotItem.garment._id}
-                      style={styles.companionThumb}
-                    >
-                      {renderGarmentImage(slotItem.garment, 'hero-comp', 18)}
-                    </View>
-                  ))}
-                </View>
-              ) : null}
             </Pressable>
 
-            <View style={styles.heroBody}>
-              <Text style={styles.heroTitle} numberOfLines={1}>
-                {featuredOutfit.title}
-              </Text>
-              <Text style={styles.heroSubtitle} numberOfLines={2}>
-                {(featuredOutfit.items || [])
-                  .map((s) => s.garment.name)
-                  .join(' · ')}
-                {selectedSeason !== 'All-Season' &&
-                !hasExactSeasonMatch(featuredOutfit, selectedSeason)
-                  ? ` · Closest ${selectedSeason} match`
-                  : ''}
-              </Text>
+            <View style={styles.heroFooter}>
+              <View style={styles.heroTitleBlock}>
+                <Text style={styles.heroTitle} numberOfLines={1}>
+                  {formatShortOutfitName(featuredOutfit, featuredIndex)}
+                </Text>
+                <Text style={styles.heroMeta} numberOfLines={1}>
+                  {heroSubtitleText}
+                </Text>
+              </View>
 
-              <View style={styles.heroActionsRow}>
+              <View style={styles.heroControls}>
                 <VybeButton
-                  label="View Complete Look"
+                  label="View Look"
                   variant="primary"
                   size="compact"
                   onPress={() => router.push('/(tabs)/outfits')}
                   style={styles.heroPrimaryBtn}
-                  accessibilityLabel="View complete outfit in Outfits Studio"
+                  accessibilityLabel="View complete outfit"
                 />
                 {hasMultipleOutfits ? (
-                  <VybeButton
-                    label="Next Look"
-                    variant="secondary"
-                    size="compact"
+                  <Pressable
+                    android_ripple={getMaterialRipple()}
+                    style={({ pressed }) => [
+                      styles.nextLookBtn,
+                      pressed && styles.pressed,
+                    ]}
                     onPress={handleCycleOutfit}
-                    accessibilityLabel="Explore another recommended outfit"
-                  />
+                    accessibilityRole="button"
+                    accessibilityLabel="Next recommended look"
+                  >
+                    <Text style={styles.nextLookText}>Next Look</Text>
+                    <AppIcon
+                      name="chevron_right"
+                      size={14}
+                      color={VybeColors.ink}
+                    />
+                  </Pressable>
                 ) : null}
               </View>
             </View>
@@ -460,138 +518,167 @@ export default function HomeScreen() {
         ) : (
           <EmptyStateCard
             title="No outfit pick yet"
-            description="Add at least one top and one bottom, or generate a fresh look."
+            description="Add a top and a bottom, or generate a fresh look."
             actionLabel="Generate Look"
             onAction={() => router.push('/(tabs)/outfits')}
           />
         )}
       </View>
 
-      {/* 3. VISUAL FASHION STUDIO SHORTCUTS */}
+      {/* C. STYLE DISCOVERY — EDITORIAL PORTRAIT TILES */}
       <View style={styles.sectionBlock}>
-        <Text style={styles.sectionEyebrow}>FASHION STUDIO</Text>
-        <View style={styles.studioGrid}>
+        <Text style={styles.sectionHeading}>Style Discovery</Text>
+
+        <View style={styles.discoveryRow}>
+          {/* My Wardrobe — Real Garment Collage */}
           <Pressable
+            android_ripple={getMaterialRipple()}
             style={({ pressed }) => [
-              styles.studioTile,
+              styles.discoveryTile,
+              styles.discoveryWardrobeBg,
               pressed && styles.pressed,
             ]}
             onPress={() => router.push('/(tabs)/wardrobe')}
             accessibilityRole="button"
             accessibilityLabel="Open My Wardrobe"
           >
-            <View style={styles.studioThumbBox}>
-              {wardrobeCoverUri && !failedImageKeys[`studio-${wardrobeCoverUri}`] ? (
-                <Image
-                  source={{ uri: wardrobeCoverUri }}
-                  style={styles.fillImage}
-                  contentFit="contain"
-                  cachePolicy="memory-disk"
-                  onError={() => markImageFailed(`studio-${wardrobeCoverUri}`)}
-                />
+            <View style={styles.discoveryWardrobeStage}>
+              {wardrobeCoverGarments.length > 0 ? (
+                wardrobeCoverGarments.map((garment, idx) => (
+                  <View
+                    key={garment._id}
+                    style={[
+                      styles.discoveryGarmentSlot,
+                      idx === 1 && styles.discoveryGarmentSecondary,
+                    ]}
+                  >
+                    {renderGarmentImage(garment, 'disc-wardrobe', 20)}
+                  </View>
+                ))
               ) : (
-                <AppIcon name="hanger" size={20} color={VybeColors.charcoal} />
+                <AppIcon name="hanger" size={26} color={VybeColors.charcoal} />
               )}
             </View>
-            <Text style={styles.studioTitle} numberOfLines={1}>
-              My Wardrobe
-            </Text>
-            <Text style={styles.studioSub} numberOfLines={1}>
-              {stats ? `${stats.totalItems} pieces` : 'Catalogue'}
-            </Text>
+            <View style={styles.discoveryScrim}>
+              <Text style={styles.discoveryTitle} numberOfLines={1}>
+                My Wardrobe
+              </Text>
+              <Text style={styles.discoverySub} numberOfLines={1}>
+                {stats ? `${stats.totalItems} pieces` : 'Catalogue'}
+              </Text>
+            </View>
           </Pressable>
 
+          {/* AI Stylist — Studio Editorial Portrait */}
           <Pressable
+            android_ripple={getMaterialRipple()}
             style={({ pressed }) => [
-              styles.studioTile,
+              styles.discoveryTile,
               pressed && styles.pressed,
             ]}
             onPress={() => router.push('/(tabs)/outfits')}
             accessibilityRole="button"
             accessibilityLabel="Open AI Stylist"
           >
-            <View style={[styles.studioThumbBox, styles.studioOliveBox]}>
-              <AppIcon
-                name="sparkles"
-                size={20}
-                color={VybeColors.white}
-                active
-              />
+            <Image
+              source={STYLIST_DISCOVERY_IMAGE}
+              style={styles.discoveryPhoto}
+              contentFit="cover"
+              contentPosition="top"
+              transition={220}
+            />
+            <View style={styles.discoveryScrim}>
+              <View style={styles.discoveryLabelRow}>
+                <AppIcon
+                  name="sparkles"
+                  size={12}
+                  color={VybeColors.champagne}
+                  active
+                />
+                <Text style={styles.discoveryTitle} numberOfLines={1}>
+                  AI Stylist
+                </Text>
+              </View>
+              <Text style={styles.discoverySub} numberOfLines={1}>
+                Chat &amp; voice
+              </Text>
             </View>
-            <Text style={styles.studioTitle} numberOfLines={1}>
-              AI Stylist
-            </Text>
-            <Text style={styles.studioSub} numberOfLines={1}>
-              Voice &amp; chat
-            </Text>
           </Pressable>
 
+          {/* Inspiration & Try-On — Studio Editorial Portrait */}
           <Pressable
+            android_ripple={getMaterialRipple()}
             style={({ pressed }) => [
-              styles.studioTile,
+              styles.discoveryTile,
               pressed && styles.pressed,
             ]}
-            onPress={() => router.push('/(tabs)/outfits')}
+            onPress={() => router.push('/tryon' as never)}
             accessibilityRole="button"
-            accessibilityLabel="Open Outfit Inspiration"
+            accessibilityLabel="Open Virtual Try-On Studio"
           >
-            <View style={styles.studioThumbBox}>
-              <AppIcon name="camera" size={20} color={VybeColors.charcoal} />
+            <Image
+              source={TRYON_DISCOVERY_IMAGE}
+              style={styles.discoveryPhoto}
+              contentFit="cover"
+              contentPosition="top"
+              transition={220}
+            />
+            <View style={styles.discoveryScrim}>
+              <View style={styles.discoveryLabelRow}>
+                <AppIcon
+                  name="camera"
+                  size={12}
+                  color={VybeColors.champagne}
+                />
+                <Text style={styles.discoveryTitle} numberOfLines={1}>
+                  Inspiration
+                </Text>
+              </View>
+              <Text style={styles.discoverySub} numberOfLines={1}>
+                Try-On Studio
+              </Text>
             </View>
-            <Text style={styles.studioTitle} numberOfLines={1}>
-              Inspiration
-            </Text>
-            <Text style={styles.studioSub} numberOfLines={1}>
-              Try-On &amp; looks
-            </Text>
           </Pressable>
         </View>
       </View>
 
-      {/* 4. COMPACT WARDROBE INSIGHTS */}
+      {/* D. FROM YOUR WARDROBE — CUTOUT GALLERY */}
       <View style={styles.sectionBlock}>
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionEyebrow}>WARDROBE INSIGHTS</Text>
+          <View style={styles.sectionTitleGroup}>
+            <Text style={styles.sectionHeading}>From Your Wardrobe</Text>
+            {wardrobeSummaryLine ? (
+              <Text style={styles.sectionMetaLine} numberOfLines={1}>
+                {wardrobeSummaryLine}
+              </Text>
+            ) : null}
+          </View>
           <Pressable
+            android_ripple={getMaterialRipple()}
+            style={({ pressed }) => [
+              styles.addPiecePill,
+              pressed && styles.pressed,
+            ]}
             onPress={() => router.push('/(tabs)/add')}
-            hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Add new garment"
           >
-            <Text style={styles.inlineLink}>+ Add Piece</Text>
+            <Text style={styles.addPiecePillText}>+ Add</Text>
           </Pressable>
-        </View>
-
-        <View style={styles.insightStrip}>
-          <View style={styles.insightCell}>
-            <Text style={styles.insightValue}>{stats?.totalItems ?? 0}</Text>
-            <Text style={styles.insightLabel}>Total Pieces</Text>
-          </View>
-          <View style={styles.insightDivider} />
-          <View style={styles.insightCell}>
-            <Text style={styles.insightValue}>{stats?.neverWornCount ?? 0}</Text>
-            <Text style={styles.insightLabel}>Unworn</Text>
-          </View>
-          <View style={styles.insightDivider} />
-          <View style={styles.insightCell}>
-            <Text style={styles.insightValue} numberOfLines={1}>
-              {topCategories[0] ? topCategories[0][0] : '—'}
-            </Text>
-            <Text style={styles.insightLabel}>Top Category</Text>
-          </View>
         </View>
 
         {recentGarments.length > 0 ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.miniPiecesRow}
+            contentContainerStyle={styles.galleryRow}
           >
             {recentGarments.map((item) => (
               <Pressable
                 key={item._id}
+                android_ripple={getMaterialRipple()}
                 style={({ pressed }) => [
-                  styles.miniPieceTile,
+                  styles.galleryCard,
                   pressed && styles.pressed,
                 ]}
                 onPress={() =>
@@ -601,83 +688,95 @@ export default function HomeScreen() {
                   })
                 }
                 accessibilityRole="button"
-                accessibilityLabel={`Inspect ${item.name}`}
+                accessibilityLabel={`Inspect ${formatGarmentDisplayName(item)}`}
               >
-                <View style={styles.miniPieceThumb}>
-                  {renderGarmentImage(item, 'mini', 16)}
+                <View style={styles.galleryStage}>
+                  {renderGarmentImage(item, 'gallery', 22)}
                 </View>
-                <Text style={styles.miniPieceName} numberOfLines={1}>
-                  {item.name}
+                <Text style={styles.galleryName} numberOfLines={1}>
+                  {formatGarmentDisplayName(item)}
                 </Text>
               </Pressable>
             ))}
           </ScrollView>
-        ) : null}
+        ) : (
+          <EmptyStateCard
+            title="Start your digital wardrobe"
+            description="Upload a garment photo to build your style feed."
+            actionLabel="Add Piece"
+            onAction={() => router.push('/(tabs)/add')}
+          />
+        )}
       </View>
 
-      {/* 5. WEATHER & SHOPPING CONTEXT */}
+      {/* E. CLIMATE & SHOPPING — COMPACT PAIRED STRIP */}
       <View style={styles.sectionBlock}>
-        <Text style={styles.sectionEyebrow}>CLIMATE &amp; SHOPPING</Text>
-
-        <View style={styles.contextCard}>
+        <View style={styles.contextPairRow}>
           <Pressable
-            style={styles.contextRow}
+            android_ripple={getMaterialRipple()}
+            style={({ pressed }) => [
+              styles.contextTile,
+              pressed && styles.pressed,
+            ]}
             onPress={() => router.push('/(tabs)/outfits')}
             accessibilityRole="button"
             accessibilityLabel="Open weather styling context"
           >
-            <AppIcon name="cloud" size={16} color={VybeColors.atelierOlive} />
-            <View style={styles.flexOne}>
-              <Text style={styles.contextTitle} numberOfLines={1}>
-                {weather
-                  ? `${Math.round(weather.temperatureC)}°C · ${weather.conditionLabel}`
-                  : cityShort
-                    ? `City: ${cityShort}`
-                    : 'Set your city for weather styling'}
-              </Text>
-              <Text style={styles.contextSub} numberOfLines={1}>
-                {weather
-                  ? `Feels like ${Math.round(weather.feelsLikeC)}°C · ${weather.conditionLabel || 'Synced with Outfits'}`
-                  : weatherError || 'Open Profile or Studio to update location'}
-              </Text>
+            <View style={styles.contextTileTop}>
+              <View style={styles.contextIconBadge}>
+                <AppIcon
+                  name="cloud"
+                  size={15}
+                  color={VybeColors.atelierOlive}
+                />
+              </View>
+              <AppIcon
+                name="chevron_right"
+                size={14}
+                color={VybeColors.mutedStone}
+              />
             </View>
-            <AppIcon
-              name="chevron_right"
-              size={14}
-              color={VybeColors.mutedStone}
-            />
+            <Text style={styles.contextValue} numberOfLines={1}>
+              {weather
+                ? `${Math.round(weather.temperatureC)}°C`
+                : cityShort || 'Set city'}
+            </Text>
+            <Text style={styles.contextCaption} numberOfLines={1}>
+              {weather
+                ? weather.conditionLabel || `Feels ${Math.round(weather.feelsLikeC)}°C`
+                : weatherError || 'Weather styling'}
+            </Text>
           </Pressable>
 
-          {shoppingOverview ? (
-            <>
-              <View style={styles.contextDivider} />
-              <Pressable
-                style={styles.contextRow}
-                onPress={() => router.push('/shopping-intelligence' as never)}
-                accessibilityRole="button"
-                accessibilityLabel="Open Shopping Intelligence"
-              >
-                <AppIcon name="bag" size={16} color={VybeColors.atelierOlive} />
-                <View style={styles.flexOne}>
-                  <Text style={styles.contextTitle} numberOfLines={1}>
-                    {remainingBudgetStr
-                      ? `Remaining Budget: ${remainingBudgetStr}`
-                      : 'Shopping Budget & Verified Sales'}
-                  </Text>
-                  <Text style={styles.contextSub} numberOfLines={1}>
-                    {currentSpendStr
-                      ? `This month spend: ${currentSpendStr} · View deals & history`
-                      : 'Track wardrobe spending & find verified deals'}
-                  </Text>
-                </View>
-                <AppIcon
-                  name="chevron_right"
-                  size={14}
-                  color={VybeColors.mutedStone}
-                />
-              </Pressable>
-            </>
-          ) : null}
+          <Pressable
+            android_ripple={getMaterialRipple()}
+            style={({ pressed }) => [
+              styles.contextTile,
+              pressed && styles.pressed,
+            ]}
+            onPress={() => router.push('/shopping-intelligence' as never)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Shopping Intelligence"
+          >
+            <View style={styles.contextTileTop}>
+              <View style={styles.contextIconBadge}>
+                <AppIcon name="bag" size={15} color={VybeColors.atelierOlive} />
+              </View>
+              <AppIcon
+                name="chevron_right"
+                size={14}
+                color={VybeColors.mutedStone}
+              />
+            </View>
+            <Text style={styles.contextValue} numberOfLines={1}>
+              {remainingBudgetStr || 'Shopping'}
+            </Text>
+            <Text style={styles.contextCaption} numberOfLines={1}>
+              {currentSpendStr
+                ? `${currentSpendStr} spent · Deals`
+                : 'Budget & deals'}
+            </Text>
+          </Pressable>
         </View>
       </View>
     </ScreenContainer>
@@ -686,113 +785,131 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   flexOne: { flex: 1 },
-  pressed: { opacity: 0.86, transform: [{ scale: VybeMotion.pressScale }] },
+  pressed: { opacity: 0.88, transform: [{ scale: VybeMotion.pressScale }] },
+
+  // A. Compact Header
   headerBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingBottom: VybeSpacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: VybeColors.hairline,
-    marginBottom: VybeSpacing.md,
+    minHeight: 44,
+    marginBottom: VybeSpacing.sm,
   },
-  headerBrandBlock: {
-    flex: 1,
-    gap: 2,
-  },
-  greetingLine: {
-    fontFamily: VybeFonts.sansMedium,
-    fontSize: 12,
-    color: VybeColors.mutedStone,
-  },
-  headerRight: {
+  headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: VybeSpacing.xs,
   },
-  weatherPill: {
-    height: 34,
-    maxWidth: 140,
+  tempPill: {
+    height: 36,
+    maxWidth: 112,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    borderRadius: VybeRadii.xs,
+    gap: 5,
+    paddingHorizontal: 11,
+    borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.white,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: VybeColors.hairline,
   },
-  weatherPillText: {
-    fontFamily: VybeFonts.sansMedium,
-    fontSize: 11,
+  tempPillText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
     color: VybeColors.ink,
   },
-  profileBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: VybeRadii.xs,
-    backgroundColor: VybeColors.charcoal,
+  iconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  profileInitial: {
+  avatarCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.obsidian,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitial: {
     fontFamily: VybeFonts.serifBold,
     fontSize: 16,
     color: VybeColors.white,
   },
-  sectionEyebrow: {
-    ...VybeTypeScale.telemetry,
-    fontSize: 10,
-    letterSpacing: 1.4,
-    color: VybeColors.mutedStone,
-  },
-  heroSection: {
+
+  // B. Personalized Outfit Feed Hero
+  feedSection: {
     marginBottom: VybeSpacing.lg,
+    gap: VybeSpacing.sm,
   },
-  heroTopRow: {
+  seasonTabsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: VybeSpacing.sm,
-    marginBottom: VybeSpacing.xs + 2,
+    gap: VybeSpacing.md,
+    paddingVertical: 2,
   },
-  seasonChipsRow: {
-    flexDirection: 'row',
-    gap: 6,
+  seasonTab: {
+    alignItems: 'center',
+    gap: 5,
   },
-  seasonChip: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: VybeRadii.xs,
-    backgroundColor: VybeColors.white,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
-  },
-  seasonChipActive: {
-    backgroundColor: VybeColors.atelierOlive,
-    borderColor: VybeColors.atelierOlive,
-  },
-  seasonChipText: {
+  seasonTabText: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11,
-    color: VybeColors.charcoal,
+    fontSize: 13,
+    color: VybeColors.mutedStone,
   },
-  seasonChipTextActive: {
-    color: VybeColors.white,
+  seasonTabTextActive: {
+    fontFamily: VybeFonts.sansSemiBold,
+    color: VybeColors.ink,
+  },
+  seasonTabIndicator: {
+    width: 18,
+    height: 2,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: 'transparent',
+  },
+  seasonTabIndicatorActive: {
+    backgroundColor: VybeColors.obsidian,
   },
   heroCard: {
     backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
+    borderRadius: VybeRadii.lg,
     overflow: 'hidden',
+    ...VybeElevation.subtleCard,
   },
-  heroStage: {
+  heroCollage: {
     width: '100%',
-    aspectRatio: 4 / 3,
-    backgroundColor: VybeColors.canvas,
+    aspectRatio: 4 / 5,
+    maxHeight: 440,
+    flexDirection: 'row',
+    backgroundColor: VybeColors.linen,
     position: 'relative',
+  },
+  heroLeadPane: {
+    width: '62%',
+    height: '100%',
     padding: VybeSpacing.sm,
+    backgroundColor: VybeColors.linen,
+  },
+  heroSideColumn: {
+    width: '38%',
+    height: '100%',
+    borderLeftWidth: 2,
+    borderLeftColor: VybeColors.white,
+    backgroundColor: VybeColors.canvasWarm,
+  },
+  heroSidePane: {
+    flex: 1,
+    padding: VybeSpacing.xs + 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroSidePaneDivider: {
+    borderTopWidth: 2,
+    borderTopColor: VybeColors.white,
   },
   fillImage: {
     width: '100%',
@@ -803,209 +920,254 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  heroTagLeft: {
+  heroOverlayRow: {
     position: 'absolute',
-    top: 10,
-    left: 10,
-    backgroundColor: VybeColors.white,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: VybeRadii.xs,
+    top: VybeSpacing.sm,
+    left: VybeSpacing.sm,
+    right: VybeSpacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    pointerEvents: 'none',
   },
-  heroTagLeftText: {
+  heroMinimalPill: {
+    backgroundColor: VybeAlpha.ivoryOverlay92,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: VybeRadii.pill,
+  },
+  heroMinimalPillText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9,
+    fontSize: 9.5,
+    letterSpacing: 1.1,
     color: VybeColors.ink,
   },
-  heroTagRight: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    backgroundColor: VybeColors.atelierOlive,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: VybeRadii.xs,
+  heroCounterPill: {
+    backgroundColor: VybeAlpha.obsidianOverlay48,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: VybeRadii.pill,
   },
-  heroTagRightText: {
+  heroCounterText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9,
+    fontSize: 10,
     color: VybeColors.white,
   },
-  companionStrip: {
-    flexDirection: 'row',
-    gap: 6,
-    paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: VybeSpacing.xs + 2,
+  heroFooter: {
+    paddingHorizontal: VybeSpacing.md,
+    paddingTop: VybeSpacing.sm + 2,
+    paddingBottom: VybeSpacing.md,
+    gap: VybeSpacing.sm,
     backgroundColor: VybeColors.white,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: VybeColors.hairline,
   },
-  companionThumb: {
-    flex: 1,
-    height: 68,
-    borderRadius: VybeRadii.xs,
-    backgroundColor: VybeColors.canvas,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
-    padding: 4,
-    overflow: 'hidden',
-  },
-  heroBody: {
-    padding: VybeSpacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: VybeColors.hairline,
-    gap: 4,
+  heroTitleBlock: {
+    gap: 2,
   },
   heroTitle: {
     fontFamily: VybeFonts.serifBold,
-    fontSize: 21,
-    lineHeight: 25,
+    fontSize: 25,
+    lineHeight: 29,
+    letterSpacing: -0.3,
     color: VybeColors.ink,
   },
-  heroSubtitle: {
+  heroMeta: {
     fontFamily: VybeFonts.sansRegular,
     fontSize: 12.5,
     lineHeight: 17,
     color: VybeColors.mutedStone,
   },
-  heroActionsRow: {
+  heroControls: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: VybeSpacing.xs,
-    marginTop: VybeSpacing.xs + 2,
   },
   heroPrimaryBtn: {
     flex: 1,
+    borderRadius: VybeRadii.pill,
   },
+  nextLookBtn: {
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.canvasWarm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  nextLookText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 13,
+    color: VybeColors.ink,
+  },
+
+  // Shared Sections
   sectionBlock: {
     marginBottom: VybeSpacing.lg,
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: VybeSpacing.sm,
   },
-  inlineLink: {
+  sectionTitleGroup: {
+    flex: 1,
+    gap: 1,
+  },
+  sectionHeading: {
+    ...VybeTypeScale.sectionHeading,
+    color: VybeColors.ink,
+  },
+  sectionMetaLine: {
+    fontFamily: VybeFonts.sansRegular,
+    fontSize: 12,
+    color: VybeColors.mutedStone,
+  },
+  addPiecePill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.sageMist,
+  },
+  addPiecePillText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
     color: VybeColors.atelierOlive,
   },
-  studioGrid: {
+
+  // C. Style Discovery Portrait Tiles
+  discoveryRow: {
     flexDirection: 'row',
     gap: VybeSpacing.xs + 2,
   },
-  studioTile: {
+  discoveryTile: {
     flex: 1,
-    backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
-    padding: VybeSpacing.sm,
-    gap: 6,
+    aspectRatio: 3 / 4,
+    borderRadius: VybeRadii.md,
+    overflow: 'hidden',
+    backgroundColor: VybeColors.obsidian,
+    position: 'relative',
   },
-  studioThumbBox: {
-    width: '100%',
-    height: 54,
-    borderRadius: VybeRadii.xs,
-    backgroundColor: VybeColors.canvas,
+  discoveryWardrobeBg: {
+    backgroundColor: VybeColors.linen,
+  },
+  discoveryWardrobeStage: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 42,
+    left: 0,
+    padding: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
-    padding: 4,
   },
-  studioOliveBox: {
-    backgroundColor: VybeColors.atelierOlive,
+  discoveryGarmentSlot: {
+    width: '82%',
+    height: '82%',
   },
-  studioTitle: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 12.5,
-    color: VybeColors.ink,
+  discoveryGarmentSecondary: {
+    position: 'absolute',
+    width: '56%',
+    height: '56%',
+    right: 4,
+    bottom: 4,
+    opacity: 0.92,
   },
-  studioSub: {
-    fontFamily: VybeFonts.sansRegular,
-    fontSize: 11,
-    color: VybeColors.mutedStone,
+  discoveryPhoto: {
+    width: '100%',
+    height: '100%',
   },
-  insightStrip: {
+  discoveryScrim: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 9,
+    paddingTop: 10,
+    paddingBottom: 9,
+    backgroundColor: VybeAlpha.obsidianOverlay82,
+    gap: 1,
+  },
+  discoveryLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
-    paddingVertical: VybeSpacing.sm,
-  },
-  insightCell: {
-    flex: 1,
-    alignItems: 'center',
-    paddingHorizontal: 4,
-  },
-  insightDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 26,
-    backgroundColor: VybeColors.hairline,
-  },
-  insightValue: {
-    fontFamily: VybeFonts.serifBold,
-    fontSize: 18,
-    color: VybeColors.ink,
-  },
-  insightLabel: {
-    fontFamily: VybeFonts.sansRegular,
-    fontSize: 10.5,
-    color: VybeColors.mutedStone,
-  },
-  miniPiecesRow: {
-    flexDirection: 'row',
-    gap: VybeSpacing.xs + 2,
-    paddingTop: 4,
-  },
-  miniPieceTile: {
-    width: 82,
     gap: 4,
   },
-  miniPieceThumb: {
-    width: 82,
-    height: 92,
-    borderRadius: VybeRadii.xs,
+  discoveryTitle: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.white,
+    flexShrink: 1,
+  },
+  discoverySub: {
+    fontFamily: VybeFonts.sansRegular,
+    fontSize: 10.5,
+    color: VybeAlpha.whiteMuted78,
+  },
+
+  // D. From Your Wardrobe Gallery
+  galleryRow: {
+    flexDirection: 'row',
+    gap: VybeSpacing.sm,
+    paddingVertical: 2,
+  },
+  galleryCard: {
+    width: 118,
+    gap: 6,
+  },
+  galleryStage: {
+    width: 118,
+    height: 146,
+    borderRadius: VybeRadii.md,
     backgroundColor: VybeColors.white,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: VybeColors.hairline,
-    padding: 4,
+    padding: 8,
     overflow: 'hidden',
   },
-  miniPieceName: {
+  galleryName: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.charcoal,
+    paddingHorizontal: 2,
   },
-  contextCard: {
+
+  // E. Climate & Shopping Paired Tiles
+  contextPairRow: {
+    flexDirection: 'row',
+    gap: VybeSpacing.sm,
+  },
+  contextTile: {
+    flex: 1,
     backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.sm,
+    borderRadius: VybeRadii.md,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: VybeColors.hairline,
-    overflow: 'hidden',
+    padding: VybeSpacing.sm + 2,
+    gap: 4,
   },
-  contextRow: {
+  contextTileTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: VybeSpacing.sm,
-    paddingHorizontal: VybeSpacing.md,
-    paddingVertical: VybeSpacing.sm + 2,
+    justifyContent: 'space-between',
+    marginBottom: 4,
   },
-  contextDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: VybeColors.hairline,
-    marginHorizontal: VybeSpacing.md,
+  contextIconBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.sageMist,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  contextTitle: {
-    fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 13,
+  contextValue: {
+    fontFamily: VybeFonts.sansBold,
+    fontSize: 16,
     color: VybeColors.ink,
   },
-  contextSub: {
+  contextCaption: {
     fontFamily: VybeFonts.sansRegular,
     fontSize: 11.5,
     color: VybeColors.mutedStone,

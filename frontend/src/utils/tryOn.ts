@@ -1,4 +1,128 @@
-import type { OutfitRecommendation, TryOnModelType } from '@/types/vybe';
+import type {
+  OutfitRecommendation,
+  TryOnJob,
+  TryOnModelType,
+  TryOnUnownedItem,
+} from '@/types/vybe';
+
+export const TRYON_EXPERIMENT_CATEGORIES = [
+  'Shirt',
+  'T-shirt',
+  'Trousers',
+  'Jeans',
+  'Shorts',
+  'Sweater',
+  'Jacket',
+  'Coat',
+  'Dress',
+  'Tie',
+  'Pocket Square',
+  'Belt',
+  'Watch',
+  'Bracelet',
+  'Bag',
+  'Shoes',
+] as const;
+
+export const UNSUPPORTED_TRYON_ACCESSORIES = new Set([
+  'tie',
+  'pocket square',
+  'belt',
+  'watch',
+  'bracelet',
+  'bag',
+  'shoes',
+  'sneakers',
+  'boots',
+  'loafers',
+  'sandals',
+  'sunglasses',
+  'cap',
+  'hat',
+  'scarf',
+  'socks',
+]);
+
+export function isCategorySupportedByWearo(category: string): boolean {
+  const norm = String(category || '').trim().toLowerCase();
+  if (!norm) return false;
+  return !UNSUPPORTED_TRYON_ACCESSORIES.has(norm);
+}
+
+export function isValidHttpsProductUrl(raw?: string | null): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export interface TryOnSessionState {
+  sessionId: string;
+  modelType: TryOnModelType;
+  builtinModelId: 'studio-woman' | 'studio-man';
+  personalPhotoUri: string | null;
+  photoConsentGranted: boolean;
+  fitDisclaimerAccepted: boolean;
+  outfitId: string | null;
+  outfitTitle: string;
+  occasion: string;
+  weatherLocation: string | null;
+  selectedGarmentIds: string[];
+  unownedItems: TryOnUnownedItem[];
+  latestResultUri: string | null;
+  latestResultContextKey: string | null;
+  latestResultJob: TryOnJob | null;
+  viewMode: 'result' | 'original';
+  wishlistTempIds: string[];
+}
+
+export function createInitialTryOnSession(): TryOnSessionState {
+  return {
+    sessionId: `tryon-session-${Date.now()}`,
+    modelType: 'builtin',
+    builtinModelId: 'studio-woman',
+    personalPhotoUri: null,
+    photoConsentGranted: false,
+    fitDisclaimerAccepted: false,
+    outfitId: null,
+    outfitTitle: 'Curated Look',
+    occasion: 'Casual',
+    weatherLocation: null,
+    selectedGarmentIds: [],
+    unownedItems: [],
+    latestResultUri: null,
+    latestResultContextKey: null,
+    latestResultJob: null,
+    viewMode: 'original',
+    wishlistTempIds: [],
+  };
+}
+
+let activeTryOnSession: TryOnSessionState = createInitialTryOnSession();
+
+export function getTryOnSession(): TryOnSessionState {
+  return activeTryOnSession;
+}
+
+export function patchTryOnSession(
+  partial: Partial<TryOnSessionState>
+): TryOnSessionState {
+  activeTryOnSession = {
+    ...activeTryOnSession,
+    ...partial,
+  };
+  return activeTryOnSession;
+}
+
+export function resetTryOnSession(): TryOnSessionState {
+  activeTryOnSession = createInitialTryOnSession();
+  return activeTryOnSession;
+}
 
 export const MAX_TRYON_PHOTO_BYTES = 5 * 1024 * 1024;
 export const MIN_TRYON_PHOTO_WIDTH = 256;
@@ -64,13 +188,18 @@ export function buildTryOnContextKey(params: {
   builtinModelId: string;
   personalPhotoUri: string | null;
   garmentIds: readonly string[];
+  unownedItemIds?: readonly string[];
 }): string {
   const sortedIds = [...params.garmentIds].map((id) => id.trim()).filter(Boolean).sort();
+  const sortedUnowned = [...(params.unownedItemIds || [])]
+    .map((id) => id.trim())
+    .filter(Boolean)
+    .sort();
   const modelKey =
     params.modelType === 'builtin'
       ? `builtin:${params.builtinModelId}`
       : `personal:${params.personalPhotoUri || 'none'}`;
-  return `${modelKey}::${sortedIds.join(',')}`;
+  return `${modelKey}::${sortedIds.join(',')}::${sortedUnowned.join(',')}`;
 }
 
 export function validatePersonalTryOnSelection(asset: {

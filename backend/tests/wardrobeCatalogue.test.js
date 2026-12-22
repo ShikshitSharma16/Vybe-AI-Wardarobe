@@ -40,7 +40,9 @@ test('resolveCategoryFraming assigns category-specific framing from metadata', (
 
 test('Catalogue presentation falls back to unavailable without consuming paid credits when no free generator is configured', async () => {
   const prevUrl = process.env.FREE_CATALOGUE_GENERATOR_URL;
+  const prevKey = process.env.REMOVEBG_BD_API_KEY;
   delete process.env.FREE_CATALOGUE_GENERATOR_URL;
+  delete process.env.REMOVEBG_BD_API_KEY;
   try {
     assert.equal(isFreeCatalogueGeneratorConfigured(), false);
     const GarmentModel = createStubGarmentModel([
@@ -65,6 +67,7 @@ test('Catalogue presentation falls back to unavailable without consuming paid cr
     assert.equal(GarmentModel.docs[0].catalogueImageUrl, null);
   } finally {
     if (prevUrl !== undefined) process.env.FREE_CATALOGUE_GENERATOR_URL = prevUrl;
+    if (prevKey !== undefined) process.env.REMOVEBG_BD_API_KEY = prevKey;
   }
 });
 
@@ -114,7 +117,7 @@ test('Catalogue presentation stores model-worn URL separately, avoids duplicate 
   assert.equal(second.skipped, true);
   assert.equal(callCount, 1);
 
-  // Forced retry failure preserves original imageUrl and marks failed
+  // Forced retry failure preserves original imageUrl and previously approved cutout
   const failed = await generateCataloguePresentationForGarment('g-2', {
     userId: 'user-a',
     forceRetry: true,
@@ -123,6 +126,8 @@ test('Catalogue presentation stores model-worn URL separately, avoids duplicate 
       throw new Error('Generator offline');
     },
   });
-  assert.equal(failed.status, 'failed');
+  assert.equal(failed.status, 'ready');
+  assert.equal(failed.preservedPrevious, true);
   assert.equal(GarmentModel.docs[0].imageUrl, 'https://cdn.example.com/trousers-orig.jpg');
+  assert.equal(GarmentModel.docs[0].catalogueImageUrl, 'https://cdn.example.com/trousers-model.jpg');
 });

@@ -15,6 +15,7 @@ import {
   VybeTypeScale,
 } from '@/constants/vybe';
 import { useAuth } from '@/context/AuthContext';
+import { getMaterialRipple } from '@/utils/androidMaterial';
 import { vybeApi } from '@/services/vybeApi';
 import { UserProfile } from '@/types/vybe';
 
@@ -52,12 +53,11 @@ export default function ProfileScreen() {
   );
 
   const displayName = profile?.name?.trim() || user?.name || 'VYBE Member';
-  const email = user?.email || 'Authenticated VYBE account';
+  const email = user?.email || 'VYBE account';
 
   return (
     <ScreenContainer edges={['top']}>
       <View style={styles.headerRow}>
-        <Text style={styles.eyebrow}>ACCOUNT HUB</Text>
         <Text style={styles.pageTitle}>Profile</Text>
       </View>
 
@@ -88,6 +88,7 @@ export default function ProfileScreen() {
         </View>
         <Pressable
           onPress={() => router.push('/edit-profile' as never)}
+          android_ripple={getMaterialRipple('light')}
           style={({ pressed }) => [styles.editBtn, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel="Edit profile"
@@ -100,17 +101,18 @@ export default function ProfileScreen() {
       <View style={styles.hubList}>
         <Pressable
           style={({ pressed }) => [styles.hubTile, pressed && styles.pressed]}
+          android_ripple={getMaterialRipple('light')}
           onPress={() => router.push('/my-style' as never)}
           accessibilityRole="button"
           accessibilityLabel="Open My Style"
         >
           <View style={styles.hubIconBox}>
-            <AppIcon name="sparkles" size={19} color={VybeColors.atelierOlive} />
+            <AppIcon name="layers" size={19} color={VybeColors.atelierOlive} />
           </View>
           <View style={styles.hubCopy}>
             <Text style={styles.hubTitle}>My Style</Text>
             <Text style={styles.hubSub}>
-              Your preferences, colours and personal identity.
+              Style, colours &amp; fit
             </Text>
           </View>
           <AppIcon name="chevron_right" size={16} color={VybeColors.mutedStone} />
@@ -118,6 +120,7 @@ export default function ProfileScreen() {
 
         <Pressable
           style={({ pressed }) => [styles.hubTile, pressed && styles.pressed]}
+          android_ripple={getMaterialRipple('light')}
           onPress={() => router.push('/my-activity' as never)}
           accessibilityRole="button"
           accessibilityLabel="Open My Activity"
@@ -128,7 +131,7 @@ export default function ProfileScreen() {
           <View style={styles.hubCopy}>
             <Text style={styles.hubTitle}>My Activity</Text>
             <Text style={styles.hubSub}>
-              Your wardrobe, outfits and shopping activity.
+              Stats, outfits &amp; shopping
             </Text>
           </View>
           <AppIcon name="chevron_right" size={16} color={VybeColors.mutedStone} />
@@ -136,17 +139,18 @@ export default function ProfileScreen() {
 
         <Pressable
           style={({ pressed }) => [styles.hubTile, pressed && styles.pressed]}
+          android_ripple={getMaterialRipple('light')}
           onPress={() => router.push('/account-settings' as never)}
           accessibilityRole="button"
           accessibilityLabel="Open Account and Settings"
         >
           <View style={styles.hubIconBox}>
-            <AppIcon name="person" size={19} color={VybeColors.atelierOlive} />
+            <AppIcon name="settings" size={19} color={VybeColors.atelierOlive} />
           </View>
           <View style={styles.hubCopy}>
             <Text style={styles.hubTitle}>Account &amp; Settings</Text>
             <Text style={styles.hubSub}>
-              Manage your account and app preferences.
+              Account &amp; preferences
             </Text>
           </View>
           <AppIcon name="chevron_right" size={16} color={VybeColors.mutedStone} />
@@ -157,6 +161,7 @@ export default function ProfileScreen() {
       <View style={styles.signOutWrap}>
         <VybeButton
           label="Sign Out"
+          icon="logout"
           variant="destructive"
           onPress={() => setSignOutConfirmOpen(true)}
           accessibilityLabel="Sign out of VYBE account"

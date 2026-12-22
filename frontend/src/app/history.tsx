@@ -31,6 +31,10 @@ import {
 } from '@/constants/vybe';
 import { vybeApi } from '@/services/vybeApi';
 import { WardrobeStats, WearHistoryEntry } from '@/types/vybe';
+import {
+  formatGarmentDisplayName,
+  resolveGarmentCatalogueDisplay,
+} from '@/utils/cataloguePresentation';
 
 function getTimelineBucket(wornAt: string): string {
   const date = new Date(wornAt);
@@ -164,18 +168,18 @@ export default function WearHistoryScreen() {
         />
 
         <VybeButton
-          label="Studio"
-          icon="sparkles"
+          label="Outfits"
+          icon="layers"
           variant="ghost"
           size="compact"
           onPress={() => router.push('/(tabs)/outfits')}
-          accessibilityLabel="Open Outfits Studio"
+          accessibilityLabel="Open Outfits"
         />
       </View>
 
       <EditorialHeader
-        eyebrow="ROTATION ARCHIVE"
-        title="Wear Ledger"
+        eyebrow="ACTIVITY"
+        title="Wear History"
         rightSlot={
           history.length > 0 ? (
             <View style={styles.countBadge}>
@@ -382,9 +386,9 @@ export default function WearHistoryScreen() {
                     contentContainerStyle={styles.thumbsRow}
                   >
                     {(entry.garments || []).map((g) => {
-                      const uri =
-                        typeof g.imageUrl === 'string' ? g.imageUrl.trim() : '';
+                      const uri = resolveGarmentCatalogueDisplay(g, false).displayUri;
                       const isMissing = !uri || Boolean(failedThumbIds[g._id]);
+                      const label = formatGarmentDisplayName(g);
 
                       return (
                         <Pressable
@@ -395,7 +399,7 @@ export default function WearHistoryScreen() {
                           ]}
                           onPress={() => router.push(`/garment/${g._id}`)}
                           accessibilityRole="button"
-                          accessibilityLabel={`Inspect ${g.name}`}
+                          accessibilityLabel={`Inspect ${label}`}
                         >
                           <View style={styles.thumbFrame}>
                             {isMissing ? (
@@ -445,7 +449,6 @@ export default function WearHistoryScreen() {
 
 const styles = StyleSheet.create({
   scrollContent: {
-    paddingTop: VybeSpacing.xs,
     paddingBottom: VybeSpacing.xxl,
   },
   pressed: {
@@ -494,9 +497,9 @@ const styles = StyleSheet.create({
     backgroundColor: VybeAlpha.goldTint22,
   },
   unwornPillText: {
-    fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
-    letterSpacing: 1,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 10,
+    letterSpacing: 0.4,
     color: VybeColors.champagneSoft,
   },
   metricsGrid: {
@@ -523,9 +526,9 @@ const styles = StyleSheet.create({
     color: VybeColors.white,
   },
   metricLabel: {
-    fontFamily: VybeFonts.monoRegular,
-    fontSize: 9.5,
-    letterSpacing: 1.2,
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 10.5,
+    letterSpacing: 0.3,
     color: VybeAlpha.whiteMuted65,
     marginTop: 2,
   },
@@ -537,9 +540,9 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.xs,
   },
   rotationLabel: {
-    fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
-    letterSpacing: 1.2,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 10.5,
+    letterSpacing: 0.4,
     color: VybeAlpha.whiteMuted65,
   },
   rotationChips: {
@@ -555,8 +558,6 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeAlpha.goldTint22,
-    borderWidth: 1,
-    borderColor: VybeAlpha.goldBorder35,
   },
   rotationChipText: {
     fontFamily: VybeFonts.sansMedium,
@@ -572,8 +573,6 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeAlpha.whiteTint08,
-    borderWidth: 1,
-    borderColor: VybeAlpha.whiteLine14,
   },
   rotationChipMutedText: {
     fontFamily: VybeFonts.sansRegular,

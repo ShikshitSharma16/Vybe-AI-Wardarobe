@@ -102,7 +102,7 @@ export function OutfitsSavedSection({
         ) : !error ? (
           <View style={styles.itemWrap}>
             <EmptyStateCard
-              icon="sparkles"
+              icon="layers"
               title="No saved looks yet"
               description="Save looks from Generate or AI Stylist."
               actionLabel="Generate Outfits"

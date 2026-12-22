@@ -20,6 +20,10 @@ import {
 } from '@/types/vybe';
 import { formatConciseStylistMessage } from '@/utils/assistantPresentation';
 import {
+  formatGarmentDisplayName,
+  resolveGarmentCatalogueDisplay,
+} from '@/utils/cataloguePresentation';
+import {
   getAlternativeMissingItemLookupKey,
   getAlternativeOutfitKey,
   resolveOutfitShoppingPresentation,
@@ -310,10 +314,10 @@ export function OutfitsAssistantThread({
                       contentContainerStyle={styles.altThumbsRow}
                     >
                       {(alt.items || []).map((slotItem) => {
-                        const uri =
-                          typeof slotItem.garment.imageUrl === 'string'
-                            ? slotItem.garment.imageUrl.trim()
-                            : '';
+                        const uri = resolveGarmentCatalogueDisplay(
+                          slotItem.garment,
+                          false
+                        ).displayUri;
                         const thumbKey = `alt-${altIdx}-${slotItem.slot}-${slotItem.garment._id}`;
                         const isBroken =
                           !uri || Boolean(failedThumbKeys[thumbKey]);
@@ -347,7 +351,7 @@ export function OutfitsAssistantThread({
                               )}
                             </View>
                             <Text style={styles.altThumbName} numberOfLines={1}>
-                              {slotItem.garment.name}
+                              {formatGarmentDisplayName(slotItem.garment)}
                             </Text>
                           </View>
                         );
@@ -357,7 +361,7 @@ export function OutfitsAssistantThread({
                     {altMissing.length > 0 ? (
                       <View style={styles.altMissingSection}>
                         <Text style={styles.altMissingEyebrow}>
-                          SUGGESTED MISSING ITEMS
+                          MISSING
                         </Text>
                         {altMissing.map((missing, missingIdx) => (
                           <ShoppingMissingItemRow
@@ -401,7 +405,7 @@ export function OutfitsAssistantThread({
                           : 'Complete'}
                       </Text>
                       <Text style={styles.altSelectLabel}>
-                        {isSelected ? 'Selected' : 'Inspect Look →'}
+                        {isSelected ? 'Selected' : 'View →'}
                       </Text>
                     </Pressable>
                   </View>
@@ -480,16 +484,14 @@ const styles = StyleSheet.create({
   },
   assistantMsgBubble: {
     alignSelf: 'flex-start',
-    width: '96%',
-    backgroundColor: VybeColors.canvas,
-    borderRadius: VybeRadii.md,
-    borderBottomLeftRadius: 4,
-    borderWidth: 1,
+    width: '94%',
+    backgroundColor: VybeColors.white,
+    borderRadius: VybeRadii.lg,
+    borderBottomLeftRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: VybeColors.hairline,
-    borderLeftWidth: 3,
-    borderLeftColor: VybeColors.champagneBronze,
     paddingHorizontal: VybeSpacing.md,
-    paddingVertical: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.sm + 2,
   },
   assistantMsgTag: {
     fontFamily: VybeFonts.monoMedium,

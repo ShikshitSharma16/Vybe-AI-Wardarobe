@@ -120,7 +120,8 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingVertical: VybeSpacing.xl,
+    paddingTop: VybeSpacing.lg,
+    paddingBottom: VybeSpacing.lg,
     gap: VybeSpacing.lg,
   },
   brandBlock: {

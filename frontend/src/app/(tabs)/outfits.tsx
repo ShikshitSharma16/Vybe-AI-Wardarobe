@@ -2269,7 +2269,7 @@ export default function OutfitsScreen() {
 
       <ConfirmationDialog
         visible={Boolean(deleteSavedTargetId)}
-        eyebrow="SAVED ARCHIVE"
+        eyebrow="SAVED"
         title="Remove saved look?"
         message="This removes the look from your Saved Looks collection."
         confirmLabel="Remove"

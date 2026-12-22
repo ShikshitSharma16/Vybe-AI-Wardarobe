@@ -325,7 +325,7 @@ export default function AddClothingScreen() {
     >
       <ScreenContainer edges={['top']} contentContainerStyle={styles.scrollContent}>
         <EditorialHeader
-          eyebrow="DIGITAL ATELIER"
+          eyebrow="WARDROBE"
           title="Add Garment"
           rightSlot={
             hasAnyDraft && !saving ? (
@@ -357,7 +357,7 @@ export default function AddClothingScreen() {
                 stepPhotoDone && styles.stepTextDone,
               ]}
             >
-              01 · PHOTO {stepPhotoDone ? '✓' : ''}
+              Photo {stepPhotoDone ? '✓' : ''}
             </Text>
           </View>
           <View
@@ -372,7 +372,7 @@ export default function AddClothingScreen() {
                 stepDetailsDone && styles.stepTextDone,
               ]}
             >
-              02 · DETAILS {stepDetailsDone ? '✓' : ''}
+              Details {stepDetailsDone ? '✓' : ''}
             </Text>
           </View>
           <View
@@ -387,7 +387,7 @@ export default function AddClothingScreen() {
                 stepPhotoDone && stepDetailsDone && styles.stepTextDone,
               ]}
             >
-              03 · SAVE
+              Save
             </Text>
           </View>
         </View>
@@ -416,7 +416,7 @@ export default function AddClothingScreen() {
         {/* Studio Capture / Portrait Preview */}
         <View style={styles.sectionBlock}>
           <View style={styles.sectionHeadingRow}>
-            <Text style={styles.sectionIndex}>01 · CAPTURE FRAME</Text>
+            <Text style={styles.sectionIndex}>PHOTO</Text>
             {selectedImage ? (
               <Pressable
                 hitSlop={8}
@@ -451,10 +451,10 @@ export default function AddClothingScreen() {
                   )}
                   <Text style={styles.telemetryPillText}>
                     {predictingCategory
-                      ? 'AI SCANNING SILHOUETTE'
+                      ? 'Detecting category...'
                       : category.trim()
-                        ? `TAG · ${category.trim().toUpperCase()}`
-                        : 'STUDIO FRAME READY'}
+                        ? category.trim()
+                        : 'Photo ready'}
                   </Text>
                 </View>
               </View>
@@ -755,13 +755,13 @@ export default function AddClothingScreen() {
               variant="info"
               title={
                 uploadStage === 'uploading'
-                  ? 'Step 1 of 2 · Uploading Photograph'
-                  : 'Step 2 of 2 · Indexing Garment'
+                  ? 'Uploading photo...'
+                  : 'Adding to wardrobe...'
               }
               message={
                 uploadStage === 'uploading'
-                  ? 'Compressing and storing your studio image securely...'
-                  : 'Registering garment metadata in your digital wardrobe...'
+                  ? 'Saving your photo...'
+                  : 'Finishing up your item details...'
               }
               style={styles.progressToast}
             />

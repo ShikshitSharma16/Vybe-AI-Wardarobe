@@ -420,19 +420,112 @@ const isLikelyDuplicateOfWardrobe = (productTitle, targetCategory, wardrobeGarme
 const CATEGORY_TO_SHOPPING_SLOT = {
   topwear: 'top',
   top: 'top',
+  shirt: 'top',
+  't-shirt': 'top',
+  tshirt: 'top',
+  tee: 'top',
+  polo: 'top',
+  kurta: 'top',
+  blouse: 'top',
   bottomwear: 'bottom',
   bottom: 'bottom',
+  trousers: 'bottom',
+  jeans: 'bottom',
+  pants: 'bottom',
+  trackpants: 'bottom',
+  joggers: 'bottom',
+  chinos: 'bottom',
+  shorts: 'bottom',
+  skirt: 'bottom',
   outerwear: 'outerwear',
+  jacket: 'outerwear',
+  coat: 'outerwear',
+  blazer: 'outerwear',
+  hoodie: 'outerwear',
+  sweater: 'outerwear',
+  cardigan: 'outerwear',
+  sweatshirt: 'outerwear',
   footwear: 'shoes',
   shoes: 'shoes',
+  sneakers: 'shoes',
+  boots: 'shoes',
+  loafers: 'shoes',
+  sandals: 'shoes',
+  heels: 'shoes',
   accessories: 'accessory',
   accessory: 'accessory',
+  tie: 'accessory',
+  'pocket square': 'accessory',
+  belt: 'accessory',
+  watch: 'accessory',
+  bracelet: 'accessory',
+  bag: 'accessory',
+  sunglasses: 'accessory',
+  cap: 'accessory',
+  hat: 'accessory',
+  scarf: 'accessory',
+  jewellery: 'accessory',
+  jewelry: 'accessory',
+  socks: 'accessory',
   fragrance: 'fragrance',
+  perfume: 'fragrance',
+  cologne: 'fragrance',
+  deo: 'fragrance',
+  dress: 'one-piece',
+  'one-piece': 'one-piece',
+  suit: 'one-piece',
+  jumpsuit: 'one-piece',
 };
 
-export const mapDealCategoryToShoppingSlot = (category = 'Topwear') => {
+const inferSlotFromText = (text = '') => {
+  const lower = String(text || '').toLowerCase();
+  if (/\b(watch|watches|tie|ties|pocket square|belt|belts|bracelet|chain|ring|necklace|earring|jewellery|jewelry|sunglass|sunglasses|cap|hat|scarf|wallet|bag|bags|backpack|socks)\b/.test(lower)) {
+    return 'accessory';
+  }
+  if (/\b(shoe|shoes|sneaker|sneakers|boot|boots|loafer|loafers|sandal|sandals|heel|heels|footwear|slipper)\b/.test(lower)) {
+    return 'shoes';
+  }
+  if (/\b(perfume|fragrance|cologne|eau de|edp|edt|deo|mist)\b/.test(lower)) {
+    return 'fragrance';
+  }
+  if (/\b(jacket|coat|blazer|hoodie|sweater|cardigan|sweatshirt|outerwear|puffer|trench|windcheater)\b/.test(lower)) {
+    return 'outerwear';
+  }
+  if (/\b(jean|jeans|trouser|trousers|pant|pants|trackpant|trackpants|jogger|joggers|chino|chinos|short|shorts|skirt|cargo)\b/.test(lower)) {
+    return 'bottom';
+  }
+  if (/\b(dress|kurta|kurti|saree|jumpsuit|sherwani|suit)\b/.test(lower)) {
+    return 'one-piece';
+  }
+  if (/\b(shirt|t-shirt|tshirt|tee|top|polo|blouse)\b/.test(lower)) {
+    return 'top';
+  }
+  return null;
+};
+
+export const normalizeShoppingSearchQuery = (raw = '') => {
+  let q = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!q) return '';
+  // Minimal safe typo corrections observed in real searches
+  q = q
+    .replace(/\bbkack\b/gi, 'black')
+    .replace(/\bshrit\b/gi, 'shirt')
+    .replace(/\bjackte\b/gi, 'jacket')
+    .replace(/\bwtach\b/gi, 'watch');
+  return q;
+};
+
+export const mapDealCategoryToShoppingSlot = (category = '', query = '') => {
   const key = String(category || '').trim().toLowerCase();
-  return CATEGORY_TO_SHOPPING_SLOT[key] || 'top';
+  // Always let explicit accessory/outerwear/footwear/etc. query terms override generic categories
+  const querySlot = inferSlotFromText(query);
+  if (querySlot && (!key || key === 'apparel' || key === 'all' || key === 'other' || key === 'topwear')) {
+    return querySlot;
+  }
+  if (CATEGORY_TO_SHOPPING_SLOT[key]) {
+    return CATEGORY_TO_SHOPPING_SLOT[key];
+  }
+  return querySlot || inferSlotFromText(key) || null;
 };
 
 /**
@@ -515,10 +608,13 @@ export const findWardrobeAwareDeals = async (
     GarmentModel.find({ userId }).lean(),
   ]);
 
+  const explicitMaxInr =
+    maxBudgetInr && Number(maxBudgetInr) > 0 ? Math.round(Number(maxBudgetInr)) : null;
   const effectiveMaxInr =
-    maxBudgetInr && Number(maxBudgetInr) > 0
-      ? Math.round(Number(maxBudgetInr))
-      : budget.remainingMonthlyBudgetInr ?? budget.activeMonthlyBudgetInr ?? null;
+    explicitMaxInr ??
+    budget.remainingMonthlyBudgetInr ??
+    budget.activeMonthlyBudgetInr ??
+    null;
 
   const ownedCategories = new Set(
     wardrobeGarments.map((g) => String(g.category || '').toLowerCase()).filter(Boolean)
@@ -528,9 +624,9 @@ export const findWardrobeAwareDeals = async (
   );
 
   const searchQuery =
-    String(query || '').trim() ||
+    normalizeShoppingSearchQuery(query) ||
     (gapHints[0] ? `${gapHints[0]} men women` : `${category} india`);
-  const shoppingSlot = mapDealCategoryToShoppingSlot(category);
+  const shoppingSlot = mapDealCategoryToShoppingSlot(category, searchQuery);
 
   let catalogRes;
   if (typeof fetchLiveCatalogFn === 'function') {
@@ -540,7 +636,7 @@ export const findWardrobeAwareDeals = async (
       label: searchQuery,
       searchQuery,
       userId,
-      effectiveBudget: effectiveMaxInr ? { maxInr: effectiveMaxInr } : null,
+      effectiveBudget: explicitMaxInr ? { maxInr: explicitMaxInr } : null,
     });
   } else {
     const activeFetcher =
@@ -561,9 +657,9 @@ export const findWardrobeAwareDeals = async (
       slot: shoppingSlot,
       label: searchQuery,
       searchQuery,
-      occasion: 'Casual',
+      occasion: null,
       budgetPreference: 'flexible',
-      overallBudgetInr: effectiveMaxInr,
+      overallBudgetInr: explicitMaxInr,
       catalogFetcher: activeFetcher,
     });
   }
@@ -573,12 +669,15 @@ export const findWardrobeAwareDeals = async (
   let filteredOutDuplicates = 0;
   let filteredOutOverBudget = 0;
 
+  const applyStrictBudgetFilter = explicitMaxInr !== null || Boolean(onlyVerifiedDiscounts);
+  const budgetCapForFiltering = applyStrictBudgetFilter ? effectiveMaxInr : null;
+
   for (const prod of rawProducts) {
     const discount = validateVerifiedDiscount(prod);
     if (onlyVerifiedDiscounts && !discount.isVerifiedDiscount) {
       continue;
     }
-    if (effectiveMaxInr !== null && discount.priceInr !== null && discount.priceInr > effectiveMaxInr) {
+    if (budgetCapForFiltering !== null && discount.priceInr !== null && discount.priceInr > budgetCapForFiltering) {
       filteredOutOverBudget += 1;
       continue;
     }

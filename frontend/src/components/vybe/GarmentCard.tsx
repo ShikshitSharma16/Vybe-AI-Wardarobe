@@ -12,7 +12,11 @@ import {
   VybeTypeScale,
 } from '@/constants/vybe';
 import { Garment } from '@/types/vybe';
-import { resolveGarmentCatalogueDisplay } from '@/utils/cataloguePresentation';
+import {
+  formatGarmentDisplayName,
+  resolveGarmentCatalogueDisplay,
+} from '@/utils/cataloguePresentation';
+import { getMaterialRipple } from '@/utils/androidMaterial';
 import { AppIcon } from './AppIcon';
 
 type GarmentCardProps = {
@@ -36,10 +40,10 @@ export function GarmentCard({
   onPress,
 }: GarmentCardProps) {
   const wearCount = garment.wearCount ?? 0;
+  const displayName = formatGarmentDisplayName(garment);
   const catalogue = resolveGarmentCatalogueDisplay(garment, false);
   const imageUri = catalogue.displayUri;
   const [failedUri, setFailedUri] = useState<string | null>(null);
-  const [localRatio, setLocalRatio] = useState<number | null>(null);
 
   const modelFailed =
     catalogue.isModelWorn &&
@@ -50,37 +54,28 @@ export function GarmentCard({
   const imageError = activeUri.length > 0 && failedUri === activeUri;
   const showImage = activeUri.length > 0 && !imageError;
 
-  const effectiveAspectRatio =
-    localRatio ??
-    measuredAspectRatio ??
-    catalogue.framingSpec.aspectRatio;
-
-  const handleImageLoad = (event: ImageLoadEventData) => {
-    const w = event?.source?.width;
-    const h = event?.source?.height;
-    if (typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0) {
-      const clamped = Math.max(0.62, Math.min(1.35, w / h));
-      setLocalRatio(clamped);
-      onMeasureAspectRatio?.(garment._id, clamped);
-    }
+  const handleImageLoad = (_event: ImageLoadEventData) => {
+    // Keep uniform catalogue card proportions (3:4) so every card in the grid matches.
+    onMeasureAspectRatio?.(garment._id, 3 / 4);
   };
 
   return (
     <Pressable
-      style={({ pressed }) => [styles.pin, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
       onPress={onPress}
+      android_ripple={getMaterialRipple('light')}
       accessibilityRole="button"
-      accessibilityLabel={`${garment.name}, ${garment.category}, ${garment.color}`}
+      accessibilityLabel={displayName}
     >
-      <View style={[styles.imageWrap, { aspectRatio: effectiveAspectRatio }]}>
+      <View style={styles.imageWrap}>
         {showImage ? (
           activeIsModel ? (
             <Image
               key={activeUri}
               source={{ uri: activeUri }}
               style={styles.garmentImage}
-              contentFit="cover"
-              contentPosition={catalogue.framingSpec.contentPosition}
+              contentFit={catalogue.isCutout ? 'contain' : 'cover'}
+              contentPosition={catalogue.isCutout ? 'center' : catalogue.framingSpec.contentPosition}
               transition={VybeMotion.fast}
               cachePolicy="memory-disk"
               onLoad={handleImageLoad}
@@ -105,7 +100,7 @@ export function GarmentCard({
               size={22}
               color={VybeColors.mutedStone}
             />
-            <Text style={styles.fallbackText}>IMAGE UNAVAILABLE</Text>
+            <Text style={styles.fallbackText}>No photo</Text>
           </View>
         )}
 
@@ -124,10 +119,7 @@ export function GarmentCard({
 
       <View style={styles.captionBlock}>
         <Text style={styles.name} numberOfLines={1}>
-          {garment.name}
-        </Text>
-        <Text style={styles.meta} numberOfLines={1}>
-          {garment.category} · {garment.color}
+          {displayName}
         </Text>
       </View>
     </Pressable>
@@ -135,8 +127,12 @@ export function GarmentCard({
 }
 
 const styles = StyleSheet.create({
-  pin: {
+  card: {
     width: '100%',
+    borderRadius: VybeRadii.sm,
+    overflow: 'hidden',
+    backgroundColor: VybeColors.white,
+    padding: 6,
   },
   pressed: {
     opacity: 0.9,
@@ -144,9 +140,11 @@ const styles = StyleSheet.create({
   },
   imageWrap: {
     width: '100%',
-    borderRadius: VybeRadii.sm,
+    aspectRatio: 3 / 4,
+    borderRadius: VybeRadii.xs,
     overflow: 'hidden',
     backgroundColor: VybeColors.canvas,
+    padding: 6,
     position: 'relative',
   },
   garmentImage: {
@@ -198,20 +196,14 @@ const styles = StyleSheet.create({
     color: VybeColors.white,
   },
   captionBlock: {
-    paddingTop: 5,
-    paddingHorizontal: 2,
-    gap: 1,
+    height: 30,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   name: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 13,
     lineHeight: 17,
     color: VybeColors.ink,
-  },
-  meta: {
-    fontFamily: VybeFonts.sansRegular,
-    fontSize: 11,
-    lineHeight: 14,
-    color: VybeColors.mutedStone,
   },
 });

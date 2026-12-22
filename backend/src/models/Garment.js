@@ -74,6 +74,11 @@ const garmentSchema = new mongoose.Schema(
       default: null,
     },
 
+    cataloguePreviousImageUrl: {
+      type: String,
+      default: null,
+    },
+
     cataloguePresentationStatus: {
       type: String,
       enum: ['not_generated', 'pending', 'ready', 'failed', 'unavailable'],

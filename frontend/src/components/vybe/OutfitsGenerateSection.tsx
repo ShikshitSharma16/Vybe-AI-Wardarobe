@@ -157,13 +157,12 @@ export function OutfitsGenerateSection({
             accessibilityLabel="Generate outfits"
           >
             <AppIcon
-              name="sparkles"
+              name="refresh"
               size={14}
               color={VybeColors.white}
-              active
             />
             <Text style={styles.generateIconText}>
-              {loading ? 'Styling...' : 'Refresh'}
+              {loading ? 'Loading...' : 'Refresh'}
             </Text>
           </Pressable>
         </View>
@@ -199,10 +198,6 @@ export function OutfitsGenerateSection({
               );
             })}
           </ScrollView>
-
-          <Text style={styles.engineLabel}>
-            {engineMode === 'rule-based + personalized' ? 'PERSONALIZED' : 'RULES'}
-          </Text>
         </View>
 
         {!loading &&
@@ -222,9 +217,9 @@ export function OutfitsGenerateSection({
       ) : !loading && !error && recommendations.length === 0 ? (
         <EmptyStateCard
           icon="hanger"
-          title="Your lookbook is waiting"
+          title="No outfits yet"
           description={
-            readinessMessage || 'Add at least 1 top and 1 bottom to generate looks.'
+            readinessMessage || 'Add 1 top and 1 bottom to start.'
           }
           actionLabel="Add Clothing"
           onAction={() => router.push('/(tabs)/add')}

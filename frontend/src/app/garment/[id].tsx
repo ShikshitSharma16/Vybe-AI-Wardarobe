@@ -38,7 +38,10 @@ import {
 } from '@/constants/vybe';
 import { vybeApi } from '@/services/vybeApi';
 import { Garment, GarmentQualityEvaluation, GarmentRoiMetrics } from '@/types/vybe';
-import { resolveGarmentCatalogueDisplay } from '@/utils/cataloguePresentation';
+import {
+  formatGarmentDisplayName,
+  resolveGarmentCatalogueDisplay,
+} from '@/utils/cataloguePresentation';
 
 export default function GarmentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -52,6 +55,7 @@ export default function GarmentDetailScreen() {
   const [busy, setBusy] = useState(false);
   const [failedHeroUri, setFailedHeroUri] = useState<string | null>(null);
   const [viewOriginal, setViewOriginal] = useState(false);
+  const [previewRotation, setPreviewRotation] = useState<0 | 90 | 180 | 270>(0);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [bannerFeedback, setBannerFeedback] = useState<{
     variant: 'success' | 'error' | 'warning';
@@ -295,15 +299,22 @@ export default function GarmentDetailScreen() {
                     size={32}
                     color={VybeColors.champagneBronze}
                   />
-                  <Text style={styles.heroFallbackText}>IMAGE UNAVAILABLE</Text>
+                  <Text style={styles.heroFallbackText}>No photo</Text>
                 </View>
               ) : (
                 <Image
                   source={{ uri: heroUri }}
-                  style={styles.heroImage}
-                  contentFit={heroIsModel ? 'cover' : 'contain'}
+                  style={[
+                    styles.heroImage,
+                    previewRotation !== 0 && {
+                      transform: [{ rotate: `${previewRotation}deg` }],
+                    },
+                  ]}
+                  contentFit={
+                    heroIsModel && !catalogueDisplay?.isCutout ? 'cover' : 'contain'
+                  }
                   contentPosition={
-                    heroIsModel
+                    heroIsModel && !catalogueDisplay?.isCutout
                       ? catalogueDisplay?.framingSpec.contentPosition || 'center'
                       : 'center'
                   }
@@ -324,6 +335,7 @@ export default function GarmentDetailScreen() {
               <View style={styles.catalogueToggleRow}>
                 <VybeButton
                   label="Model View"
+                  icon="eye"
                   variant={!viewOriginal ? 'primary' : 'secondary'}
                   size="compact"
                   onPress={() => setViewOriginal(false)}
@@ -331,16 +343,28 @@ export default function GarmentDetailScreen() {
                 />
                 <VybeButton
                   label="Original Photo"
+                  icon="image"
                   variant={viewOriginal ? 'primary' : 'secondary'}
                   size="compact"
                   onPress={() => setViewOriginal(true)}
                   accessibilityLabel="Show original uploaded garment photo"
+                />
+                <VybeButton
+                  label={previewRotation === 0 ? 'Rotate 90°' : `Rotate (${previewRotation}°)`}
+                  variant="ghost"
+                  size="compact"
+                  icon="refresh"
+                  onPress={() =>
+                    setPreviewRotation((prev) => (((prev + 90) % 360) as 0 | 90 | 180 | 270))
+                  }
+                  accessibilityLabel="Rotate garment preview 90 degrees"
                 />
               </View>
             ) : catalogueDisplay?.isFailed ? (
               <View style={styles.catalogueToggleRow}>
                 <VybeButton
                   label="Retry Model View"
+                  icon="refresh"
                   variant="secondary"
                   size="compact"
                   loading={busy}
@@ -361,7 +385,7 @@ export default function GarmentDetailScreen() {
 
             {!editing ? (
               <View style={styles.specSection}>
-                <Text style={styles.title}>{garment.name}</Text>
+                <Text style={styles.title}>{formatGarmentDisplayName(garment)}</Text>
 
                 {/* 3-Metric Editorial Quick Tiles */}
                 <SectionCard
@@ -683,6 +707,7 @@ const styles = StyleSheet.create({
   },
   catalogueToggleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: VybeSpacing.sm,
     marginBottom: VybeSpacing.md,
   },

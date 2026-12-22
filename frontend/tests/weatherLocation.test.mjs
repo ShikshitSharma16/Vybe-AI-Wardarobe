@@ -89,10 +89,10 @@ test('2. Weather API, AI Stylist & Voice Chat wiring, Profile fallback city, and
   assert.match(profileScreenSource, /DEFAULT WEATHER CITY \(FALLBACK\)/);
 
   // Outfit card displays owned wardrobe additions separately from missing essentials & optional gaps
-  assert.match(outfitCardSource, /WEATHER LAYERS &amp; ACCESSORIES/);
-  assert.match(outfitCardSource, /IN YOUR WARDROBE/);
-  assert.match(outfitCardSource, /MISSING ESSENTIALS/);
-  assert.match(outfitCardSource, /OPTIONAL ADDITIONS/);
+  assert.match(outfitCardSource, /WEATHER/);
+  assert.match(outfitCardSource, /OWNED/);
+  assert.match(outfitCardSource, /NEEDED/);
+  assert.match(outfitCardSource, /OPTIONAL/);
 });
 
 const makeSampleWeather = (label, { city = null, reverseGeocoded = false, temp = 24 } = {}) => ({

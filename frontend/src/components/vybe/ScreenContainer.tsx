@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import { Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { VybeColors, VybeLayout, VybeSpacing } from '@/constants/vybe';
+import { VybeColors, VybeSpacing } from '@/constants/vybe';
+import { useResponsiveLayout } from '@/utils/responsive';
 
 type ScreenContainerProps = {
   children: ReactNode;
@@ -23,29 +24,79 @@ type ScreenContainerProps = {
   contentContainerStyle?: StyleProp<ViewStyle>;
 };
 
+const toNumber = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
 /**
- * Safe-area-aware editorial screen wrapper on Warm Alabaster canvas.
- * Preserves bottom inset even when scrollable callers customize contentContainerStyle.
+ * Safe-area-aware editorial screen wrapper on Warm Alabaster / Studio Gallery canvas.
+ * Merges caller contentContainerStyle safely so top/bottom system insets and
+ * responsive horizontal gutters are never accidentally wiped out.
  */
 export function ScreenContainer({
   children,
   scrollable = true,
   edges = ['top'],
-  horizontalPadding = VybeSpacing.screenGutter,
+  horizontalPadding,
   backgroundColor = VybeColors.canvasWarm,
   refreshControl,
   style,
   contentContainerStyle,
 }: ScreenContainerProps) {
   const insets = useSafeAreaInsets();
+  const { horizontalGutter, maxContentWidth } = useResponsiveLayout();
+  const effectivePadding = horizontalPadding ?? horizontalGutter;
 
-  const insetStyle: ViewStyle = {
-    paddingTop: edges.includes('top') ? insets.top + VybeSpacing.xs : 0,
-    paddingBottom: edges.includes('bottom')
-      ? Math.max(insets.bottom, VybeSpacing.md)
-      : VybeSpacing.lg,
-    paddingLeft: edges.includes('left') ? insets.left : 0,
-    paddingRight: edges.includes('right') ? insets.right : 0,
+  const flatCallerStyle = StyleSheet.flatten(contentContainerStyle) || {};
+  const {
+    padding: callerPadding,
+    paddingVertical: callerPaddingVertical,
+    paddingHorizontal: callerPaddingHorizontal,
+    paddingTop: callerPaddingTop,
+    paddingBottom: callerPaddingBottom,
+    paddingLeft: callerPaddingLeft,
+    paddingRight: callerPaddingRight,
+    ...restCallerContentStyle
+  } = flatCallerStyle;
+
+  const resolvedCallerTop =
+    toNumber(callerPaddingTop) ??
+    toNumber(callerPaddingVertical) ??
+    toNumber(callerPadding);
+  const resolvedCallerBottom =
+    toNumber(callerPaddingBottom) ??
+    toNumber(callerPaddingVertical) ??
+    toNumber(callerPadding);
+  const resolvedCallerLeft =
+    toNumber(callerPaddingLeft) ??
+    toNumber(callerPaddingHorizontal) ??
+    toNumber(callerPadding);
+  const resolvedCallerRight =
+    toNumber(callerPaddingRight) ??
+    toNumber(callerPaddingHorizontal) ??
+    toNumber(callerPadding);
+
+  const safeTop = edges.includes('top')
+    ? insets.top + Math.max(resolvedCallerTop ?? VybeSpacing.sm, VybeSpacing.sm)
+    : (resolvedCallerTop ?? 0);
+
+  const safeBottom = edges.includes('bottom')
+    ? Math.max(insets.bottom, VybeSpacing.lg) +
+      Math.max(resolvedCallerBottom ?? VybeSpacing.md, VybeSpacing.xs)
+    : Math.max(resolvedCallerBottom ?? VybeSpacing.xl, VybeSpacing.xl);
+
+  const safeLeft =
+    (edges.includes('left') ? insets.left : 0) +
+    (resolvedCallerLeft ?? effectivePadding);
+  const safeRight =
+    (edges.includes('right') ? insets.right : 0) +
+    (resolvedCallerRight ?? effectivePadding);
+
+  const nonScrollInsetStyle: ViewStyle = {
+    paddingTop: edges.includes('top') ? insets.top + VybeSpacing.sm : 0,
+    paddingBottom: edges.includes('bottom') ? insets.bottom : 0,
+    paddingLeft: (edges.includes('left') ? insets.left : 0) + effectivePadding,
+    paddingRight:
+      (edges.includes('right') ? insets.right : 0) + effectivePadding,
   };
 
   if (!scrollable) {
@@ -54,12 +105,17 @@ export function ScreenContainer({
         style={[
           styles.base,
           { backgroundColor },
-          insetStyle,
-          { paddingHorizontal: horizontalPadding },
+          nonScrollInsetStyle,
           style,
         ]}
       >
-        <View style={[styles.innerWidth, styles.innerWidthFill]}>
+        <View
+          style={[
+            styles.innerWidth,
+            styles.innerWidthFill,
+            { maxWidth: maxContentWidth },
+          ]}
+        >
           {children}
         </View>
       </View>
@@ -71,9 +127,13 @@ export function ScreenContainer({
       style={[styles.base, { backgroundColor }, style]}
       contentContainerStyle={[
         styles.scrollContent,
-        insetStyle,
-        { paddingHorizontal: horizontalPadding },
-        contentContainerStyle,
+        restCallerContentStyle,
+        {
+          paddingTop: safeTop,
+          paddingBottom: safeBottom,
+          paddingLeft: safeLeft,
+          paddingRight: safeRight,
+        },
       ]}
       showsVerticalScrollIndicator={false}
       refreshControl={refreshControl}
@@ -81,10 +141,9 @@ export function ScreenContainer({
       keyboardDismissMode="on-drag"
       automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
     >
-      <View style={styles.innerWidth}>{children}</View>
-      {edges.includes('bottom') && insets.bottom > 0 ? (
-        <View style={{ height: insets.bottom }} />
-      ) : null}
+      <View style={[styles.innerWidth, { maxWidth: maxContentWidth }]}>
+        {children}
+      </View>
     </ScrollView>
   );
 }
@@ -98,7 +157,6 @@ const styles = StyleSheet.create({
   },
   innerWidth: {
     width: '100%',
-    maxWidth: VybeLayout.maxContentWidth,
     alignSelf: 'center',
   },
   innerWidthFill: {

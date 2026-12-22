@@ -135,10 +135,10 @@ export function VoiceStylistPanel({
           ? 'SPEAKING REPLY...'
           : 'VOICE SESSION ACTIVE'
     : voiceSessionState === 'stopped'
-      ? 'VOICE CHAT STOPPED'
+      ? 'Voice chat stopped'
       : isProcessing
-        ? 'PROCESSING SPEECH...'
-        : 'HANDS-FREE VOICE STUDIO';
+        ? 'Processing speech...'
+        : 'Voice chat';
 
   return (
     <View style={styles.panel}>
@@ -293,8 +293,8 @@ const styles = StyleSheet.create({
   panel: {
     backgroundColor: VybeColors.obsidian,
     borderRadius: VybeRadii.lg,
-    borderWidth: 1,
-    borderColor: VybeAlpha.goldBorder35,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeAlpha.whiteLine14,
     padding: VybeSpacing.md,
     marginBottom: VybeSpacing.sm,
     gap: VybeSpacing.sm,

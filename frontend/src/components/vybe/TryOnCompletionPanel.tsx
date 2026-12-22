@@ -25,6 +25,7 @@ import type {
   TryOnEvaluatedItem,
 } from '@/types/vybe';
 import { getShoppingItemLookupKey } from '@/utils/shopping';
+import { resolveGarmentCatalogueDisplay } from '@/utils/cataloguePresentation';
 import { AppIcon } from './AppIcon';
 import { ShoppingMissingItemRow } from './ShoppingMissingItemRow';
 
@@ -85,10 +86,7 @@ export function TryOnCompletionPanel({
     isDestructive = false,
     disabled = false
   ) => {
-    const uri =
-      typeof item.garment.imageUrl === 'string'
-        ? item.garment.imageUrl.trim()
-        : '';
+    const uri = resolveGarmentCatalogueDisplay(item.garment, false).displayUri;
     const key = `${item.garment._id}-${uri}`;
     const broken = !uri || Boolean(failedImages[key]);
     const swatch = GARMENT_COLOR_SWATCHES[item.garment.color] || null;
@@ -253,10 +251,7 @@ export function TryOnCompletionPanel({
             contentContainerStyle={styles.altScrollRow}
           >
             {availableAlternatives.slice(0, 12).map((item) => {
-              const uri =
-                typeof item.garment.imageUrl === 'string'
-                  ? item.garment.imageUrl.trim()
-                  : '';
+              const uri = resolveGarmentCatalogueDisplay(item.garment, false).displayUri;
               const key = `avail-${item.garment._id}-${uri}`;
               const broken = !uri || Boolean(failedImages[key]);
               return (
@@ -412,8 +407,6 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.xs,
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     padding: VybeSpacing.md,
   },
   loadingText: {
@@ -427,8 +420,6 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.xs,
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     paddingHorizontal: VybeSpacing.sm + 2,
     paddingVertical: VybeSpacing.sm,
   },
@@ -439,8 +430,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   statusHeadline: {
-    ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 11,
+    letterSpacing: 0.2,
     color: VybeColors.atelierOlive,
     flex: 1,
   },
@@ -450,8 +442,6 @@ const styles = StyleSheet.create({
     gap: 4,
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.pill,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
@@ -472,16 +462,12 @@ const styles = StyleSheet.create({
   sectionBlock: {
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.lg,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     padding: VybeSpacing.md,
     gap: VybeSpacing.sm,
   },
   sectionBlockLast: {
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.lg,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     padding: VybeSpacing.md,
     gap: VybeSpacing.sm,
   },
@@ -513,8 +499,8 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.warningBg,
   },
   countBadgeText: {
-    fontFamily: VybeFonts.monoSemiBold,
-    fontSize: 10,
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 10.5,
     color: VybeColors.slateInk,
   },
   countBadgeWarnText: {

@@ -104,7 +104,7 @@ def _load_classifier() -> None:
 
 
 @app.get("/health")
-def health() -> dict[str, str | bool]:
+def health() -> dict[str, Any]:
     """Report service health without loading or waiting for the model."""
     loaded = model is not None and processor is not None and id_to_class is not None
     return {

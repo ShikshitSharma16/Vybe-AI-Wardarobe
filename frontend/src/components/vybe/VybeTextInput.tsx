@@ -170,7 +170,7 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.white,
   },
   wrapperFocusDark: {
-    borderColor: VybeColors.softGold,
+    borderColor: VybeColors.slateInk,
   },
   multilineWrap: {
     minHeight: 82,

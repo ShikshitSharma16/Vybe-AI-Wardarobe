@@ -33,10 +33,8 @@ import {
 } from '@/constants/vybe';
 import { vybeApi } from '@/services/vybeApi';
 import { Garment } from '@/types/vybe';
-import {
-  resolveFrontendCategoryFraming,
-  resolveGarmentCatalogueDisplay,
-} from '@/utils/cataloguePresentation';
+import { resolveGarmentCatalogueDisplay } from '@/utils/cataloguePresentation';
+import { useResponsiveLayout } from '@/utils/responsive';
 
 type WardrobeSortMode = 'Newest' | 'Least Worn' | 'Most Worn';
 const SORT_OPTIONS: readonly WardrobeSortMode[] = [
@@ -46,10 +44,8 @@ const SORT_OPTIONS: readonly WardrobeSortMode[] = [
 ];
 
 export default function WardrobeScreen() {
+  const { wardrobeColumns } = useResponsiveLayout();
   const [garments, setGarments] = useState<Garment[]>([]);
-  const [aspectRatioById, setAspectRatioById] = useState<Record<string, number>>(
-    {}
-  );
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedColor, setSelectedColor] = useState<string>('All');
   const [selectedSeason, setSelectedSeason] = useState<string>('All');
@@ -60,7 +56,7 @@ export default function WardrobeScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const listRef = useRef<FlatList<string> | null>(null);
+  const listRef = useRef<FlatList<Garment> | null>(null);
 
   const loadWardrobe = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -84,18 +80,6 @@ export default function WardrobeScreen() {
     useCallback(() => {
       void loadWardrobe();
     }, [loadWardrobe])
-  );
-
-  const handleMeasureAspectRatio = useCallback(
-    (garmentId: string, ratio: number) => {
-      setAspectRatioById((prev) => {
-        if (prev[garmentId] && Math.abs(prev[garmentId] - ratio) < 0.02) {
-          return prev;
-        }
-        return { ...prev, [garmentId]: ratio };
-      });
-    },
-    []
   );
 
   const categoryFilters = useMemo(() => {
@@ -206,36 +190,6 @@ export default function WardrobeScreen() {
     searchQuery,
   ]);
 
-  // Genuine shortest-column-first Pinterest masonry distribution using actual/category aspect ratios
-  const masonryColumns = useMemo(() => {
-    const left: Garment[] = [];
-    const right: Garment[] = [];
-    let leftHeight = 0;
-    let rightHeight = 0;
-
-    filteredGarments.forEach((item, index) => {
-      const ratio =
-        aspectRatioById[item._id] ??
-        resolveFrontendCategoryFraming(item.category, item.catalogueFraming)
-          .aspectRatio;
-      // Subtle natural cadence when initial ratios match before onLoad
-      const estimatedPinHeight = 1 / Math.max(0.6, ratio) + 0.24;
-      const placeLeft =
-        leftHeight < rightHeight ||
-        (Math.abs(leftHeight - rightHeight) < 0.02 && index % 2 === 0);
-
-      if (placeLeft) {
-        left.push(item);
-        leftHeight += estimatedPinHeight;
-      } else {
-        right.push(item);
-        rightHeight += estimatedPinHeight;
-      }
-    });
-
-    return { left, right };
-  }, [filteredGarments, aspectRatioById]);
-
   const hasActiveFilter =
     selectedCategory !== 'All' ||
     searchQuery.trim().length > 0 ||
@@ -317,7 +271,7 @@ export default function WardrobeScreen() {
       <View style={styles.searchFilterRow}>
         <VybeTextInput
           leftIcon="search"
-          placeholder="Search moodboard..."
+          placeholder="Search wardrobe..."
           value={searchQuery}
           onChangeText={setSearchQuery}
           onClear={() => setSearchQuery('')}
@@ -340,7 +294,7 @@ export default function WardrobeScreen() {
           }`}
         >
           <AppIcon
-            name="layers"
+            name="filter"
             size={15}
             color={activeFacetCount > 0 ? VybeColors.white : VybeColors.charcoal}
             active={activeFacetCount > 0}
@@ -441,9 +395,12 @@ export default function WardrobeScreen() {
         </View>
       ) : (
         <FlatList
+          key={`wardrobe-grid-${wardrobeColumns}`}
           ref={listRef}
-          data={filteredGarments.length > 0 ? ['masonry-board'] : []}
-          keyExtractor={(item) => item}
+          data={filteredGarments}
+          keyExtractor={(item) => item._id}
+          numColumns={wardrobeColumns}
+          columnWrapperStyle={styles.gridRow}
           ListHeaderComponent={renderHeader()}
           showsVerticalScrollIndicator={false}
           removeClippedSubviews
@@ -455,44 +412,23 @@ export default function WardrobeScreen() {
               tintColor={VybeColors.atelierOlive}
             />
           }
-          renderItem={() => (
-            <View style={styles.masonryBoard}>
-              <View style={styles.masonryCol}>
-                {masonryColumns.left.map((item) => (
-                  <View key={item._id} style={styles.masonryPinWrap}>
-                    <GarmentCard
-                      garment={item}
-                      imageFit="contain"
-                      measuredAspectRatio={aspectRatioById[item._id]}
-                      onMeasureAspectRatio={handleMeasureAspectRatio}
-                      onPress={() =>
-                        router.push({
-                          pathname: '/garment/[id]',
-                          params: { id: item._id },
-                        })
-                      }
-                    />
-                  </View>
-                ))}
-              </View>
-              <View style={styles.masonryCol}>
-                {masonryColumns.right.map((item) => (
-                  <View key={item._id} style={styles.masonryPinWrap}>
-                    <GarmentCard
-                      garment={item}
-                      imageFit="contain"
-                      measuredAspectRatio={aspectRatioById[item._id]}
-                      onMeasureAspectRatio={handleMeasureAspectRatio}
-                      onPress={() =>
-                        router.push({
-                          pathname: '/garment/[id]',
-                          params: { id: item._id },
-                        })
-                      }
-                    />
-                  </View>
-                ))}
-              </View>
+          renderItem={({ item }) => (
+            <View
+              style={[
+                styles.gridCell,
+                { width: `${100 / wardrobeColumns}%` },
+              ]}
+            >
+              <GarmentCard
+                garment={item}
+                imageFit="contain"
+                onPress={() =>
+                  router.push({
+                    pathname: '/garment/[id]',
+                    params: { id: item._id },
+                  })
+                }
+              />
             </View>
           )}
           ListEmptyComponent={
@@ -500,8 +436,8 @@ export default function WardrobeScreen() {
               garments.length === 0 ? (
                 <EmptyStateCard
                   icon="hanger"
-                  title="Your moodboard awaits"
-                  description="Upload your first garment to start curating your personal fashion board."
+                  title="Your closet is empty"
+                  description="Add your first garment to build your digital wardrobe."
                   actionLabel="Add Garment"
                   onAction={() => router.push('/(tabs)/add')}
                 />
@@ -509,7 +445,7 @@ export default function WardrobeScreen() {
                 <EmptyStateCard
                   icon="search"
                   title="No matching pieces"
-                  description="Reset filters to browse your full moodboard."
+                  description="Try clearing your filters to see all pieces."
                   actionLabel="Show All Pieces"
                   onAction={resetAllFilters}
                 />
@@ -521,7 +457,7 @@ export default function WardrobeScreen() {
 
       <BottomSheetModal
         visible={filterSheetOpen}
-        eyebrow="MOODBOARD FILTERS"
+        eyebrow="FILTERS"
         title="Filter & Sort Wardrobe"
         onClose={() => setFilterSheetOpen(false)}
         footer={
@@ -779,17 +715,12 @@ const styles = StyleSheet.create({
   listContent: {
     paddingBottom: VybeSpacing.xxl,
   },
-  masonryBoard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: VybeSpacing.sm + 2,
+  gridRow: {
+    marginHorizontal: -5,
+    marginBottom: VybeSpacing.sm + 2,
   },
-  masonryCol: {
-    flex: 1,
-    gap: VybeSpacing.md,
-  },
-  masonryPinWrap: {
-    width: '100%',
+  gridCell: {
+    paddingHorizontal: 5,
   },
   sheetLabel: {
     ...VybeTypeScale.eyebrow,

@@ -42,7 +42,7 @@ test('2. Garment forms wire fabric selector & AI suggestion, and OutfitRecommend
   assert.match(addSource, /suggestGarmentFabric/);
   assert.match(editSource, /GARMENT_FABRICS/);
   assert.match(editSource, /suggestGarmentFabric/);
-  assert.match(cardSource, /Fabric · Accessories · Fragrance/);
+  assert.match(cardSource, /Styling details/);
   assert.match(cardSource, /fragranceGuidance/);
   assert.match(missingRowSource, /pairsWithSummary/);
 });

@@ -21,9 +21,9 @@ test('Profile hub delegates cleanly to Edit Profile, My Style, My Activity, and 
     assert.match(profileSrc, new RegExp(`/${routeName}`));
   }
 
-  assert.match(profileSrc, /Your preferences, colours and personal identity\./);
-  assert.match(profileSrc, /Your wardrobe, outfits and shopping activity\./);
-  assert.match(profileSrc, /Manage your account and app preferences\./);
+  assert.match(profileSrc, /Style, colours &amp; fit/);
+  assert.match(profileSrc, /Stats, outfits &amp; shopping/);
+  assert.match(profileSrc, /Account &amp; preferences/);
   assert.match(profileSrc, /ConfirmationDialog/);
   assert.match(editSrc, /updateProfile/);
   assert.match(styleSrc, /FRAGRANCE_NOTES/);

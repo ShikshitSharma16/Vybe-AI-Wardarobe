@@ -25,6 +25,7 @@ import {
   VybeTypeScale,
 } from '@/constants/vybe';
 import { AppIcon } from './AppIcon';
+import { useResponsiveLayout } from '@/utils/responsive';
 
 type BottomSheetModalProps = {
   visible: boolean;
@@ -51,6 +52,7 @@ export function BottomSheetModal({
   contentStyle,
 }: BottomSheetModalProps) {
   const insets = useSafeAreaInsets();
+  const { horizontalGutter } = useResponsiveLayout();
   const translateY = useMemo(() => new Animated.Value(0), []);
 
   useEffect(() => {
@@ -114,6 +116,7 @@ export function BottomSheetModal({
           style={[
             styles.sheet,
             {
+              paddingHorizontal: horizontalGutter,
               maxHeight: `${Math.round(maxHeightRatio * 100)}%`,
               paddingBottom: Math.max(insets.bottom, VybeSpacing.md),
               transform: [{ translateY }],
@@ -221,6 +224,7 @@ const styles = StyleSheet.create({
   },
   footer: {
     paddingTop: VybeSpacing.sm,
+    paddingBottom: VybeSpacing.xs,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: VybeColors.hairline,
   },

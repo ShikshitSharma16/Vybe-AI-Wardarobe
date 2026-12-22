@@ -71,13 +71,13 @@ test('Wardrobe catalogue UI components preserve design-system invariants and Mod
   assert.match(cardSrc, /resolveGarmentCatalogueDisplay/);
   assert.match(cardSrc, /contentPosition/);
   assert.match(cardSrc, /onLoad=\{handleImageLoad\}/);
-  assert.match(cardSrc, /aspectRatio:\s*effectiveAspectRatio/);
+  assert.match(cardSrc, /aspectRatio:\s*3\s*\/\s*4/);
   assert.doesNotMatch(cardSrc, /#[0-9a-fA-F]{3,8}\b/);
   assert.match(wardrobeSrc, /My Wardrobe/);
   assert.match(wardrobeSrc, /Your pieces\. Your style\./);
   assert.match(wardrobeSrc, /categoryChipsRow/);
-  assert.match(wardrobeSrc, /masonryColumns/);
-  assert.match(wardrobeSrc, /masonryBoard/);
+  assert.match(wardrobeSrc, /wardrobeColumns/);
+  assert.match(wardrobeSrc, /gridRow/);
   assert.match(wardrobeSrc, /VybeColors\.canvasWarm/);
   assert.match(wardrobeSrc, /VybeColors\.atelierOlive/);
   assert.doesNotMatch(wardrobeSrc, /#[0-9a-fA-F]{3,8}\b/);
