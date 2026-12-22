@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 
 import { AppIcon } from '@/components/vybe/AppIcon';
+import { normalizeDisplayTypos } from '@/utils/assistantPresentation';
 import { ChipSelector } from '@/components/vybe/ChipSelector';
 import { EditorialHeader } from '@/components/vybe/EditorialHeader';
 import { EmptyStateCard } from '@/components/vybe/EmptyStateCard';
@@ -222,17 +223,23 @@ export default function WearHistoryScreen() {
           <View style={styles.metricsGrid}>
             <View style={styles.metricBlock}>
               <Text style={styles.metricValue}>{stats.totalItems}</Text>
-              <Text style={styles.metricLabel}>CLOTHES</Text>
+              <Text style={styles.metricLabel} numberOfLines={1}>
+                CLOTHES
+              </Text>
             </View>
             <View style={styles.metricDivider} />
             <View style={styles.metricBlock}>
               <Text style={styles.metricValue}>{stats.totalWears}</Text>
-              <Text style={styles.metricLabel}>ITEM WEARS</Text>
+              <Text style={styles.metricLabel} numberOfLines={1}>
+                WEARS
+              </Text>
             </View>
             <View style={styles.metricDivider} />
             <View style={styles.metricBlock}>
               <Text style={styles.metricValue}>{stats.wearEventsCount}</Text>
-              <Text style={styles.metricLabel}>OUTFITS LOGGED</Text>
+              <Text style={styles.metricLabel} numberOfLines={1}>
+                LOOKS
+              </Text>
             </View>
           </View>
 
@@ -363,7 +370,9 @@ export default function WearHistoryScreen() {
                     </Text>
                   </View>
 
-                  <Text style={styles.outfitTitle}>{entry.outfitTitle}</Text>
+                  <Text style={styles.outfitTitle}>
+                    {normalizeDisplayTypos(entry.outfitTitle)}
+                  </Text>
 
                   {feedbackText ? (
                     <View style={styles.feedbackRow}>

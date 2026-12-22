@@ -22,6 +22,7 @@ import {
   VybeColors,
   VybeElevation,
   VybeFonts,
+  VybeLayout,
   VybeMotion,
   VybeRadii,
   VybeSpacing,
@@ -669,7 +670,8 @@ export default function HomeScreen() {
             accessibilityRole="button"
             accessibilityLabel="Add new garment"
           >
-            <Text style={styles.addPiecePillText}>+ Add</Text>
+            <AppIcon name="plus" size={14} color={VybeColors.accent} />
+            <Text style={styles.addPiecePillText}>Add</Text>
           </Pressable>
         </View>
 
@@ -775,7 +777,7 @@ export default function HomeScreen() {
               />
             </View>
             <Text style={styles.contextValue} numberOfLines={1}>
-              {remainingBudgetStr || 'Shopping'}
+              {remainingBudgetStr ? `${remainingBudgetStr} left` : 'Shopping'}
             </Text>
             <Text style={styles.contextCaption} numberOfLines={1}>
               {currentSpendStr
@@ -992,19 +994,24 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.pill,
   },
   nextLookBtn: {
-    height: 40,
-    paddingHorizontal: 14,
+    minHeight: VybeLayout.touchTargetMin,
+    paddingHorizontal: VybeSpacing.md,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.canvasWarm,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
+    gap: 4,
   },
   nextLookText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 13,
+    lineHeight: 17,
     color: VybeColors.ink,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
 
   // Shared Sections
@@ -1032,15 +1039,22 @@ const styles = StyleSheet.create({
     color: VybeColors.mutedStone,
   },
   addPiecePill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    minHeight: 34,
+    paddingHorizontal: VybeSpacing.sm,
     borderRadius: VybeRadii.sm,
     backgroundColor: VybeColors.accentTint,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
   addPiecePillText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
+    lineHeight: 16,
     color: VybeColors.accent,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
 
   // C. Style Discovery Portrait Tiles

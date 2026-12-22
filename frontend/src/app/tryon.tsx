@@ -45,6 +45,7 @@ import type {
   TryOnUnownedItem,
   VerifiedDealItem,
 } from '@/types/vybe';
+import { normalizeDisplayTypos } from '@/utils/assistantPresentation';
 import { mapSavedOutfitToRecommendation } from '@/utils/shopping';
 import {
   BUILTIN_STUDIO_MODELS,
@@ -357,7 +358,7 @@ export default function VirtualTryOnScreen() {
       setStatusFeedback({
         variant: 'warning',
         title: 'Permission Required',
-        message: 'Allow photo access to upload a full-body portrait.',
+        message: 'Allow photos to upload your picture.',
       });
       return;
     }
@@ -465,7 +466,7 @@ export default function VirtualTryOnScreen() {
     setStatusFeedback({
       variant: 'success',
       title: 'Wishlist Updated',
-      message: 'Saved for shopping consideration only — not added to wardrobe or purchases.',
+      message: 'Saved to your try-on list only.',
     });
   };
 
@@ -492,7 +493,7 @@ export default function VirtualTryOnScreen() {
       setStatusFeedback({
         variant: 'warning',
         title: 'Permission Required',
-        message: 'Allow photo access to experiment with a temporary item image.',
+        message: 'Allow photos to try a new item.',
       });
       return;
     }
@@ -554,7 +555,7 @@ export default function VirtualTryOnScreen() {
       setStatusFeedback({
         variant: 'warning',
         title: 'Select an Outfit',
-        message: 'Choose an owned or temporary item before generating a Virtual Try-On preview.',
+        message: 'Pick at least one item to try on.',
       });
       return;
     }
@@ -564,7 +565,7 @@ export default function VirtualTryOnScreen() {
         setStatusFeedback({
           variant: 'warning',
           title: 'Personal Photo Missing',
-          message: 'Upload a full-body photograph or select a Studio Model.',
+          message: 'Add your photo or pick a model.',
         });
         return;
       }
@@ -573,7 +574,7 @@ export default function VirtualTryOnScreen() {
           variant: 'warning',
           title: 'Consent Required',
           message:
-            'Confirm both the temporary photo processing consent and AI fit disclaimer below.',
+            'Confirm both privacy boxes below.',
         });
         return;
       }
@@ -584,7 +585,7 @@ export default function VirtualTryOnScreen() {
         variant: 'warning',
         title: 'Unsupported Categories',
         message:
-          'Selected pieces are footwear/accessories only. Add a top, bottom, or outerwear layer for Try-On synthesis.',
+          'Add a top, bottom, or layer to try on.',
       });
       return;
     }
@@ -781,7 +782,7 @@ export default function VirtualTryOnScreen() {
           <View style={styles.flexOne}>
             <Text style={styles.outfitEyebrow}>{occasion.toUpperCase()}</Text>
             <Text style={styles.outfitTitle} numberOfLines={1}>
-              {outfitTitle}
+              {normalizeDisplayTypos(outfitTitle)}
             </Text>
           </View>
           <VybeButton
@@ -828,7 +829,7 @@ export default function VirtualTryOnScreen() {
                   ]}
                   numberOfLines={1}
                 >
-                  {m.label}
+                  {m.label.replace(/^Studio\s+/i, '')}
                 </Text>
               </Pressable>
             );
@@ -963,8 +964,10 @@ export default function VirtualTryOnScreen() {
           <View style={styles.unsupportedNotice}>
             <AppIcon name="info" size={14} color={VybeColors.warning} />
             <Text style={styles.unsupportedNoticeText}>
-              Not synthesized on model:{' '}
-              {unsupportedItems.map((u) => `${u.name} (${u.category})`).join(', ')}
+              {unsupportedItems
+                .map((u) => normalizeDisplayTypos(u.name))
+                .join(', ')}{' '}
+              (not on model)
             </Text>
           </View>
         ) : null}
@@ -972,8 +975,8 @@ export default function VirtualTryOnScreen() {
         {config && !config.configured ? (
           <ToastBanner
             variant="warning"
-            title="Provider Key Required for Live Synthesis"
-            message="Server FASHN_API_KEY is unset. Completeness, wardrobe customization & SerpApi shopping remain active."
+            title="Live try-on unavailable"
+            message="You can still style and shop this look."
           />
         ) : null}
 
@@ -1040,15 +1043,18 @@ export default function VirtualTryOnScreen() {
 
         <View style={styles.experimentSection}>
           <View style={styles.experimentHeaderRow}>
-            <Text style={styles.experimentEyebrow}>
-              EXPERIMENT ITEMS ({selectedGarmentIds.length} OWNED · {unownedItems.length} NEW)
+            <Text style={styles.experimentEyebrow} numberOfLines={1}>
+              ITEMS ({selectedGarmentIds.length + unownedItems.length})
             </Text>
             <Pressable
               onPress={() => setUnownedSheetOpen(true)}
+              hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="Add unowned item to Try-On"
             >
-              <Text style={styles.experimentAddLink}>+ Add Unowned Item</Text>
+              <Text style={styles.experimentAddLink} numberOfLines={1}>
+                + Add Item
+              </Text>
             </Pressable>
           </View>
 
@@ -1064,7 +1070,7 @@ export default function VirtualTryOnScreen() {
                 />
                 <View style={styles.unownedInfo}>
                   <Text style={styles.unownedName} numberOfLines={1}>
-                    {item.name}
+                    {normalizeDisplayTypos(item.name)}
                   </Text>
                   <Text style={styles.unownedBadgeLine}>
                     NOT IN WARDROBE · {item.category}
@@ -1146,7 +1152,7 @@ export default function VirtualTryOnScreen() {
         <EmptyStateCard
           icon="hanger"
           title="No outfit selected"
-          description="Select a generated look or saved outfit to start."
+          description="Pick a look to start."
           actionLabel="Choose Outfit"
           onAction={() => void handleOpenOutfitPicker()}
         />
@@ -1293,7 +1299,7 @@ export default function VirtualTryOnScreen() {
               />
             )}
             <VybeButton
-              label="Add as NOT IN WARDROBE"
+              label="Add to try-on list"
               variant="primary"
               onPress={handleAddDraftUnownedItem}
             />
@@ -1665,10 +1671,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: VybeSpacing.sm,
   },
   experimentEyebrow: {
     ...VybeTypeScale.eyebrow,
     fontSize: 12,
+    flexShrink: 1,
     color: VybeColors.slateInk,
   },
   experimentAddLink: {

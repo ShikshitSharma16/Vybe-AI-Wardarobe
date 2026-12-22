@@ -38,6 +38,7 @@ const ICON_PAIRS: Record<string, { default: IoniconName; active: IoniconName }> 
   person: { default: 'person-outline', active: 'person' },
 
   // Common UI actions
+  menu: { default: 'menu-outline', active: 'menu' },
   send: { default: 'arrow-up', active: 'arrow-up' },
   chat: { default: 'chatbubble-ellipses-outline', active: 'chatbubble-ellipses' },
   scan: { default: 'scan-outline', active: 'scan' },

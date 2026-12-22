@@ -121,7 +121,7 @@ export default function AccountSettingsScreen() {
         setStatus({
           variant: 'info',
           title: 'Location unavailable',
-          message: 'Location permission unavailable. Enter your city manually.',
+          message: 'Location off. Enter your city below.',
         });
         return;
       }
@@ -135,7 +135,7 @@ export default function AccountSettingsScreen() {
         setStatus({
           variant: 'error',
           title: 'City lookup failed',
-          message: 'Could not resolve city name. Enter your city manually.',
+          message: 'City not found. Enter it below.',
         });
         return;
       }
@@ -237,8 +237,8 @@ export default function AccountSettingsScreen() {
         <Text style={styles.rowTitle}>Gmail Order Sync</Text>
         <Text style={styles.helper}>
           {gmailConfigured
-            ? 'Gmail OAuth configured on backend. Manage sync in Shopping Intelligence.'
-            : 'Administrator setup required: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on backend. Manual entry remains available.'}
+            ? 'Gmail linked. Manage in Shopping.'
+            : 'Gmail sync off (needs GOOGLE_CLIENT_ID). Add manually.'}
         </Text>
         <VybeButton
           label="Manage in Shopping"
@@ -256,7 +256,7 @@ export default function AccountSettingsScreen() {
           Signed in as {user?.email || 'Authenticated VYBE account'}
         </Text>
         <Text style={styles.helper}>
-          Wardrobe, outfits, and shopping data are isolated to your authenticated session.
+          Your wardrobe is private to your account.
         </Text>
         <VybeButton
           label="Sign Out"
@@ -291,7 +291,7 @@ export default function AccountSettingsScreen() {
         visible={signOutConfirmOpen}
         eyebrow="SESSION"
         title="Sign out of VYBE?"
-        message="You will need to sign back in to access your wardrobe and saved looks."
+        message="Sign back in anytime to see your wardrobe."
         confirmLabel="Sign Out"
         cancelLabel="Cancel"
         destructive

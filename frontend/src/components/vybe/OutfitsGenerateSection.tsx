@@ -148,22 +148,16 @@ export function OutfitsGenerateSection({
           <Pressable
             onPress={onGenerate}
             disabled={loading}
+            hitSlop={6}
             style={({ pressed }) => [
               styles.generateIconBtn,
               loading && styles.disabled,
               pressed && styles.pressed,
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Generate outfits"
+            accessibilityLabel="Refresh outfits"
           >
-            <AppIcon
-              name="refresh"
-              size={14}
-              color={VybeColors.white}
-            />
-            <Text style={styles.generateIconText}>
-              {loading ? 'Loading...' : 'Refresh'}
-            </Text>
+            <AppIcon name="refresh" size={16} color={VybeColors.white} />
           </Pressable>
         </View>
 
@@ -304,13 +298,12 @@ const styles = StyleSheet.create({
     color: VybeColors.white,
   },
   generateIconBtn: {
-    height: 32,
-    paddingHorizontal: 11,
-    borderRadius: VybeRadii.xs,
-    backgroundColor: VybeColors.charcoal,
-    flexDirection: 'row',
+    width: 36,
+    height: 36,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.inkStrong,
     alignItems: 'center',
-    gap: 5,
+    justifyContent: 'center',
   },
   generateIconText: {
     fontFamily: VybeFonts.sansSemiBold,

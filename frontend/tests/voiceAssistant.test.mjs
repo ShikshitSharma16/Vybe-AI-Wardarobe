@@ -507,10 +507,10 @@ test('11. Speech completion callback, ~300ms echo guard, and cancellation/interr
 
 test('12. Stylist screen uses single Start/Stop Voice Chat control without Tap to Speak, Send Now or End Voice Chat, auto-submits on silence, resumes after speech, and guards cleanup', () => {
   const combinedVoiceUiSource = `${composerComponentSource}\n${outfitsScreenSource}`;
-  assert.match(composerComponentSource, /Start Voice Chat/);
-  assert.match(composerComponentSource, /Stop Voice Chat/);
+  assert.match(composerComponentSource, /Start voice mode/);
+  assert.match(composerComponentSource, /Stop voice mode/);
   assert.match(outfitsScreenSource, /toggleVoiceChatSession/);
-  assert.match(composerComponentSource, /Interrupt \/ Speak Now/);
+  assert.match(composerComponentSource, /Tap to interrupt/);
   assert.equal(/Tap to Speak/.test(combinedVoiceUiSource), false);
   assert.equal(/handleVoicePress/.test(combinedVoiceUiSource), false);
   assert.equal(/Send Now/.test(combinedVoiceUiSource), false);

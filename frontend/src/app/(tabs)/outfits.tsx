@@ -13,24 +13,29 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
   KeyboardAvoidingView,
-  Linking,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 
+import { AppIcon } from '@/components/vybe/AppIcon';
+import { BottomSheetModal } from '@/components/vybe/BottomSheetModal';
+import { ChatHistoryDrawer } from '@/components/vybe/ChatHistoryDrawer';
 import { ConfirmationDialog } from '@/components/vybe/ConfirmationDialog';
 import { EditorialHeader } from '@/components/vybe/EditorialHeader';
 import { OutfitWearFeedbackPayload } from '@/components/vybe/OutfitRecommendationCard';
-import { OutfitsAssistantComposer } from '@/components/vybe/OutfitsAssistantComposer';
+import {
+  OutfitsAssistantComposer,
+  STYLIST_STARTER_PROMPTS,
+} from '@/components/vybe/OutfitsAssistantComposer';
 import { OutfitsAssistantThread } from '@/components/vybe/OutfitsAssistantThread';
 import { OutfitsGenerateSection } from '@/components/vybe/OutfitsGenerateSection';
 import { OutfitsModeTabs, StudioMode } from '@/components/vybe/OutfitsModeTabs';
 import { OutfitsSavedSection } from '@/components/vybe/OutfitsSavedSection';
 import { ScreenContainer } from '@/components/vybe/ScreenContainer';
-import { SectionCard } from '@/components/vybe/SectionCard';
 import { StatusBanner } from '@/components/vybe/StatusBanner';
 import { StyleCheckModal } from '@/components/vybe/StyleCheckModal';
 import { ToastBanner, ToastBannerVariant } from '@/components/vybe/ToastBanner';
@@ -46,7 +51,6 @@ import {
 import { vybeApi } from '@/services/vybeApi';
 import {
   AssistantResponse,
-  MultiAgentOrchestrateResponse,
   OutfitRecommendation,
   SavedOutfit,
   StyleCheckEvaluation,
@@ -181,10 +185,63 @@ export default function OutfitsScreen() {
   >(null);
   const [activeConversation, setActiveConversation] =
     useState<StylingConversationState | null>(null);
-  const [multiAgentResult, setMultiAgentResult] =
-    useState<MultiAgentOrchestrateResponse | null>(null);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+  const [historyConversations, setHistoryConversations] = useState<
+    StylingConversationState[]
+  >([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [weatherSheetOpen, setWeatherSheetOpen] = useState(false);
   const activeConversationIdRef = useRef<string | null>(null);
   const assistantSubmittingRef = useRef(false);
+
+  const openHistoryDrawer = useCallback(async () => {
+    setHistoryDrawerOpen(true);
+    setHistoryLoading(true);
+    try {
+      const res = await vybeApi.getConversations();
+      setHistoryConversations(res.conversations || []);
+    } catch {
+      // Keep previously loaded list on transient error
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  const handleSelectHistoryConversation = useCallback(
+    async (conversationId: string) => {
+      try {
+        const res = await vybeApi.getConversation(conversationId);
+        if (res.conversation) {
+          setActiveConversation(res.conversation);
+          activeConversationIdRef.current = res.conversation._id;
+          setAssistantError(null);
+          setSelectedAlternativeIndex(null);
+        }
+      } catch {
+        setAssistantError('Could not load that chat.');
+      }
+    },
+    []
+  );
+
+  const handleDeleteHistoryConversation = useCallback(
+    async (conversationId: string) => {
+      try {
+        await vybeApi.deleteConversation(conversationId);
+        setHistoryConversations((prev) =>
+          prev.filter((c) => c._id !== conversationId)
+        );
+        if (activeConversationIdRef.current === conversationId) {
+          setActiveConversation(null);
+          activeConversationIdRef.current = null;
+          setAssistantResult(null);
+        }
+      } catch {
+        // Ignore transient failure
+      }
+    },
+    []
+  );
 
   // Continuous hands-free voice capture & spoken reply state (reuses existing Stylist flow)
   const audioRecorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
@@ -707,7 +764,6 @@ export default function OutfitsScreen() {
   };
 
   const handleStartNewConversation = async () => {
-    const prevId = activeConversationIdRef.current || activeConversation?._id;
     voiceChatActiveRef.current = false;
     setVoiceChatActive(false);
     vadTrackerRef.current = null;
@@ -717,19 +773,11 @@ export default function OutfitsScreen() {
     setVoiceSessionState('idle');
     activeConversationIdRef.current = null;
     setActiveConversation(null);
-    setMultiAgentResult(null);
     setAssistantResult(null);
     setSelectedAlternativeIndex(null);
     setAssistantError(null);
     setVoiceError(null);
     setAssistantPrompt('');
-    if (prevId) {
-      try {
-        await vybeApi.deleteConversation(prevId);
-      } catch {
-        // Local reset still lets the user start a clean conversation
-      }
-    }
   };
 
   const askAssistantRef = useRef<
@@ -1655,7 +1703,6 @@ export default function OutfitsScreen() {
         };
       });
 
-      setMultiAgentResult(orchestrated);
       setAssistantResult({
         success: orchestrated.success,
         mode: orchestrated.executionMode,
@@ -1853,31 +1900,50 @@ export default function OutfitsScreen() {
     }
   };
 
-  const conversationBadges = getSafeConversationBadges(activeConversation);
+  const _conversationBadges = getSafeConversationBadges(activeConversation);
+  void _conversationBadges;
 
   const studioHeaderBlock = (
     <>
-      <EditorialHeader
-        eyebrow="FASHION LOOKBOOK"
-        title="Outfit Studio"
-        rightSlot={
-          mode === 'generate' && recommendations.length > 0 ? (
-            <View style={styles.headerCountBadge}>
-              <Text style={styles.headerCountText}>
-                {recommendations.length}{' '}
-                {recommendations.length === 1 ? 'LOOK' : 'LOOKS'}
-              </Text>
-            </View>
-          ) : mode === 'saved' && savedOutfits.length > 0 ? (
-            <View style={styles.headerCountBadge}>
-              <Text style={styles.headerCountText}>
-                {savedOutfits.length}{' '}
-                {savedOutfits.length === 1 ? 'SAVED' : 'SAVED'}
-              </Text>
-            </View>
-          ) : null
-        }
-      />
+      <View style={styles.studioHeaderWrap}>
+        <Pressable
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(tabs)')
+          }
+          hitSlop={8}
+          style={({ pressed }) => [
+            styles.studioBackBtn,
+            pressed && styles.pressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <AppIcon name="chevron.left" size={18} color={VybeColors.ink} />
+        </Pressable>
+        <View style={styles.flexOne}>
+          <EditorialHeader
+            eyebrow="FASHION LOOKBOOK"
+            title="Outfit Studio"
+            style={styles.studioEditorialHeader}
+            rightSlot={
+              mode === 'generate' && recommendations.length > 0 ? (
+                <View style={styles.headerCountBadge}>
+                  <Text style={styles.headerCountText} numberOfLines={1}>
+                    {recommendations.length}{' '}
+                    {recommendations.length === 1 ? 'LOOK' : 'LOOKS'}
+                  </Text>
+                </View>
+              ) : mode === 'saved' && savedOutfits.length > 0 ? (
+                <View style={styles.headerCountBadge}>
+                  <Text style={styles.headerCountText} numberOfLines={1}>
+                    {savedOutfits.length} SAVED
+                  </Text>
+                </View>
+              ) : null
+            }
+          />
+        </View>
+      </View>
 
       <OutfitsModeTabs
         mode={mode}
@@ -1924,6 +1990,215 @@ export default function OutfitsScreen() {
             onDeleteSaved={deleteSaved}
           />
         </ScreenContainer>
+      ) : mode === 'assistant' ? (
+        <ScreenContainer
+          scrollable={false}
+          edges={['top']}
+          backgroundColor={VybeColors.canvas}
+        >
+          {/* Minimal ChatGPT-style Top Header */}
+          <View style={styles.chatTopBar}>
+            <View style={styles.chatTopBarLeft}>
+              <Pressable
+                onPress={() => setMode('generate')}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.chatHeaderIconBtn,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Back to Outfits"
+              >
+                <AppIcon
+                  name="chevron.left"
+                  size={19}
+                  color={VybeColors.inkStrong}
+                />
+              </Pressable>
+
+              <Pressable
+                onPress={() => void openHistoryDrawer()}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.chatHeaderIconBtn,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Open chat history"
+              >
+                <AppIcon name="menu" size={20} color={VybeColors.inkStrong} />
+              </Pressable>
+            </View>
+
+            <Text style={styles.chatHeaderTitle} numberOfLines={1}>
+              AI Stylist
+            </Text>
+
+            <Pressable
+              onPress={() => void handleStartNewConversation()}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.chatHeaderIconBtn,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Start new chat"
+            >
+              <AppIcon name="plus" size={20} color={VybeColors.inkStrong} />
+            </Pressable>
+          </View>
+
+          {/* Compact single-line collapsible weather pill */}
+          <View style={styles.weatherPillRow}>
+            <Pressable
+              onPress={() => setWeatherSheetOpen(true)}
+              hitSlop={6}
+              style={({ pressed }) => [
+                styles.compactWeatherPill,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Change weather location"
+            >
+              <AppIcon
+                name="location"
+                size={13}
+                color={VybeColors.accent}
+              />
+              <Text style={styles.compactWeatherPillText} numberOfLines={1}>
+                {weatherContext
+                  ? `${(weatherContext.location.city || weatherContext.location.label.split(',')[0]).trim()} · ${Math.round(weatherContext.temperatureC)}°C`
+                  : weatherLocationInput.trim()
+                    ? weatherLocationInput.split(',')[0].trim()
+                    : 'Set city'}
+              </Text>
+              <AppIcon
+                name="chevron_down"
+                size={13}
+                color={VybeColors.mutedStone}
+              />
+            </Pressable>
+
+            <Pressable
+              onPress={() => setMode('generate')}
+              hitSlop={6}
+              style={styles.modeSwitchChip}
+              accessibilityRole="button"
+              accessibilityLabel="Switch to outfit generator"
+            >
+              <Text style={styles.modeSwitchChipText} numberOfLines={1}>
+                Looks
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* Main scrollable chat area */}
+          <ScrollView
+            style={styles.flexOne}
+            contentContainerStyle={
+              !activeConversation || activeConversation.messages.length === 0
+                ? styles.chatEmptyScrollContent
+                : styles.chatActiveScrollContent
+            }
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <StatusBanner
+              loading={assistantLoading}
+              loadingText="Styling look from your wardrobe..."
+              error={assistantError}
+              onRetry={() => setAssistantError(null)}
+            />
+
+            {!activeConversation || activeConversation.messages.length === 0 ? (
+              <View style={styles.chatWelcomeBlock}>
+                <Text style={styles.chatWelcomeTitle} numberOfLines={1}>
+                  What are we wearing?
+                </Text>
+                <View style={styles.starterChipsGrid}>
+                  {STYLIST_STARTER_PROMPTS.map((starter) => {
+                    const dynamicStarter = starter.includes('13°C')
+                      ? weatherContext
+                        ? `Smart casual for ${Math.round(weatherContext.temperatureC)}°C`
+                        : 'Smart casual look'
+                      : starter;
+                    return (
+                      <Pressable
+                        key={starter}
+                        onPress={() => void handleAskAssistant(dynamicStarter)}
+                        style={({ pressed }) => [
+                          styles.starterChip,
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={dynamicStarter}
+                      >
+                        <Text style={styles.starterChipText} numberOfLines={1}>
+                          {dynamicStarter}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : (
+              <OutfitsAssistantThread
+                activeConversation={activeConversation}
+                assistantResult={assistantResult}
+                assistantLoading={assistantLoading}
+                assistantError={assistantError}
+                selectedAlternativeIndex={selectedAlternativeIndex}
+                busyKey={busyKey}
+                onSelectClarification={(option) =>
+                  void handleAskAssistant('', option)
+                }
+                onSelectAlternative={setSelectedAlternativeIndex}
+                onSaveOutfit={(outfit, key) =>
+                  void handleSaveOutfit(outfit, key)
+                }
+                onWearOutfit={(outfit, key, wearFeedback) =>
+                  void handleMarkWorn(outfit, key, undefined, wearFeedback)
+                }
+                onFeedbackOutfit={(outfit, action, key) =>
+                  void handleFeedback(outfit, action, key)
+                }
+                onRateOutfit={(outfit, payload, key) =>
+                  handleRateFeedback(outfit, payload, key)
+                }
+                onStyleCheck={openStyleCheck}
+                onTryOn={openTryOnStudio}
+              />
+            )}
+          </ScrollView>
+
+          {/* Pinned bottom ChatGPT-style pill input bar */}
+          <View style={styles.chatComposerDock}>
+            <OutfitsAssistantComposer
+              hasActiveConversation={Boolean(
+                activeConversation && activeConversation.messages.length > 0
+              )}
+              assistantPrompt={assistantPrompt}
+              assistantLoading={assistantLoading}
+              voiceChatActive={voiceChatActive}
+              voiceState={voiceState}
+              voiceSessionState={voiceSessionState}
+              isSpeakingReply={isSpeakingReply}
+              recordingDurationMillis={recorderState.durationMillis}
+              voiceError={voiceError}
+              onChangePrompt={setAssistantPrompt}
+              onSubmitPrompt={(preset) => void handleAskAssistant(preset)}
+              onToggleVoiceChat={() => void toggleVoiceChatSession()}
+              onInterruptVoice={() => void interruptVoiceResponse()}
+              onStopOneOffSpeech={() => void stopAssistantSpeech()}
+              onDismissVoiceError={() => {
+                setVoiceError(null);
+                if (voiceState === 'error') {
+                  setVoiceState('idle');
+                }
+              }}
+            />
+          </View>
+        </ScreenContainer>
       ) : (
         <ScreenContainer edges={['top']} contentContainerStyle={styles.scrollContent}>
           {studioHeaderBlock}
@@ -1961,284 +2236,48 @@ export default function OutfitsScreen() {
               onTryOn={openTryOnStudio}
             />
           ) : null}
-
-          {mode === 'assistant' ? (
-            <>
-              <SectionCard
-                variant="elevated"
-                padding={VybeSpacing.md}
-                style={styles.conciergeBanner}
-              >
-                <View style={styles.conciergeTopRow}>
-                  <View style={styles.flexOne}>
-                    <Text style={styles.conciergeEyebrow}>
-                      FASHION CONCIERGE
-                    </Text>
-                    <Text style={styles.conciergeTitle}>
-                      Event &amp; AI Stylist
-                    </Text>
-                  </View>
-                  {activeConversation ? (
-                    <Pressable
-                      style={({ pressed }) => [
-                        styles.newChatBtn,
-                        pressed && styles.pressed,
-                      ]}
-                      onPress={() => void handleStartNewConversation()}
-                      accessibilityRole="button"
-                      accessibilityLabel="Start new stylist conversation"
-                    >
-                      <Text style={styles.newChatBtnText}>New Chat</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-
-                {conversationBadges.hasAnyBadge ? (
-                  <View style={styles.contextBadgesRow}>
-                    {conversationBadges.occasionBadge ? (
-                      <View style={styles.contextBadge}>
-                        <Text style={styles.contextBadgeText}>
-                          {conversationBadges.occasionBadge}
-                        </Text>
-                      </View>
-                    ) : null}
-                    {conversationBadges.seasonBadge ? (
-                      <View style={styles.contextBadge}>
-                        <Text style={styles.contextBadgeText}>
-                          {conversationBadges.seasonBadge}
-                        </Text>
-                      </View>
-                    ) : null}
-                    {conversationBadges.avoidBadges.map((colorToken) => (
-                      <View
-                        key={`avoid-${colorToken}`}
-                        style={styles.contextBadgeWarn}
-                      >
-                        <Text style={styles.contextBadgeWarnText}>
-                          AVOID · {colorToken}
-                        </Text>
-                      </View>
-                    ))}
-                    {conversationBadges.requiredBadges.map((catToken) => (
-                      <View key={`req-${catToken}`} style={styles.contextBadge}>
-                        <Text style={styles.contextBadgeText}>
-                          INCLUDE · {catToken}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
-              </SectionCard>
-
-              <WeatherContextStrip
-                weatherContext={weatherContext}
-                weatherLoading={weatherLoading}
-                weatherStatusNote={weatherStatusNote}
-                weatherLocationInput={weatherLocationInput}
-                attributionText={
-                  weatherContext?.attribution ||
-                  'Weather data by Open-Meteo.com (CC BY 4.0)'
-                }
-                onLocationInputChange={setWeatherLocationInput}
-                onDetectGps={() =>
-                  void refreshLiveWeather({ locationMode: 'redetect' })
-                }
-                onRefreshWeather={() =>
-                  void refreshLiveWeather({ locationMode: 'refresh' })
-                }
-                onApplyManualCity={() =>
-                  void refreshLiveWeather({ manualCity: weatherLocationInput })
-                }
-              />
-
-              <OutfitsAssistantComposer
-                hasActiveConversation={Boolean(activeConversation)}
-                assistantPrompt={assistantPrompt}
-                assistantLoading={assistantLoading}
-                voiceChatActive={voiceChatActive}
-                voiceState={voiceState}
-                voiceSessionState={voiceSessionState}
-                isSpeakingReply={isSpeakingReply}
-                recordingDurationMillis={recorderState.durationMillis}
-                voiceError={voiceError}
-                onChangePrompt={setAssistantPrompt}
-                onSubmitPrompt={(preset) => void handleAskAssistant(preset)}
-                onToggleVoiceChat={() => void toggleVoiceChatSession()}
-                onInterruptVoice={() => void interruptVoiceResponse()}
-                onStopOneOffSpeech={() => void stopAssistantSpeech()}
-                onDismissVoiceError={() => {
-                  setVoiceError(null);
-                  if (voiceState === 'error') {
-                    setVoiceState('idle');
-                  }
-                }}
-              />
-
-              <StatusBanner
-                loading={assistantLoading}
-                loadingText="Styling look from your wardrobe..."
-                error={assistantError}
-                onRetry={() => setAssistantError(null)}
-              />
-
-              {multiAgentResult ? (
-                <SectionCard
-                  variant="linen"
-                  padding={VybeSpacing.sm}
-                  style={styles.agentSummaryCard}
-                >
-                  <View style={styles.agentBadgesRow}>
-                    {multiAgentResult.agentsInvoked.map((agentName) => (
-                      <View key={agentName} style={styles.contextBadge}>
-                        <Text style={styles.contextBadgeText}>
-                          {agentName.toUpperCase()} AGENT
-                        </Text>
-                      </View>
-                    ))}
-                    <View style={styles.agentModeBadge}>
-                      <Text style={styles.agentModeBadgeText}>
-                        {multiAgentResult.executionMode.toUpperCase()}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {multiAgentResult.degradedAgents.length > 0 ? (
-                    <View style={styles.agentDegradedBox}>
-                      <Text style={styles.agentDegradedText}>
-                        Partial response:{' '}
-                        {multiAgentResult.degradedAgents
-                          .map((d) => `${d.agent} (${d.reason})`)
-                          .join(', ')}
-                      </Text>
-                    </View>
-                  ) : null}
-
-                  {multiAgentResult.wardrobeInsights ? (
-                    <View style={styles.agentSectionBlock}>
-                      <Text style={styles.agentSectionLabel}>
-                        WARDROBE INSIGHTS
-                      </Text>
-                      <Text style={styles.agentSectionText}>
-                        {multiAgentResult.wardrobeInsights.totalItems} pieces ·{' '}
-                        {multiAgentResult.wardrobeInsights.unwornCount} unworn ·{' '}
-                        {multiAgentResult.wardrobeInsights.savedOutfitsCount}{' '}
-                        saved looks
-                      </Text>
-                      {multiAgentResult.wardrobeInsights.missingEssentials &&
-                      multiAgentResult.wardrobeInsights.missingEssentials
-                        .length > 0 ? (
-                        <Text style={styles.agentSectionSubtext}>
-                          Gaps:{' '}
-                          {multiAgentResult.wardrobeInsights.missingEssentials
-                            .slice(0, 3)
-                            .map((g) =>
-                              typeof g === 'string'
-                                ? g
-                                : g?.item || g?.label || ''
-                            )
-                            .filter(Boolean)
-                            .join(', ')}
-                        </Text>
-                      ) : null}
-                    </View>
-                  ) : null}
-
-                  {multiAgentResult.budgetContext ? (
-                    <View style={styles.agentSectionBlock}>
-                      <Text style={styles.agentSectionLabel}>
-                        BUDGET CONTEXT
-                      </Text>
-                      <Text style={styles.agentSectionText}>
-                        {multiAgentResult.budgetContext
-                          .remainingMonthlyBudgetInr !== null
-                          ? `Remaining monthly budget: ₹${Math.round(
-                              multiAgentResult.budgetContext
-                                .remainingMonthlyBudgetInr
-                            )}`
-                          : 'No monthly budget cap configured yet'}
-                        {multiAgentResult.shoppingRecommendations
-                          ?.suppressedDuplicates?.length
-                          ? ` · ${multiAgentResult.shoppingRecommendations.suppressedDuplicates.length} owned duplicates skipped`
-                          : ''}
-                      </Text>
-                    </View>
-                  ) : null}
-
-                  {multiAgentResult.shoppingRecommendations &&
-                  multiAgentResult.shoppingRecommendations.deals.length > 0 ? (
-                    <View style={styles.agentSectionBlock}>
-                      <Text style={styles.agentSectionLabel}>
-                        BUDGET-SAFE PICKS
-                      </Text>
-                      {multiAgentResult.shoppingRecommendations.deals
-                        .slice(0, 3)
-                        .map((deal) => (
-                          <Pressable
-                            key={deal.id}
-                            style={({ pressed }) => [
-                              styles.agentDealRow,
-                              pressed && styles.pressed,
-                            ]}
-                            onPress={() => {
-                              if (deal.url) {
-                                void Linking.openURL(deal.url).catch(() => {});
-                              }
-                            }}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Open ${deal.title}`}
-                          >
-                            <View style={styles.flexOne}>
-                              <Text
-                                style={styles.agentDealTitle}
-                                numberOfLines={1}
-                              >
-                                {deal.title}
-                              </Text>
-                              <Text style={styles.agentDealMeta}>
-                                {deal.retailer}
-                                {deal.priceInr !== null
-                                  ? ` · ₹${Math.round(deal.priceInr)}`
-                                  : ''}
-                                {deal.badgeLabel ? ` · ${deal.badgeLabel}` : ''}
-                              </Text>
-                            </View>
-                          </Pressable>
-                        ))}
-                    </View>
-                  ) : null}
-                </SectionCard>
-              ) : null}
-
-              <OutfitsAssistantThread
-                activeConversation={activeConversation}
-                assistantResult={assistantResult}
-                assistantLoading={assistantLoading}
-                assistantError={assistantError}
-                selectedAlternativeIndex={selectedAlternativeIndex}
-                busyKey={busyKey}
-                onSelectClarification={(option) =>
-                  void handleAskAssistant('', option)
-                }
-                onSelectAlternative={setSelectedAlternativeIndex}
-                onSaveOutfit={(outfit, key) =>
-                  void handleSaveOutfit(outfit, key)
-                }
-                onWearOutfit={(outfit, key, wearFeedback) =>
-                  void handleMarkWorn(outfit, key, undefined, wearFeedback)
-                }
-                onFeedbackOutfit={(outfit, action, key) =>
-                  void handleFeedback(outfit, action, key)
-                }
-                onRateOutfit={(outfit, payload, key) =>
-                  handleRateFeedback(outfit, payload, key)
-                }
-                onStyleCheck={openStyleCheck}
-                onTryOn={openTryOnStudio}
-              />
-            </>
-          ) : null}
         </ScreenContainer>
       )}
+
+      <ChatHistoryDrawer
+        visible={historyDrawerOpen}
+        conversations={historyConversations}
+        activeConversationId={activeConversation?._id}
+        loading={historyLoading}
+        onClose={() => setHistoryDrawerOpen(false)}
+        onSelectConversation={(id) => void handleSelectHistoryConversation(id)}
+        onDeleteConversation={(id) => void handleDeleteHistoryConversation(id)}
+        onNewChat={() => void handleStartNewConversation()}
+      />
+
+      <BottomSheetModal
+        visible={weatherSheetOpen}
+        title="Weather Location"
+        onClose={() => setWeatherSheetOpen(false)}
+        maxHeightRatio={0.65}
+      >
+        <WeatherContextStrip
+          weatherContext={weatherContext}
+          weatherLoading={weatherLoading}
+          weatherStatusNote={weatherStatusNote}
+          weatherLocationInput={weatherLocationInput}
+          attributionText={
+            weatherContext?.attribution ||
+            'Weather data by Open-Meteo.com (CC BY 4.0)'
+          }
+          onLocationInputChange={setWeatherLocationInput}
+          onDetectGps={() =>
+            void refreshLiveWeather({ locationMode: 'redetect' })
+          }
+          onRefreshWeather={() =>
+            void refreshLiveWeather({ locationMode: 'refresh' })
+          }
+          onApplyManualCity={() => {
+            void refreshLiveWeather({ manualCity: weatherLocationInput });
+            setWeatherSheetOpen(false);
+          }}
+        />
+      </BottomSheetModal>
 
       <StyleCheckModal
         visible={styleCheckVisible}
@@ -2319,6 +2358,23 @@ const styles = StyleSheet.create({
   },
   toastSpacing: {
     marginBottom: VybeSpacing.md,
+  },
+  studioHeaderWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.sm,
+    marginBottom: VybeSpacing.md,
+  },
+  studioBackBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  studioEditorialHeader: {
+    marginBottom: 0,
   },
   headerCountBadge: {
     paddingHorizontal: VybeSpacing.sm,
@@ -2463,5 +2519,107 @@ const styles = StyleSheet.create({
     fontFamily: VybeFonts.sansRegular,
     fontSize: 12,
     color: VybeColors.atelierOlive,
+  },
+  chatTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 44,
+    marginBottom: VybeSpacing.xs,
+  },
+  chatTopBarLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  chatHeaderIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatHeaderTitle: {
+    fontFamily: VybeFonts.serifBold,
+    fontSize: 22,
+    color: VybeColors.inkStrong,
+  },
+  weatherPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: VybeSpacing.xs,
+    marginBottom: VybeSpacing.sm,
+  },
+  compactWeatherPill: {
+    maxWidth: '78%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 6,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+  },
+  compactWeatherPillText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 12,
+    color: VybeColors.slateInk,
+    flexShrink: 1,
+  },
+  modeSwitchChip: {
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 6,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.accentTint,
+  },
+  modeSwitchChipText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    color: VybeColors.accent,
+  },
+  chatEmptyScrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingVertical: VybeSpacing.lg,
+  },
+  chatActiveScrollContent: {
+    paddingBottom: VybeSpacing.md,
+  },
+  chatWelcomeBlock: {
+    alignItems: 'center',
+    gap: VybeSpacing.md,
+  },
+  chatWelcomeTitle: {
+    fontFamily: VybeFonts.serifBold,
+    fontSize: 26,
+    color: VybeColors.inkStrong,
+    textAlign: 'center',
+  },
+  starterChipsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: VybeSpacing.xs,
+  },
+  starterChip: {
+    backgroundColor: VybeColors.white,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+    borderRadius: VybeRadii.pill,
+    paddingHorizontal: VybeSpacing.md,
+    paddingVertical: 10,
+  },
+  starterChipText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 13,
+    color: VybeColors.ink,
+  },
+  chatComposerDock: {
+    paddingTop: VybeSpacing.xs,
+    paddingBottom: VybeSpacing.sm,
   },
 });

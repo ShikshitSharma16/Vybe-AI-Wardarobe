@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -10,10 +10,7 @@ import {
 import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 
 import {
-  FEEDBACK_REASONS,
   GARMENT_COLOR_SWATCHES,
-  NEGATIVE_FEEDBACK_REASONS,
-  POSITIVE_FEEDBACK_REASONS,
   VybeAlpha,
   VybeColors,
   VybeFonts,
@@ -34,13 +31,12 @@ import {
   resolveOutfitShoppingPresentation,
 } from '@/utils/shopping';
 import { AppIcon } from './AppIcon';
-import { ChipSelector } from './ChipSelector';
+import { InfoPopover } from './InfoPopover';
 import {
   ShoppingMissingItemRow,
   ShoppingProductLookupFn,
 } from './ShoppingMissingItemRow';
 import { ToastBanner } from './ToastBanner';
-import { VybeButton } from './VybeButton';
 
 export type OutfitWearFeedbackPayload = {
   rating?: number | null;
@@ -99,10 +95,14 @@ export function OutfitRecommendationCard({
   onDeleteSaved,
   onFindShoppingProducts,
 }: OutfitRecommendationCardProps) {
-  const [ratingExpanded, setRatingExpanded] = useState(false);
   const [stylistNotesOpen, setStylistNotesOpen] = useState(false);
   const [selectedRating, setSelectedRating] = useState<number | null>(null);
-  const [selectedReasons, setSelectedReasons] = useState<string[]>([]);
+  const [selectedReasons] = useState<string[]>([]);
+  const [reactionChoice, setReactionChoice] = useState<
+    'accepted' | 'rejected' | null
+  >(null);
+  const starsRowWidthRef = useRef(150);
+  const latestSwipeRatingRef = useRef<number | null>(null);
   const [ratingStatus, setRatingStatus] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -111,43 +111,31 @@ export function OutfitRecommendationCard({
     Record<string, boolean>
   >({});
 
+  const computeRatingFromX = (locationX: number) => {
+    const width = Math.max(starsRowWidthRef.current, 100);
+    const ratio = Math.max(0, Math.min(0.999, locationX / width));
+    return Math.min(5, Math.max(1, Math.floor(ratio * 5) + 1));
+  };
+
+  const commitInstantRating = (star: number) => {
+    setRatingStatus(null);
+    setSelectedRating(star);
+    if (onRateSubmit && !busyAction) {
+      void onRateSubmit({ rating: star, reasons: selectedReasons })
+        .then((msg) =>
+          setRatingStatus({
+            type: 'success',
+            message: typeof msg === 'string' && msg ? msg : 'Rating saved.',
+          })
+        )
+        .catch(() => {});
+    }
+  };
+
   const isPersonalized = outfit.source === 'personalized-engine';
   const safeMatchScore = Number.isFinite(outfit.score)
     ? Math.max(0, Math.min(100, Math.round(outfit.score)))
     : 0;
-
-  const orderedReasons =
-    selectedRating !== null && selectedRating <= 2
-      ? [...NEGATIVE_FEEDBACK_REASONS, ...POSITIVE_FEEDBACK_REASONS]
-      : [...FEEDBACK_REASONS];
-
-  const toggleReason = (reason: string) => {
-    setRatingStatus(null);
-    setSelectedReasons((prev) =>
-      prev.includes(reason) ? prev.filter((r) => r !== reason) : [...prev, reason]
-    );
-  };
-
-  const handleSubmitRating = async () => {
-    if (!onRateSubmit || selectedRating === null) return;
-    setRatingStatus(null);
-    try {
-      const msg = await onRateSubmit({
-        rating: selectedRating,
-        reasons: selectedReasons,
-      });
-      setRatingStatus({
-        type: 'success',
-        message: msg || `Saved ${selectedRating}/5 feedback.`,
-      });
-    } catch (err) {
-      setRatingStatus({
-        type: 'error',
-        message:
-          err instanceof Error ? err.message : 'Unable to save rating.',
-      });
-    }
-  };
 
   const garmentsList = outfit.items || [];
   const shoppingPresentation = resolveOutfitShoppingPresentation(outfit);
@@ -253,8 +241,20 @@ export function OutfitRecommendationCard({
         </View>
 
         <View style={styles.scoreBadge}>
-          <Text style={styles.scoreLabel}>MATCH</Text>
-          <Text style={styles.scoreText}>{safeMatchScore}%</Text>
+          <Text style={styles.scoreText} numberOfLines={1}>
+            {safeMatchScore}%
+          </Text>
+          <InfoPopover
+            title={`${safeMatchScore}% Match`}
+            badge={outfit.occasion || 'Casual'}
+            body={
+              outfit.explanation ||
+              'Scored on color harmony, occasion fit, season, and your saved preferences.'
+            }
+            iconSize={13}
+            iconColor={VybeColors.white}
+            accessibilityLabel="About this match score"
+          />
         </View>
       </View>
 
@@ -285,7 +285,16 @@ export function OutfitRecommendationCard({
 
           <View style={styles.pieceLedgerRow}>
             {garmentsList.map((item) => {
-              const swatch = GARMENT_COLOR_SWATCHES[item.garment.color] || null;
+              const rawColor = (item.garment.color || '').trim();
+              const matchedKey =
+                GARMENT_COLOR_SWATCHES[rawColor]
+                  ? rawColor
+                  : rawColor
+                      .split(/[\s,/&-]+/)
+                      .find((tok) => Boolean(GARMENT_COLOR_SWATCHES[tok]));
+              const swatch = matchedKey
+                ? GARMENT_COLOR_SWATCHES[matchedKey]
+                : null;
               return (
                 <Pressable
                   key={`legend-${item.slot}-${item.garment._id}`}
@@ -618,197 +627,131 @@ export function OutfitRecommendationCard({
         </View>
       )}
 
-      {/* Primary Editorial Actions (Standardized VybeButton) */}
-      {onWear || onSave ? (
-        <View style={styles.actionsRow}>
-          {onWear ? (
-            <VybeButton
-              label="Mark as Worn"
-              loadingLabel="Logging..."
-              icon="checkmark.circle"
-              variant="primary"
-              size="compact"
-              loading={busyAction === 'wear'}
-              disabled={Boolean(busyAction)}
-              onPress={() =>
-                onWear(
-                  selectedRating !== null || selectedReasons.length > 0
-                    ? {
-                        rating: selectedRating,
-                        reasons: selectedReasons,
-                      }
-                    : undefined
-                )
-              }
-              accessibilityLabel="Mark outfit as worn"
-              style={styles.wearFlex}
-            />
-          ) : null}
-
-          {onSave ? (
-            <VybeButton
-              label="Save Look"
-              loadingLabel="Saving..."
-              variant="secondary"
-              size="compact"
-              loading={busyAction === 'save'}
-              disabled={Boolean(busyAction)}
-              onPress={onSave}
-              accessibilityLabel="Save look to collection"
-              style={styles.saveFlex}
-            />
-          ) : null}
-        </View>
-      ) : null}
-
-      {/* Secondary Quick Actions & Progressive Rating Drawer */}
-      {onFeedback || onStyleCheck || onTryOn || onRateSubmit || onDeleteSaved ? (
-        <View style={styles.secondaryToolbar}>
-          {onTryOn ? (
-            <Pressable
-              style={({ pressed }) => [
-                styles.tryOnPill,
-                pressed && styles.pressed,
-              ]}
-              onPress={onTryOn}
-              disabled={Boolean(busyAction)}
-              accessibilityRole="button"
-              accessibilityLabel={`Try on ${outfit.title} in Virtual Try-On Studio`}
-            >
-              <AppIcon
-                name="person"
-                size={14}
-                color={VybeColors.softGold}
-                active
-              />
-              <Text style={styles.tryOnPillText}>Try On</Text>
-            </Pressable>
-          ) : null}
-
-          {onFeedback ? (
-            <>
+      {/* Balanced 50% / 50% Action Grid with strict visual hierarchy */}
+      {onTryOn || onWear || onSave || onFeedback || onStyleCheck || onRateSubmit || onDeleteSaved ? (
+        <View style={styles.splitActionCard}>
+          {/* Left Half — Primary Outfit Actions */}
+          <View style={styles.actionColLeft}>
+            {onTryOn ? (
               <Pressable
                 style={({ pressed }) => [
-                  styles.utilityPill,
+                  styles.primaryTryOnBtn,
                   pressed && styles.pressed,
                 ]}
-                onPress={() => onFeedback('accepted')}
+                onPress={onTryOn}
                 disabled={Boolean(busyAction)}
                 accessibilityRole="button"
-                accessibilityLabel="Like outfit"
+                accessibilityLabel={`Try on ${outfit.title}`}
               >
-                <AppIcon
-                  name="thumb_up"
-                  size={14}
-                  color={VybeColors.atelierOlive}
-                />
-                <Text style={styles.utilityPillText}>Like</Text>
+                <AppIcon name="person" size={15} color={VybeColors.white} active />
+                <Text style={styles.primaryTryOnText} numberOfLines={1}>
+                  Try On
+                </Text>
               </Pressable>
+            ) : null}
 
+            {onWear ? (
               <Pressable
                 style={({ pressed }) => [
-                  styles.utilityPill,
+                  styles.outlinedSecondaryBtn,
                   pressed && styles.pressed,
                 ]}
-                onPress={() => onFeedback('rejected')}
+                onPress={() =>
+                  onWear(
+                    selectedRating !== null || selectedReasons.length > 0
+                      ? { rating: selectedRating, reasons: selectedReasons }
+                      : undefined
+                  )
+                }
                 disabled={Boolean(busyAction)}
                 accessibilityRole="button"
-                accessibilityLabel="Mark outfit not for me"
+                accessibilityLabel="Mark outfit as worn"
               >
                 <AppIcon
-                  name="thumb_down"
+                  name="checkmark.circle"
                   size={14}
-                  color={VybeColors.mutedStone}
+                  color={VybeColors.inkStrong}
                 />
-                <Text style={styles.utilityPillText}>Skip</Text>
+                <Text style={styles.outlinedSecondaryText} numberOfLines={1}>
+                  {busyAction === 'wear' ? 'Logging…' : 'Mark as Worn'}
+                </Text>
               </Pressable>
-            </>
-          ) : null}
+            ) : null}
 
-          {onStyleCheck ? (
-            <Pressable
-              style={({ pressed }) => [
-                styles.styleCheckPill,
-                pressed && styles.pressed,
-              ]}
-              onPress={onStyleCheck}
-              disabled={Boolean(busyAction)}
-              accessibilityRole="button"
-              accessibilityLabel="Run Style Check on this outfit"
-            >
-              <AppIcon
-                name="checkmark.circle"
-                size={14}
-                color={VybeColors.atelierOlive}
-              />
-              <Text style={styles.styleCheckText}>Style Check</Text>
-            </Pressable>
-          ) : null}
-
-          {onRateSubmit ? (
-            <Pressable
-              style={({ pressed }) => [
-                styles.utilityPill,
-                ratingExpanded && styles.utilityPillActive,
-                pressed && styles.pressed,
-              ]}
-              onPress={() => setRatingExpanded((prev) => !prev)}
-              disabled={Boolean(busyAction)}
-              accessibilityRole="button"
-              accessibilityLabel={
-                ratingExpanded ? 'Hide rating controls' : 'Rate this look'
-              }
-              accessibilityState={{ expanded: ratingExpanded }}
-            >
-              <Text
-                style={[
-                  styles.utilityPillText,
-                  ratingExpanded && styles.utilityPillTextActive,
+            {onSave ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.ghostTertiaryBtn,
+                  pressed && styles.pressed,
                 ]}
+                onPress={onSave}
+                disabled={Boolean(busyAction)}
+                accessibilityRole="button"
+                accessibilityLabel="Save look"
               >
-                {selectedRating ? `Rated ${selectedRating}/5` : 'Rate ☆'}
-              </Text>
-            </Pressable>
-          ) : null}
+                <Text style={styles.ghostTertiaryText} numberOfLines={1}>
+                  {busyAction === 'save' ? 'Saving…' : 'Save Look'}
+                </Text>
+              </Pressable>
+            ) : onDeleteSaved ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.utilityRemoveBtn,
+                  pressed && styles.pressed,
+                ]}
+                onPress={onDeleteSaved}
+                disabled={Boolean(busyAction)}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${outfit.title} from Saved Looks`}
+              >
+                <AppIcon name="trash" size={14} color={VybeColors.error} />
+                <Text style={styles.utilityRemoveText} numberOfLines={1}>
+                  Remove
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
 
-          {onDeleteSaved ? (
-            <Pressable
-              style={({ pressed }) => [
-                styles.removeIconPill,
-                pressed && styles.pressed,
-              ]}
-              onPress={onDeleteSaved}
-              disabled={Boolean(busyAction)}
-              accessibilityRole="button"
-              accessibilityLabel={`Remove ${outfit.title} from Saved Looks`}
+          <View style={styles.actionColDivider} />
+
+          {/* Right Half — Always-Visible Swipeable 5-Star Rating + Reactions + Utility */}
+          <View style={styles.actionColRight}>
+            <View
+              style={styles.inlineStarsTrack}
+              onLayout={(e) => {
+                starsRowWidthRef.current = e.nativeEvent.layout.width;
+              }}
+              onStartShouldSetResponder={() => false}
+              onMoveShouldSetResponder={() => true}
+              onResponderGrant={(evt) => {
+                const star = computeRatingFromX(evt.nativeEvent.locationX);
+                latestSwipeRatingRef.current = star;
+                setSelectedRating(star);
+              }}
+              onResponderMove={(evt) => {
+                const star = computeRatingFromX(evt.nativeEvent.locationX);
+                if (star !== latestSwipeRatingRef.current) {
+                  latestSwipeRatingRef.current = star;
+                  setSelectedRating(star);
+                }
+              }}
+              onResponderRelease={() => {
+                if (latestSwipeRatingRef.current !== null) {
+                  commitInstantRating(latestSwipeRatingRef.current);
+                  latestSwipeRatingRef.current = null;
+                }
+              }}
+              accessibilityRole="adjustable"
+              accessibilityLabel="Rate this look from 1 to 5 stars"
             >
-              <AppIcon name="trash" size={14} color={VybeColors.error} />
-              <Text style={styles.removePillText}>Remove</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-
-      {/* Expandable Star Rating & Reasons Drawer */}
-      {onRateSubmit && (ratingExpanded || ratingStatus) ? (
-        <Animated.View
-          entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}
-          style={styles.ratingBox}
-        >
-          <View style={styles.starHeader}>
-            <Text style={styles.starLabel}>RATE THIS LOOK</Text>
-            <View style={styles.starsRow}>
               {[1, 2, 3, 4, 5].map((star) => {
                 const active = selectedRating !== null && star <= selectedRating;
                 return (
                   <Pressable
                     key={star}
                     hitSlop={4}
-                    style={[styles.starBtn, active && styles.starBtnActive]}
-                    onPress={() => {
-                      setRatingStatus(null);
-                      setSelectedRating(star);
-                    }}
+                    style={styles.inlineStarCell}
+                    onPress={() => commitInstantRating(star)}
                     disabled={Boolean(busyAction)}
                     accessibilityRole="button"
                     accessibilityLabel={`Rate ${star} out of 5`}
@@ -816,8 +759,8 @@ export function OutfitRecommendationCard({
                   >
                     <Text
                       style={[
-                        styles.starGlyph,
-                        active && styles.starGlyphActive,
+                        styles.inlineStarGlyph,
+                        active && styles.inlineStarGlyphActive,
                       ]}
                     >
                       {active ? '★' : '☆'}
@@ -826,57 +769,109 @@ export function OutfitRecommendationCard({
                 );
               })}
             </View>
-            {selectedRating !== null ? (
-              <Text style={styles.starValue}>{selectedRating}/5</Text>
+
+            {onFeedback ? (
+              <View style={styles.reactionRow}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.reactionPill,
+                    reactionChoice === 'accepted' && styles.reactionPillLikeActive,
+                    pressed && styles.pressed,
+                  ]}
+                  onPress={() => {
+                    setReactionChoice('accepted');
+                    onFeedback('accepted');
+                  }}
+                  disabled={Boolean(busyAction)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Like outfit"
+                >
+                  <AppIcon
+                    name="thumb_up"
+                    size={14}
+                    color={
+                      reactionChoice === 'accepted'
+                        ? VybeColors.accent
+                        : VybeColors.inkStrong
+                    }
+                    active={reactionChoice === 'accepted'}
+                  />
+                  <Text
+                    style={[
+                      styles.reactionPillText,
+                      reactionChoice === 'accepted' && styles.reactionTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Like
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.reactionPill,
+                    reactionChoice === 'rejected' && styles.reactionPillSkipActive,
+                    pressed && styles.pressed,
+                  ]}
+                  onPress={() => {
+                    setReactionChoice('rejected');
+                    onFeedback('rejected');
+                  }}
+                  disabled={Boolean(busyAction)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Skip outfit"
+                >
+                  <AppIcon
+                    name="thumb_down"
+                    size={14}
+                    color={
+                      reactionChoice === 'rejected'
+                        ? VybeColors.error
+                        : VybeColors.mutedStone
+                    }
+                    active={reactionChoice === 'rejected'}
+                  />
+                  <Text
+                    style={[
+                      styles.reactionPillText,
+                      reactionChoice === 'rejected' && styles.reactionTextSkip,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Skip
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {onStyleCheck ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.utilityCheckBtn,
+                  pressed && styles.pressed,
+                ]}
+                onPress={onStyleCheck}
+                disabled={Boolean(busyAction)}
+                accessibilityRole="button"
+                accessibilityLabel="Run Style Check on this outfit"
+              >
+                <AppIcon name="eye" size={14} color={VybeColors.accent} />
+                <Text style={styles.utilityCheckText} numberOfLines={1}>
+                  Style Check
+                </Text>
+              </Pressable>
             ) : null}
           </View>
+        </View>
+      ) : null}
 
-          {selectedRating !== null ? (
-            <View style={styles.reasonsPanel}>
-              <Text style={styles.reasonsHint}>
-                Optional reasons (or save star rating directly):
-              </Text>
-              <ChipSelector
-                options={orderedReasons}
-                selected={selectedReasons}
-                onSelect={toggleReason}
-              />
-              <View style={styles.ratingActionRow}>
-                <VybeButton
-                  label="Save Feedback"
-                  loadingLabel="Saving..."
-                  variant="olive"
-                  size="compact"
-                  loading={busyAction === 'rate'}
-                  disabled={Boolean(busyAction)}
-                  onPress={() => void handleSubmitRating()}
-                  accessibilityLabel="Save star rating and feedback"
-                />
-                <VybeButton
-                  label="Clear"
-                  variant="ghost"
-                  size="compact"
-                  disabled={Boolean(busyAction)}
-                  onPress={() => {
-                    setSelectedRating(null);
-                    setSelectedReasons([]);
-                    setRatingStatus(null);
-                  }}
-                  accessibilityLabel="Clear rating"
-                />
-              </View>
-            </View>
-          ) : null}
-
-          {ratingStatus ? (
-            <ToastBanner
-              variant={ratingStatus.type === 'success' ? 'success' : 'error'}
-              message={ratingStatus.message}
-              onDismiss={() => setRatingStatus(null)}
-              style={styles.ratingToast}
-            />
-          ) : null}
-        </Animated.View>
+      {onRateSubmit && ratingStatus ? (
+        <ToastBanner
+          variant={ratingStatus.type === 'success' ? 'success' : 'error'}
+          message={ratingStatus.message}
+          onDismiss={() => setRatingStatus(null)}
+          style={styles.ratingToast}
+        />
       ) : null}
     </Animated.View>
   );
@@ -923,11 +918,13 @@ const styles = StyleSheet.create({
     color: VybeColors.ink,
   },
   scoreBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     backgroundColor: VybeColors.atelierOlive,
     paddingHorizontal: VybeSpacing.sm,
     paddingVertical: VybeSpacing.xs,
     borderRadius: VybeRadii.xs,
-    alignItems: 'flex-end',
   },
   scoreLabel: {
     fontFamily: VybeFonts.sansMedium,
@@ -1224,6 +1221,7 @@ const styles = StyleSheet.create({
     minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     paddingHorizontal: VybeSpacing.sm,
     borderRadius: VybeRadii.sm,
@@ -1235,7 +1233,10 @@ const styles = StyleSheet.create({
   utilityPillText: {
     ...VybeTypeScale.caption,
     fontSize: 12,
+    lineHeight: 16,
     color: VybeColors.slateInk,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   utilityPillTextActive: {
     color: VybeColors.champagneSoft,
@@ -1244,6 +1245,7 @@ const styles = StyleSheet.create({
     minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     paddingHorizontal: VybeSpacing.md,
     borderRadius: VybeRadii.pill,
@@ -1252,12 +1254,16 @@ const styles = StyleSheet.create({
   tryOnPillText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
+    lineHeight: 16,
     color: VybeColors.white,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   styleCheckPill: {
     minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     paddingHorizontal: VybeSpacing.sm,
     borderRadius: VybeRadii.sm,
@@ -1265,12 +1271,16 @@ const styles = StyleSheet.create({
   styleCheckText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
+    lineHeight: 16,
     color: VybeColors.atelierOlive,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   removeIconPill: {
     minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     paddingHorizontal: VybeSpacing.sm,
     borderRadius: VybeRadii.pill,
@@ -1279,7 +1289,184 @@ const styles = StyleSheet.create({
   removePillText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
+    lineHeight: 16,
     color: VybeColors.error,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
+  splitActionCard: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    marginTop: VybeSpacing.md,
+    paddingTop: VybeSpacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: VybeColors.hairline,
+    gap: VybeSpacing.sm,
+  },
+  actionColLeft: {
+    flex: 1,
+    gap: VybeSpacing.xs,
+    justifyContent: 'space-between',
+  },
+  actionColDivider: {
+    width: StyleSheet.hairlineWidth,
+    backgroundColor: VybeColors.hairline,
+  },
+  actionColRight: {
+    flex: 1,
+    gap: VybeSpacing.xs,
+    justifyContent: 'space-between',
+  },
+  primaryTryOnBtn: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.inkStrong,
+    paddingHorizontal: VybeSpacing.sm,
+  },
+  primaryTryOnText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 13,
+    lineHeight: 17,
+    color: VybeColors.white,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
+  outlinedSecondaryBtn: {
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.white,
+    borderWidth: 1,
+    borderColor: VybeColors.inputBorder,
+    paddingHorizontal: VybeSpacing.xs,
+  },
+  outlinedSecondaryText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: VybeColors.inkStrong,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
+  ghostTertiaryBtn: {
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.canvasWarm,
+    paddingHorizontal: VybeSpacing.xs,
+  },
+  ghostTertiaryText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: VybeColors.inkStrong,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
+  inlineStarsTrack: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.canvas,
+    paddingHorizontal: 4,
+  },
+  inlineStarCell: {
+    flex: 1,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineStarGlyph: {
+    fontSize: 18,
+    color: VybeColors.mutedStone,
+  },
+  inlineStarGlyphActive: {
+    color: VybeColors.softGold,
+  },
+  reactionRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  reactionPill: {
+    flex: 1,
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.canvas,
+    borderWidth: 1,
+    borderColor: VybeColors.hairline,
+    paddingHorizontal: 4,
+  },
+  reactionPillLikeActive: {
+    backgroundColor: VybeColors.accentTint,
+    borderColor: VybeColors.accentBorder,
+  },
+  reactionPillSkipActive: {
+    backgroundColor: VybeColors.errorBg,
+    borderColor: VybeColors.errorBorder,
+  },
+  reactionPillText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: VybeColors.inkStrong,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
+  reactionTextActive: {
+    color: VybeColors.accent,
+  },
+  reactionTextSkip: {
+    color: VybeColors.error,
+  },
+  utilityCheckBtn: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.accentTint,
+    paddingHorizontal: VybeSpacing.xs,
+  },
+  utilityCheckText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: VybeColors.accent,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
+  utilityRemoveBtn: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.errorBg,
+    paddingHorizontal: VybeSpacing.xs,
+  },
+  utilityRemoveText: {
+    fontFamily: VybeFonts.sansSemiBold,
+    fontSize: 12,
+    lineHeight: 16,
+    color: VybeColors.error,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   ratingBox: {
     marginTop: VybeSpacing.md,

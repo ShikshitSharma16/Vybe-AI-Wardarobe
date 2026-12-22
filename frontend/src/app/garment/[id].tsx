@@ -518,7 +518,7 @@ export default function GarmentDetailScreen() {
                             ? 'Unworn yet — wear to calculate cost per wear'
                             : 'Add purchase price to calculate cost per wear'}
                         {roiMetrics.compatiblePeers > 0
-                          ? ` · Pairs with ${roiMetrics.compatiblePeers} owned piece(s)`
+                          ? ` · Pairs with ${roiMetrics.compatiblePeers} ${roiMetrics.compatiblePeers === 1 ? 'piece' : 'pieces'}`
                           : ''}
                       </Text>
                     ) : null}
@@ -527,7 +527,11 @@ export default function GarmentDetailScreen() {
                     qualityEvaluation.missingDataFields.length > 0 ? (
                       <Text style={styles.evalMissingText}>
                         Missing (not penalized):{' '}
-                        {qualityEvaluation.missingDataFields.join(', ')}
+                        {qualityEvaluation.missingDataFields
+                          .map((field) =>
+                            field === 'purchasePrice' ? 'price' : field
+                          )
+                          .join(', ')}
                       </Text>
                     ) : null}
                   </SectionCard>

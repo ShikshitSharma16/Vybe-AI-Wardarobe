@@ -121,14 +121,14 @@ export default function AddClothingScreen() {
 
       if (!isSupported) {
         setPredictionMessage(
-          'No automatic match for this garment type. Choose a category below.'
+          'No match found. Pick a category below.'
         );
       } else if (
         !hasValidConfidence ||
         result.confidence < AI_CONFIDENCE_THRESHOLD
       ) {
         setPredictionMessage(
-          'AI suggestion is uncertain. Please select the category manually.'
+          'Unsure match. Pick a category.'
         );
       } else if (result.manual_selection_required) {
         const formatted = formatSuggestedCategory(suggested);
@@ -154,8 +154,8 @@ export default function AddClothingScreen() {
       if (requestId !== predictionRequestId.current) return;
       setPredictionMessage(
         controller.signal.aborted
-          ? 'Category suggestion timed out. You can choose one manually.'
-          : 'AI classifier is offline. Select a category manually.'
+          ? 'Suggestion timed out. Pick one below.'
+          : 'Offline. Pick a category below.'
       );
     } finally {
       if (requestId === predictionRequestId.current) {
@@ -183,7 +183,7 @@ export default function AddClothingScreen() {
         variant: 'warning',
         title: 'Photo Access Needed',
         message:
-          'Allow photo library access in device settings to select clothing photos.',
+          'Allow photo access to pick a garment.',
       });
       return;
     }
@@ -206,7 +206,7 @@ export default function AddClothingScreen() {
         variant: 'warning',
         title: 'Camera Access Needed',
         message:
-          'Allow camera access in device settings to photograph your clothing item.',
+          'Allow camera access to shoot a garment.',
       });
       return;
     }
@@ -245,7 +245,7 @@ export default function AddClothingScreen() {
         variant: 'warning',
         title: 'Photo Required',
         message:
-          'Select a gallery photograph or capture a garment shot before saving.',
+          'Add a garment photo first.',
       });
       return;
     }
@@ -254,7 +254,7 @@ export default function AddClothingScreen() {
         variant: 'warning',
         title: 'Missing Details',
         message:
-          'Fill in the item name, category, and primary color to catalog this piece.',
+          'Add name, category, and color.',
       });
       return;
     }
@@ -292,7 +292,7 @@ export default function AddClothingScreen() {
       const errorMessage =
         err instanceof Error
           ? err.message
-          : 'Please check your connection and try again.';
+          : 'Check your connection and retry.';
       setFeedback({
         variant: 'error',
         title: 'Could Not Save Item',
@@ -324,24 +324,38 @@ export default function AddClothingScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScreenContainer edges={['top']} contentContainerStyle={styles.scrollContent}>
-        <EditorialHeader
-          eyebrow="WARDROBE"
-          title="Add Garment"
-          rightSlot={
-            hasAnyDraft && !saving ? (
-              <VybeButton
-                label="Clear"
-                variant="ghost"
-                size="compact"
-                onPress={() => {
-                  resetForm();
-                  setFeedback(null);
-                }}
-                accessibilityLabel="Clear garment draft"
-              />
-            ) : null
-          }
-        />
+        <View style={styles.headerRow}>
+          <Pressable
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(tabs)')
+            }
+            hitSlop={8}
+            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <AppIcon name="chevron.left" size={18} color={VybeColors.ink} />
+          </Pressable>
+          <EditorialHeader
+            eyebrow="WARDROBE"
+            title="Add Garment"
+            style={styles.headerTitleFlex}
+            rightSlot={
+              hasAnyDraft && !saving ? (
+                <VybeButton
+                  label="Clear"
+                  variant="ghost"
+                  size="compact"
+                  onPress={() => {
+                    resetForm();
+                    setFeedback(null);
+                  }}
+                  accessibilityLabel="Clear garment draft"
+                />
+              ) : null
+            }
+          />
+        </View>
 
         {/* Compact Progress Strip */}
         <View style={styles.progressStrip}>
@@ -402,7 +416,7 @@ export default function AddClothingScreen() {
             />
             {feedback.showViewWardrobe ? (
               <VybeButton
-                label="View Updated Wardrobe"
+                label="See Wardrobe"
                 rightIcon="chevron_right"
                 variant="olive"
                 size="compact"
@@ -538,7 +552,7 @@ export default function AddClothingScreen() {
           padding={VybeSpacing.lg}
           style={styles.formSection}
         >
-          <Text style={styles.sectionIndex}>02 · IDENTITY &amp; CATEGORY</Text>
+          <Text style={styles.sectionIndex}>Details</Text>
 
           <VybeTextInput
             label="ITEM NAME *"
@@ -592,7 +606,7 @@ export default function AddClothingScreen() {
                 !category && styles.categoryPickerPlaceholder,
               ]}
             >
-              {category || 'Tap to choose category or pick quick tag below'}
+              {category || 'Choose a category'}
             </Text>
             <AppIcon
               name="chevron_right"
@@ -612,7 +626,7 @@ export default function AddClothingScreen() {
           />
 
           <VybeTextInput
-            placeholder="Or enter a custom category..."
+            placeholder="Custom category…"
             value={category}
             onChangeText={(val) => {
               categoryEditedSincePhoto.current = true;
@@ -630,7 +644,7 @@ export default function AddClothingScreen() {
           padding={VybeSpacing.lg}
           style={styles.formSection}
         >
-          <Text style={styles.sectionIndex}>03 · PALETTE &amp; SEASONALITY</Text>
+          <Text style={styles.sectionIndex}>Color &amp; Season</Text>
 
           <View style={styles.colorHeaderRow}>
             <Text style={styles.fieldLabelNoMargin}>PRIMARY COLOR *</Text>
@@ -653,7 +667,7 @@ export default function AddClothingScreen() {
             onSelect={setColor}
           />
           <VybeTextInput
-            placeholder="Or type color (e.g. Charcoal, Teal)"
+            placeholder="Or type a color…"
             value={color}
             onChangeText={setColor}
             onClear={() => setColor('')}
@@ -696,7 +710,7 @@ export default function AddClothingScreen() {
                   })
                   .catch(() => {
                     setFabricHintNote(
-                      'Fabric suggestion unavailable. Select manually or leave Unknown.'
+                      'Pick fabric or leave Unknown.'
                     );
                   })
                   .finally(() => setSuggestingFabric(false));
@@ -724,11 +738,11 @@ export default function AddClothingScreen() {
           padding={VybeSpacing.lg}
           style={styles.formSection}
         >
-          <Text style={styles.sectionIndex}>04 · PROVENANCE &amp; NOTES</Text>
+          <Text style={styles.sectionIndex}>Notes</Text>
 
           <VybeTextInput
-            label="HOUSE OR BRAND (OPTIONAL)"
-            placeholder="e.g. Uniqlo, Zara, Local Tailor"
+            label="Brand (optional)"
+            placeholder="e.g. Uniqlo, Zara"
             value={brand}
             onChangeText={setBrand}
             onClear={() => setBrand('')}
@@ -737,8 +751,8 @@ export default function AddClothingScreen() {
           />
 
           <VybeTextInput
-            label="STYLING NOTES (OPTIONAL)"
-            placeholder="Fit, fabric weight, tailoring cues, or preferred pairings..."
+            label="Notes (optional)"
+            placeholder="Fit, weight, or styling notes…"
             value={notes}
             onChangeText={setNotes}
             onClear={() => setNotes('')}
@@ -817,6 +831,23 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: VybeSpacing.xxl,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: VybeSpacing.sm,
+  },
+  headerTitleFlex: {
+    flex: 1,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.canvas,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
   },
   progressStrip: {
     flexDirection: 'row',

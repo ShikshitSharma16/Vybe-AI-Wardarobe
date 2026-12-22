@@ -58,6 +58,17 @@ export default function ProfileScreen() {
   return (
     <ScreenContainer edges={['top']}>
       <View style={styles.headerRow}>
+        <Pressable
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(tabs)')
+          }
+          hitSlop={8}
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <AppIcon name="chevron.left" size={18} color={VybeColors.ink} />
+        </Pressable>
         <Text style={styles.pageTitle}>Profile</Text>
       </View>
 
@@ -93,7 +104,7 @@ export default function ProfileScreen() {
           accessibilityRole="button"
           accessibilityLabel="Edit profile"
         >
-          <Text style={styles.editBtnText}>Edit Profile</Text>
+          <Text style={styles.editBtnText}>Edit</Text>
         </Pressable>
       </View>
 
@@ -189,10 +200,21 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   pressed: { opacity: 0.86 },
   headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: VybeSpacing.sm,
     paddingBottom: VybeSpacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: VybeColors.hairline,
     marginBottom: VybeSpacing.md,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   eyebrow: {
     ...VybeTypeScale.telemetry,

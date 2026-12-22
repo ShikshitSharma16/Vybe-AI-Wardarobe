@@ -371,11 +371,15 @@ const styles = StyleSheet.create({
   startBtnText: {
     ...VybeTypeScale.button,
     fontSize: 13,
+    lineHeight: 17,
     color: VybeColors.obsidian,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   stopBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     minHeight: VybeLayout.touchTargetMin,
     paddingHorizontal: VybeSpacing.md,
@@ -387,11 +391,15 @@ const styles = StyleSheet.create({
   stopBtnText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12.5,
+    lineHeight: 17,
     color: VybeColors.champagne,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   interruptBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     minHeight: VybeLayout.touchTargetMin,
     paddingHorizontal: VybeSpacing.md,
@@ -401,7 +409,10 @@ const styles = StyleSheet.create({
   interruptBtnText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12.5,
+    lineHeight: 17,
     color: VybeColors.obsidian,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   vadStatusChip: {
     flexDirection: 'row',

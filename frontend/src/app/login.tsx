@@ -39,7 +39,7 @@ export default function LoginScreen() {
       const msg =
         err instanceof Error && err.message
           ? err.message
-          : 'Unable to sign in. Check your credentials and try again.';
+          : 'Check your email and password.';
       setErrorMessage(msg);
     } finally {
       setSubmitting(false);

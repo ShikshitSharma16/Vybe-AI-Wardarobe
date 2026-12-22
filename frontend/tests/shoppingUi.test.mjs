@@ -845,7 +845,7 @@ test('Task 21D: Tap to Find Products is wired across ordinary/weather/optional m
   );
 
   // Visible CTA label and invocation handler wiring
-  assert.match(rowSource, /Tap to Find Products/);
+  assert.match(rowSource, /Find Products/);
   assert.match(rowSource, /onLookupProducts\(requestPayload,\s*controller\.signal\)/);
   assert.match(rowSource, /onPress=\{\(\) => void handleFindProducts\(\)\}/);
   assert.match(rowSource, /outfitKey/);

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Linking,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -11,7 +12,6 @@ import {
 import {
   VybeColors,
   VybeFonts,
-  VybeLayout,
   VybeRadii,
   VybeSpacing,
   VybeTypeScale,
@@ -24,6 +24,7 @@ import type {
   ShoppingProductsRequest,
   ShoppingProductsResponse,
 } from '@/types/vybe';
+import { normalizeDisplayTypos } from '@/utils/assistantPresentation';
 import {
   ShoppingItemViewState,
   buildShoppingProductsRequest,
@@ -35,6 +36,7 @@ import {
   mapShoppingResponseToViewState,
 } from '@/utils/shopping';
 import { AppIcon } from './AppIcon';
+import { InfoPopover } from './InfoPopover';
 import { ToastBanner } from './ToastBanner';
 import { VybeButton } from './VybeButton';
 
@@ -314,51 +316,51 @@ export function ShoppingMissingItemRow({
           ? 'OPTIONAL WEATHER'
           : 'STYLING ADDITION';
 
+  const infoBodyParts = [
+    missing.pairsWithSummary
+      ? normalizeDisplayTypos(missing.pairsWithSummary)
+      : null,
+    missing.reason ? normalizeDisplayTypos(missing.reason) : null,
+  ].filter(Boolean);
+  const infoBody =
+    infoBodyParts.length > 0 ? infoBodyParts.join('\n\n') : null;
+
   return (
     <View style={[styles.missingRow, showDivider && styles.missingRowDivider]}>
+      {/* Row 1: Item Title + ⓘ Info Popover + Max Budget Badge */}
       <View style={styles.missingHeader}>
-        <Text style={styles.missingTitle}>{missing.label}</Text>
+        <View style={styles.missingTitleGroup}>
+          <Text style={styles.missingTitle} numberOfLines={1}>
+            {missing.label}
+          </Text>
+          <InfoPopover
+            title={missing.label}
+            badge={requirementLabel}
+            body={infoBody}
+            accessibilityLabel={`Details for ${missing.label}`}
+            action={
+              <VybeButton
+                variant={usePrimaryCtaStyle ? 'primary' : 'secondary'}
+                size="compact"
+                icon="search"
+                label={hasLoadedProducts ? 'Refresh Products' : 'Find Products'}
+                loading={isLoading}
+                loadingLabel="Searching…"
+                disabled={isLoading}
+                onPress={() => void handleFindProducts()}
+                accessibilityLabel={`Find products for ${missing.label}`}
+              />
+            }
+          />
+        </View>
         {viewState.budgetLabel ? (
           <View style={styles.budgetBadge}>
-            <Text style={styles.budgetText}>{viewState.budgetLabel}</Text>
+            <Text style={styles.budgetText} numberOfLines={1}>
+              {viewState.budgetLabel}
+            </Text>
           </View>
         ) : null}
       </View>
-
-      <View style={styles.requirementTagRow}>
-        <View
-          style={[
-            styles.requirementTagPill,
-            isEssentialMissing
-              ? styles.requirementTagEssential
-              : styles.requirementTagOptional,
-          ]}
-        >
-          <Text
-            style={[
-              styles.requirementTagText,
-              isEssentialMissing
-                ? styles.requirementTagEssentialText
-                : styles.requirementTagOptionalText,
-            ]}
-          >
-            {requirementLabel}
-          </Text>
-        </View>
-      </View>
-
-      {missing.pairsWithSummary || missing.reason ? (
-        <View style={styles.pairingMetaBox}>
-          {missing.pairsWithSummary ? (
-            <Text style={styles.pairingMetaText}>{missing.pairsWithSummary}</Text>
-          ) : null}
-          {missing.reason ? (
-            <Text style={styles.pairingReasonText} numberOfLines={2}>
-              {missing.reason}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
 
       {linkError ? (
         <ToastBanner
@@ -370,34 +372,6 @@ export function ShoppingMissingItemRow({
           style={styles.linkToast}
         />
       ) : null}
-
-      {/* On-demand live catalog lookup CTA */}
-      <View style={styles.lookupActionBar}>
-        <VybeButton
-          variant={usePrimaryCtaStyle ? 'primary' : 'secondary'}
-          size={usePrimaryCtaStyle ? 'regular' : 'compact'}
-          icon="search"
-          label={
-            hasLoadedProducts
-              ? 'Refresh Product Search'
-              : 'Tap to Find Products'
-          }
-          loading={isLoading}
-          loadingLabel="Searching catalog..."
-          disabled={isLoading}
-          onPress={() => void handleFindProducts()}
-          style={
-            usePrimaryCtaStyle ? styles.fullWidthBtn : styles.refreshBtnAlign
-          }
-          accessibilityLabel={
-            isLoading
-              ? `Finding products for ${missing.label}`
-              : viewState.status === 'idle'
-                ? `Find products for ${missing.label}`
-                : `Refresh products for ${missing.label}`
-          }
-        />
-      </View>
 
       {/* Within-budget live products */}
       {viewState.status === 'configured_within_budget' &&
@@ -484,16 +458,22 @@ export function ShoppingMissingItemRow({
         </Text>
       ) : null}
 
-      {/* Preserved verified Indian retailer search links */}
+      {/* Row 2: Compact single-line retailer pills */}
       {viewState.searchLinks.length > 0 ? (
-        <View style={styles.searchLinksBox}>
-          <Text style={styles.searchLinksLabel}>
-            RETAILER SEARCH LINKS (OPEN SEARCH PAGE)
-          </Text>
-          <View style={styles.searchLinksWrap}>
-            {viewState.searchLinks.map((link) => (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.searchLinksWrap}
+        >
+          {viewState.searchLinks.map((link) => {
+            const shortLabel = (link.label || link.retailer)
+              .replace(/^search on\s+/i, '')
+              .replace(/\s+india$/i, '')
+              .trim();
+            return (
               <Pressable
                 key={`${missing.slot}-${link.retailer}`}
+                hitSlop={4}
                 style={({ pressed }) => [
                   styles.searchLinkPill,
                   pressed && styles.pressed,
@@ -502,11 +482,13 @@ export function ShoppingMissingItemRow({
                 accessibilityRole="button"
                 accessibilityLabel={link.label}
               >
-                <Text style={styles.searchLinkText}>{link.label}</Text>
+                <Text style={styles.searchLinkText} numberOfLines={1}>
+                  {shortLabel}
+                </Text>
               </Pressable>
-            ))}
-          </View>
-        </View>
+            );
+          })}
+        </ScrollView>
       ) : null}
     </View>
   );
@@ -528,11 +510,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: VybeSpacing.xs,
   },
+  missingTitleGroup: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   missingTitle: {
     ...VybeTypeScale.cardTitle,
     fontSize: 14,
     color: VybeColors.ink,
-    flex: 1,
+    flexShrink: 1,
   },
   budgetBadge: {
     backgroundColor: VybeColors.sageMist,
@@ -771,18 +759,18 @@ const styles = StyleSheet.create({
   },
   searchLinksWrap: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 6,
+    paddingTop: VybeSpacing.xs,
   },
   searchLinkPill: {
-    minHeight: VybeLayout.touchTargetMin,
+    minHeight: 34,
     justifyContent: 'center',
     backgroundColor: VybeColors.white,
     borderWidth: 1,
     borderColor: VybeColors.inputBorder,
     borderRadius: VybeRadii.pill,
-    paddingHorizontal: VybeSpacing.md,
-    paddingVertical: 10,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 6,
   },
   searchLinkText: {
     ...VybeTypeScale.caption,

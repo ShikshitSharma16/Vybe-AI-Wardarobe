@@ -210,60 +210,39 @@ export default function WardrobeScreen() {
 
   const renderHeader = () => (
     <View style={styles.headerContainer}>
-      {/* A. Editorial Wardrobe Cover */}
+      {/* A. Clean Solid Editorial Cover with Back Button */}
       <View style={styles.editorialCover}>
-        {coverUri ? (
-          <Image
-            source={{ uri: coverUri }}
-            style={styles.coverBgImage}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-          />
-        ) : null}
-        <View
-          style={[
-            styles.coverScrim,
-            !coverUri && styles.coverScrimEmpty,
-          ]}
-        />
-
         <View style={styles.coverContent}>
+          <Pressable
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(tabs)')
+            }
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.coverBackBtn,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <AppIcon
+              name="chevron.left"
+              size={18}
+              color={VybeColors.white}
+            />
+          </Pressable>
+
           <View style={styles.coverTextCol}>
-            <Text
-              style={[
-                styles.coverCount,
-                !coverUri && styles.coverCountDark,
-              ]}
-            >
+            <Text style={styles.coverCount} numberOfLines={1}>
               {garments.length} {garments.length === 1 ? 'PIECE' : 'PIECES'}
             </Text>
-            <Text
-              style={[
-                styles.coverTitle,
-                !coverUri && styles.coverTitleDark,
-              ]}
-            >
+            <Text style={styles.coverTitle} numberOfLines={1}>
               My Wardrobe
             </Text>
-            <Text
-              style={[
-                styles.coverSubtitle,
-                !coverUri && styles.coverSubtitleDark,
-              ]}
-            >
+            <Text style={styles.coverSubtitle} numberOfLines={1}>
               Your pieces. Your style.
             </Text>
           </View>
-
-          <Pressable
-            onPress={() => router.push('/(tabs)/add')}
-            style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Add Clothing"
-          >
-            <AppIcon name="add" size={15} color={VybeColors.ink} />
-            <Text style={styles.addBtnText}>Add</Text>
-          </Pressable>
         </View>
       </View>
 
@@ -549,29 +528,26 @@ const styles = StyleSheet.create({
     paddingBottom: VybeSpacing.sm,
   },
   editorialCover: {
-    height: 112,
-    borderRadius: VybeRadii.sm,
+    borderRadius: VybeRadii.md,
     overflow: 'hidden',
     position: 'relative',
-    justifyContent: 'flex-end',
-    backgroundColor: VybeColors.linen,
-  },
-  coverBgImage: {
-    ...StyleSheet.absoluteFill,
-  },
-  coverScrim: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: VybeAlpha.obsidianOverlay48,
-  },
-  coverScrimEmpty: {
-    backgroundColor: VybeColors.linen,
+    justifyContent: 'center',
+    backgroundColor: VybeColors.inkStrong,
   },
   coverContent: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: VybeSpacing.sm,
     paddingHorizontal: VybeSpacing.md,
     paddingVertical: VybeSpacing.md,
+  },
+  coverBackBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeAlpha.whiteTint08,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   coverTextCol: {
     flex: 1,

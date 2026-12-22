@@ -76,7 +76,7 @@ export function ScreenContainer({
     toNumber(callerPadding);
 
   const safeTop = edges.includes('top')
-    ? insets.top + Math.max(resolvedCallerTop ?? VybeSpacing.sm, VybeSpacing.sm)
+    ? Math.max(resolvedCallerTop ?? VybeSpacing.sm, VybeSpacing.sm)
     : (resolvedCallerTop ?? 0);
 
   const safeBottom = edges.includes('bottom')
@@ -123,28 +123,33 @@ export function ScreenContainer({
   }
 
   return (
-    <ScrollView
-      style={[styles.base, { backgroundColor }, style]}
-      contentContainerStyle={[
-        styles.scrollContent,
-        restCallerContentStyle,
-        {
-          paddingTop: safeTop,
-          paddingBottom: safeBottom,
-          paddingLeft: safeLeft,
-          paddingRight: safeRight,
-        },
-      ]}
-      showsVerticalScrollIndicator={false}
-      refreshControl={refreshControl}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-    >
-      <View style={[styles.innerWidth, { maxWidth: maxContentWidth }]}>
-        {children}
-      </View>
-    </ScrollView>
+    <View style={[styles.base, { backgroundColor }]}>
+      {edges.includes('top') && insets.top > 0 ? (
+        <View style={{ height: insets.top, backgroundColor }} />
+      ) : null}
+      <ScrollView
+        style={[styles.base, { backgroundColor }, style]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          restCallerContentStyle,
+          {
+            paddingTop: safeTop,
+            paddingBottom: safeBottom,
+            paddingLeft: safeLeft,
+            paddingRight: safeRight,
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+      >
+        <View style={[styles.innerWidth, { maxWidth: maxContentWidth }]}>
+          {children}
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 

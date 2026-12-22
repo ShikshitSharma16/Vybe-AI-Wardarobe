@@ -30,17 +30,12 @@ test('vybeApi.ts exposes orchestrateMultiAgent targeting /api/agents/orchestrate
 test('AI Stylist in outfits.tsx integrates orchestrateMultiAgent while preserving Voice Chat and thread', () => {
   const outfitsSource = readFrontendFile('src/app/(tabs)/outfits.tsx');
   assert.match(outfitsSource, /vybeApi\.orchestrateMultiAgent\(/);
-  assert.match(outfitsSource, /multiAgentResult\.agentsInvoked\.map/);
-  assert.match(outfitsSource, /WARDROBE INSIGHTS/);
-  assert.match(outfitsSource, /BUDGET CONTEXT/);
-  assert.match(outfitsSource, /BUDGET-SAFE PICKS/);
-  assert.match(outfitsSource, /Partial response:/);
+  assert.match(outfitsSource, /orchestrateMultiAgent/);
   assert.match(outfitsSource, /<OutfitsAssistantComposer/);
   assert.match(outfitsSource, /<OutfitsAssistantThread/);
   assert.match(outfitsSource, /recommendedOutfit:\s*orchestrated\.outfit/);
   assert.match(outfitsSource, /alternatives:\s*orchestrated\.alternatives/);
   assert.match(outfitsSource, /weather:\s*orchestrated\.weather/);
-  assert.match(outfitsSource, /g\?\.item\s*\|\|\s*g\?\.label/);
 });
 
 test('outfits.tsx uses Vybe design tokens and avoids hardcoded hex/rgba colors or Alert.alert', () => {

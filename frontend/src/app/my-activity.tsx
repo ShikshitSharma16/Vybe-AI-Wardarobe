@@ -114,10 +114,10 @@ export default function MyActivityScreen() {
           <AppIcon name="layers" size={20} color={VybeColors.atelierOlive} />
           <View style={styles.flexOne}>
             <Text style={styles.rowTitle}>Saved Outfits</Text>
-            <Text style={styles.rowSub}>
+            <Text style={styles.rowSub} numberOfLines={1}>
               {stats
-                ? `${stats.savedOutfitsCount} saved looks · ${stats.totalWears} total wears`
-                : 'Browse saved looks and outfit studio'}
+                ? `${stats.savedOutfitsCount} saved ${stats.savedOutfitsCount === 1 ? 'look' : 'looks'} · ${stats.totalWears} ${stats.totalWears === 1 ? 'wear' : 'wears'}`
+                : 'Browse saved looks'}
             </Text>
           </View>
           <AppIcon name="chevron_right" size={16} color={VybeColors.mutedStone} />
@@ -132,10 +132,10 @@ export default function MyActivityScreen() {
           <AppIcon name="history" size={20} color={VybeColors.atelierOlive} />
           <View style={styles.flexOne}>
             <Text style={styles.rowTitle}>Wear History</Text>
-            <Text style={styles.rowSub}>
-              {recentHistory[0]
-                ? `Latest: ${recentHistory[0].outfitTitle}`
-                : 'Review worn ensembles & timestamps'}
+            <Text style={styles.rowSub} numberOfLines={1}>
+              {recentHistory.length > 0
+                ? `${recentHistory.length} logged ${recentHistory.length === 1 ? 'look' : 'looks'}`
+                : 'Review worn looks'}
             </Text>
           </View>
           <AppIcon name="chevron_right" size={16} color={VybeColors.mutedStone} />
@@ -149,12 +149,12 @@ export default function MyActivityScreen() {
         >
           <AppIcon name="bag" size={20} color={VybeColors.atelierOlive} />
           <View style={styles.flexOne}>
-            <Text style={styles.rowTitle}>
-              Shopping Budget &amp; Purchase History
+            <Text style={styles.rowTitle} numberOfLines={1}>
+              Shopping &amp; Budget
             </Text>
-            <Text style={styles.rowSub}>
+            <Text style={styles.rowSub} numberOfLines={1}>
               {shopping
-                ? `Budget: ${formatInr(shopping.budget.activeMonthlyBudgetInr)} · ${shopping.purchases.length} orders`
+                ? `Budget: ${formatInr(shopping.budget.activeMonthlyBudgetInr)} · ${shopping.purchases.length} ${shopping.purchases.length === 1 ? 'order' : 'orders'}`
                 : 'Open Shopping Intelligence'}
             </Text>
           </View>

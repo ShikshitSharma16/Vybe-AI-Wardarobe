@@ -250,8 +250,8 @@ export function StyleCheckModal({
         </Pressable>
       ) : (
         <VybeTextInput
-          label="STYLING NOTES (OPTIONAL)"
-          placeholder="Any context? (e.g. evening outdoor reception)"
+          label="Notes (optional)"
+          placeholder="e.g. Outdoor evening event"
           value={styleCheckNotes}
           onChangeText={onNotesChange}
           onClear={() => onNotesChange('')}

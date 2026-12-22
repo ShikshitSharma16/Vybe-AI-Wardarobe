@@ -486,8 +486,8 @@ export default function MyStyleScreen() {
           <View style={styles.switchRow}>
             <View style={styles.flexOne}>
               <Text style={styles.switchTitle}>Personalized Styling</Text>
-              <Text style={styles.helper}>
-                Adapt outfit ranking ({acceptedColorsCount} color, {acceptedOccasionsCount} occasion signals)
+              <Text style={styles.helper} numberOfLines={1}>
+                {acceptedColorsCount} color · {acceptedOccasionsCount} occasion signals
               </Text>
             </View>
             <Switch

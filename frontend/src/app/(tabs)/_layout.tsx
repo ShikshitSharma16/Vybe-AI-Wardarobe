@@ -84,6 +84,7 @@ export default function TabsLayout() {
         name="add"
         options={{
           title: 'Add',
+          tabBarLabel: () => null,
           tabBarAccessibilityLabel: 'Add clothing tab',
           tabBarIcon: ({ focused }) => (
             <View
@@ -94,7 +95,7 @@ export default function TabsLayout() {
             >
               <AppIcon
                 name="add"
-                size={20}
+                size={24}
                 color={focused ? VybeColors.canvas : VybeColors.white}
               />
             </View>
@@ -160,13 +161,14 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   addCenterPill: {
-    width: 44,
-    height: 30,
+    width: 48,
+    height: 48,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.inkStrong,
     alignItems: 'center',
     justifyContent: 'center',
-    ...VybeElevation.subtleCard,
+    marginTop: 6,
+    ...VybeElevation.elevatedHero,
   },
   addCenterPillActive: {
     backgroundColor: VybeColors.accent,

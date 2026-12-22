@@ -15,6 +15,21 @@ const DETAIL_REQUEST_PATTERN =
 const REDUNDANT_LEAD_PATTERN =
   /^(based on your (current )?(wardrobe|clothes|closet|preferences)( and weather)?[,:\s-]+|here(?:'s| is) (?:a|an|your|my) [^:.\n]{3,60}[:.\s-]+|i recommend this [^:.\n]{3,60}[:.\s-]+)/i;
 
+const DISPLAY_TYPO_FIXES: [RegExp, string][] = [
+  [/\bhoddie\b/gi, 'Hoodie'],
+  [/\bbkack\b/gi, 'Black'],
+  [/\btshirt\b/gi, 'T-Shirt'],
+];
+
+export function normalizeDisplayTypos(text: string): string {
+  if (!text || typeof text !== 'string') return '';
+  let result = text;
+  for (const [pattern, replacement] of DISPLAY_TYPO_FIXES) {
+    result = result.replace(pattern, replacement);
+  }
+  return result;
+}
+
 export function isExplicitDetailRequest(promptText?: string | null): boolean {
   if (!promptText || typeof promptText !== 'string') return false;
   return DETAIL_REQUEST_PATTERN.test(promptText);
@@ -27,7 +42,8 @@ export function formatConciseStylistMessage(
     hasVisualOutfit?: boolean;
   } = {}
 ): ConciseStylistMessageResult {
-  const fullText = typeof rawText === 'string' ? rawText.trim() : '';
+  const fullText =
+    typeof rawText === 'string' ? normalizeDisplayTypos(rawText.trim()) : '';
   if (!fullText) {
     return { text: '', fullText: '', wasCondensed: false };
   }

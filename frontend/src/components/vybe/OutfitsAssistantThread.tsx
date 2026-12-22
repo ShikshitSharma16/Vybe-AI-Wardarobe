@@ -35,7 +35,6 @@ import {
   OutfitRecommendationCard,
   OutfitWearFeedbackPayload,
 } from './OutfitRecommendationCard';
-import { SectionCard } from './SectionCard';
 import { ShoppingMissingItemRow } from './ShoppingMissingItemRow';
 import { VybeButton } from './VybeButton';
 
@@ -111,18 +110,7 @@ export function OutfitsAssistantThread({
   return (
     <>
       {messages.length > 0 ? (
-        <SectionCard
-          variant="elevated"
-          padding={VybeSpacing.md}
-          style={styles.threadCard}
-        >
-          <View style={styles.threadHeader}>
-            <Text style={styles.threadHeaderEyebrow}>STYLING DIALOGUE</Text>
-            <Text style={styles.threadCountMeta}>
-              {messages.length} {messages.length === 1 ? 'MESSAGE' : 'MESSAGES'}
-            </Text>
-          </View>
-
+        <View style={styles.threadSection}>
           <View style={styles.threadContainer}>
             {messages.map((msg, idx) => {
               const isUser = msg.role === 'user';
@@ -215,7 +203,7 @@ export function OutfitsAssistantThread({
               />
             </View>
           ) : null}
-        </SectionCard>
+        </View>
       ) : null}
 
       {inspectedOutfit ? (
@@ -436,6 +424,9 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.85,
     transform: [{ scale: VybeMotion.pressScale }],
+  },
+  threadSection: {
+    marginBottom: VybeSpacing.md,
   },
   threadCard: {
     marginBottom: VybeSpacing.md,

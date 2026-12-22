@@ -529,7 +529,7 @@ export default function ShoppingIntelligenceScreen() {
             leftIcon="search"
             value={dealQuery}
             onChangeText={setDealQuery}
-            placeholder="Search white shirt, sneakers, jackets..."
+            placeholder="Search shirts, shoes..."
             onClear={() => setDealQuery('')}
             returnKeyType="search"
             onSubmitEditing={() => void handleSearchDeals()}
@@ -728,7 +728,7 @@ export default function ShoppingIntelligenceScreen() {
               pieces worn ·{' '}
               {overview.roiSummary.averageCostPerWearInr !== null
                 ? `Avg ₹${Math.round(overview.roiSummary.averageCostPerWearInr)}/wear`
-                : 'Add prices to unlock avg cost/wear'}
+                : 'Add prices for cost/wear'}
             </Text>
           </SectionCard>
         ) : null}
@@ -855,8 +855,8 @@ export default function ShoppingIntelligenceScreen() {
 
           {!salesResponse ? (
             <SectionCard variant="elevated" padding={VybeSpacing.md}>
-              <Text style={styles.helperText}>
-                Search above or tap Shop Deals to discover live wardrobe-matched products within your remaining budget.
+              <Text style={styles.helperText} numberOfLines={1}>
+                Tap Shop Deals to see picks in budget.
               </Text>
             </SectionCard>
           ) : salesResponse.deals.length === 0 ? (
@@ -948,7 +948,7 @@ export default function ShoppingIntelligenceScreen() {
                 {salesResponse.retailerSearchLinks.map((lnk) => (
                   <VybeButton
                     key={lnk.retailer}
-                    label={lnk.label || lnk.retailer}
+                    label={(lnk.label || lnk.retailer).replace(/^search on\s+/i, '').trim()}
                     variant="secondary"
                     size="compact"
                     onPress={() => void openExternalUrl(lnk.url, lnk.retailer)}

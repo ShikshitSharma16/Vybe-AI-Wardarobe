@@ -71,14 +71,16 @@ export function VybeButton({
 
   const fgColor =
     variant === 'primary'
-      ? VybeColors.canvas
+      ? VybeColors.white
       : variant === 'olive'
         ? VybeColors.white
         : variant === 'gold'
           ? VybeColors.obsidian
-          : variant === 'destructive'
-            ? VybeColors.error
-            : VybeColors.ink;
+          : variant === 'secondary'
+            ? VybeColors.accent
+            : variant === 'destructive'
+              ? VybeColors.error
+              : VybeColors.ink;
 
   const rippleTone =
     variant === 'primary' || variant === 'olive'
@@ -183,14 +185,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: VybeSpacing.xs,
+    minHeight: 20,
   },
   primary: {
-    backgroundColor: VybeColors.charcoal,
+    backgroundColor: VybeColors.inkStrong,
+    ...VybeElevation.subtleCard,
   },
   secondary: {
-    backgroundColor: VybeColors.white,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
+    backgroundColor: VybeColors.accentTint,
+    borderWidth: 1,
+    borderColor: VybeColors.accentBorder,
   },
   gold: {
     backgroundColor: VybeColors.softGold,
@@ -220,8 +224,12 @@ const styles = StyleSheet.create({
       },
   label: {
     ...VybeTypeScale.button,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   compactLabel: {
     fontSize: 13,
+    lineHeight: 17,
   },
 });

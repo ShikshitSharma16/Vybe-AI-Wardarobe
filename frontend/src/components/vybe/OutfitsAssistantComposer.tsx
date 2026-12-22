@@ -1,8 +1,15 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import {
   VybeColors,
-  VybeLayout,
+  VybeFonts,
   VybeMotion,
   VybeRadii,
   VybeSpacing,
@@ -14,23 +21,21 @@ import {
   formatRecordingDuration,
 } from '@/utils/voiceAssistant';
 import { AppIcon } from './AppIcon';
-import { VoiceStylistPanel } from './VoiceStylistPanel';
 import { VybeTextInput } from './VybeTextInput';
 
-const ASSISTANT_PRESETS = [
-  'What should I wear today?',
-  'Cold weather outfit',
+export const STYLIST_STARTER_PROMPTS = [
   'Formal evening outfit',
-  'Smart office dark palette',
+  'Smart casual for 13°C',
+  'Style my black trousers',
+  'Cold weather outfit',
 ];
 
 const FOLLOWUP_QUICK_CHIPS = [
-  'Another option',
-  'Weather layers?',
-  'Afternoon comfort?',
-  'Missing for winter?',
   'More formal',
+  'Weather layers?',
   'Avoid black',
+  'Another option',
+  'Missing for winter?',
 ];
 
 type OutfitsAssistantComposerProps = {
@@ -52,8 +57,9 @@ type OutfitsAssistantComposerProps = {
 };
 
 /**
- * Clean Gemini/ChatGPT-inspired AI Stylist composer pairing a unified rounded
- * multiline input + integrated send button with hands-free voice controls.
+ * Sleek ChatGPT-style bottom pill composer with expanding text input,
+ * inline Voice Mode microphone icon, circular Up-Arrow Send button,
+ * and pinned horizontal single-line follow-up chips.
  */
 export function OutfitsAssistantComposer({
   hasActiveConversation,
@@ -78,78 +84,60 @@ export function OutfitsAssistantComposer({
     voiceState === 'transcribing';
 
   const canSend = !composerLocked && assistantPrompt.trim().length > 0;
+  const isListening =
+    voiceChatActive || voiceState === 'recording' || voiceState === 'transcribing';
+
+  const voiceStatusText = voiceError
+    ? voiceError
+    : voiceState === 'transcribing'
+      ? 'Transcribing…'
+      : voiceState === 'recording'
+        ? `Listening · ${formatRecordingDuration(recordingDurationMillis)}`
+        : voiceSessionState === 'speaking' || isSpeakingReply
+          ? 'Speaking · Tap to interrupt'
+          : voiceChatActive
+            ? 'Voice on · Listening'
+            : null;
 
   return (
     <View style={styles.root}>
-      {/* Unified Rounded Chat Input Bar */}
-      <View style={styles.inputBar}>
-        <VybeTextInput
-          placeholder={
-            hasActiveConversation
-              ? 'Ask a follow-up (e.g., avoid black, add jacket)...'
-              : 'Ask what to wear for an event or weather...'
-          }
-          value={assistantPrompt}
-          onChangeText={onChangePrompt}
-          multiline
-          editable={voiceState !== 'recording' && voiceState !== 'transcribing'}
-          accessibilityLabel="Styling prompt input"
-          containerStyle={styles.inputContainer}
-          inputWrapperStyle={styles.inputInner}
-          style={styles.inputText}
-        />
-
-        <Pressable
-          onPress={() => onSubmitPrompt()}
-          disabled={composerLocked}
-          hitSlop={6}
-          android_ripple={getMaterialRipple('dark', true)}
-          style={({ pressed }) => [
-            styles.sendCircle,
-            canSend ? styles.sendCircleActive : styles.sendCircleMuted,
-            pressed && !composerLocked && styles.pressed,
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel={
-            hasActiveConversation ? 'Send styling follow-up' : 'Get styling advice'
-          }
-          accessibilityState={{ disabled: composerLocked, busy: assistantLoading }}
-        >
-          {assistantLoading ? (
-            <ActivityIndicator size="small" color={VybeColors.white} />
-          ) : (
-            <AppIcon
-              name="send"
-              size={18}
-              color={VybeColors.white}
-              active
+      {/* Compact inline voice status strip (only visible while voice is active or errored) */}
+      {voiceStatusText ? (
+        <View style={styles.voiceStatusRow}>
+          <Pressable
+            onPress={() => {
+              if (voiceError) onDismissVoiceError();
+              else if (isSpeakingReply || voiceSessionState === 'speaking') {
+                onInterruptVoice();
+              } else {
+                onStopOneOffSpeech();
+              }
+            }}
+            style={styles.voiceStatusPill}
+            accessibilityRole="button"
+            accessibilityLabel={voiceStatusText}
+          >
+            <View
+              style={[
+                styles.statusDot,
+                voiceError ? styles.statusDotError : styles.statusDotActive,
+              ]}
             />
-          )}
-        </Pressable>
-      </View>
+            <Text style={styles.voiceStatusText} numberOfLines={1}>
+              {voiceStatusText}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
 
-      {/* Hands-free Voice Chat Controls */}
-      <VoiceStylistPanel
-        voiceChatActive={voiceChatActive}
-        voiceState={voiceState}
-        voiceSessionState={voiceSessionState}
-        isSpeakingReply={isSpeakingReply}
-        assistantLoading={assistantLoading}
-        recordingDurationLabel={formatRecordingDuration(recordingDurationMillis)}
-        voiceError={voiceError}
-        startLabel="Start Voice Chat"
-        stopLabel="Stop Voice Chat"
-        interruptLabel="Interrupt / Speak Now"
-        onToggleVoiceChat={onToggleVoiceChat}
-        onInterrupt={onInterruptVoice}
-        onStopOneOffSpeech={onStopOneOffSpeech}
-        onDismissError={onDismissVoiceError}
-      />
-
-      {/* Compact Quick Prompt Chips */}
-      <View style={styles.presetList}>
-        {(hasActiveConversation ? FOLLOWUP_QUICK_CHIPS : ASSISTANT_PRESETS).map(
-          (preset) => (
+      {/* Pinned single-line horizontal follow-up chips during active conversation */}
+      {hasActiveConversation ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.followupRow}
+        >
+          {FOLLOWUP_QUICK_CHIPS.map((preset) => (
             <Pressable
               key={preset}
               hitSlop={6}
@@ -162,10 +150,78 @@ export function OutfitsAssistantComposer({
               accessibilityRole="button"
               accessibilityLabel={preset}
             >
-              <Text style={styles.presetText}>{preset}</Text>
+              <Text style={styles.presetText} numberOfLines={1}>
+                {preset}
+              </Text>
             </Pressable>
-          )
-        )}
+          ))}
+        </ScrollView>
+      ) : null}
+
+      {/* Sleek Pill-Shaped Input Bar with inline Mic + Send Up-Arrow */}
+      <View style={styles.inputBar}>
+        <VybeTextInput
+          placeholder="Ask your stylist..."
+          value={assistantPrompt}
+          onChangeText={onChangePrompt}
+          multiline
+          editable={voiceState !== 'recording' && voiceState !== 'transcribing'}
+          accessibilityLabel="Styling prompt input"
+          containerStyle={styles.inputContainer}
+          inputWrapperStyle={styles.inputInner}
+          style={styles.inputText}
+        />
+
+        <View style={styles.inlineActions}>
+          <Pressable
+            onPress={onToggleVoiceChat}
+            hitSlop={6}
+            android_ripple={getMaterialRipple('light', true)}
+            style={({ pressed }) => [
+              styles.micCircle,
+              isListening && styles.micCircleActive,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={isListening ? 'Stop voice mode' : 'Start voice mode'}
+            accessibilityState={{ selected: isListening }}
+          >
+            <AppIcon
+              name={isListening ? 'stop.circle' : 'mic'}
+              size={18}
+              color={isListening ? VybeColors.white : VybeColors.inkStrong}
+              active={isListening}
+            />
+          </Pressable>
+
+          <Pressable
+            onPress={() => onSubmitPrompt()}
+            disabled={composerLocked}
+            hitSlop={6}
+            android_ripple={getMaterialRipple('dark', true)}
+            style={({ pressed }) => [
+              styles.sendCircle,
+              canSend ? styles.sendCircleActive : styles.sendCircleMuted,
+              pressed && !composerLocked && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={
+              hasActiveConversation ? 'Send follow-up' : 'Send message'
+            }
+            accessibilityState={{ disabled: composerLocked, busy: assistantLoading }}
+          >
+            {assistantLoading ? (
+              <ActivityIndicator size="small" color={VybeColors.white} />
+            ) : (
+              <AppIcon
+                name="send"
+                size={17}
+                color={VybeColors.white}
+                active
+              />
+            )}
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -173,74 +229,131 @@ export function OutfitsAssistantComposer({
 
 const styles = StyleSheet.create({
   root: {
-    marginBottom: VybeSpacing.md,
-    gap: VybeSpacing.sm,
+    gap: VybeSpacing.xs,
+    paddingTop: VybeSpacing.xs,
+  },
+  voiceStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  voiceStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: VybeColors.white,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 5,
+    borderRadius: VybeRadii.pill,
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: VybeRadii.pill,
+  },
+  statusDotActive: {
+    backgroundColor: VybeColors.accent,
+  },
+  statusDotError: {
+    backgroundColor: VybeColors.error,
+  },
+  voiceStatusText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 12,
+    color: VybeColors.inkStrong,
+    maxWidth: 260,
+  },
+  followupRow: {
+    flexDirection: 'row',
+    gap: VybeSpacing.xs,
+    paddingVertical: 2,
+  },
+  presetPill: {
+    minHeight: 34,
+    justifyContent: 'center',
+    backgroundColor: VybeColors.white,
+    borderRadius: VybeRadii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: 6,
+  },
+  presetText: {
+    fontFamily: VybeFonts.sansMedium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: VybeColors.slateInk,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   inputBar: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.xl,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: VybeRadii.pill,
+    borderWidth: 1,
     borderColor: VybeColors.hairline,
     paddingLeft: VybeSpacing.md,
-    paddingRight: 8,
-    paddingVertical: 7,
+    paddingRight: 6,
+    paddingVertical: 6,
+    minHeight: 50,
     gap: VybeSpacing.xs,
   },
   inputContainer: {
     flex: 1,
+    justifyContent: 'center',
   },
   inputInner: {
     backgroundColor: 'transparent',
     borderWidth: 0,
-    minHeight: 38,
+    minHeight: 36,
+    alignItems: 'center',
     paddingHorizontal: 0,
     paddingVertical: 0,
   },
   inputText: {
+    minHeight: 24,
     paddingTop: 6,
     paddingBottom: 6,
-    maxHeight: 112,
+    maxHeight: 108,
     fontSize: 15,
     lineHeight: 20,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
+  inlineActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  micCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.canvas,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  micCircleActive: {
+    backgroundColor: VybeColors.inkStrong,
   },
   sendCircle: {
-    width: 38,
-    height: 38,
+    width: 36,
+    height: 36,
     borderRadius: VybeRadii.pill,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   sendCircleActive: {
-    backgroundColor: VybeColors.obsidian,
+    backgroundColor: VybeColors.inkStrong,
   },
   sendCircleMuted: {
-    backgroundColor: VybeColors.atelierOlive,
-    opacity: 0.78,
+    backgroundColor: VybeColors.mutedSage,
+    opacity: 0.72,
   },
   pressed: {
     opacity: 0.85,
     transform: [{ scale: VybeMotion.pressScale }],
-  },
-  presetList: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: VybeSpacing.xs,
-  },
-  presetPill: {
-    minHeight: VybeLayout.touchTargetMin - 8,
-    justifyContent: 'center',
-    backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.pill,
-    paddingHorizontal: VybeSpacing.md,
-    paddingVertical: 6,
-    overflow: 'hidden',
-  },
-  presetText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: VybeColors.slateInk,
   },
 });

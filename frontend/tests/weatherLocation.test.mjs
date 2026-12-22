@@ -81,7 +81,7 @@ test('2. Weather API, AI Stylist & Voice Chat wiring, Profile fallback city, and
   assert.match(outfitsScreenSource, /weatherLocationInput/);
   assert.match(outfitsScreenSource, /weatherPayload/);
   assert.match(outfitsScreenSource, /Open-Meteo\.com/);
-  assert.match(assistantComposerSource, /What should I wear today\?/);
+  assert.match(assistantComposerSource, /Formal evening outfit/);
   assert.match(outfitsScreenSource, /askAssistantRef\.current\(transcript\)/);
 
   // Profile preserves Default Weather City fallback without new native packages

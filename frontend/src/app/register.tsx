@@ -32,7 +32,7 @@ export default function RegisterScreen() {
       return;
     }
     if (password.length < 8) {
-      setErrorMessage('Password must be at least 8 characters with a letter and number.');
+      setErrorMessage('Use 8+ chars with a letter and number.');
       return;
     }
 
@@ -101,7 +101,7 @@ export default function RegisterScreen() {
             setErrorMessage(null);
             setPassword(text);
           }}
-          placeholder="At least 8 characters (letters + numbers)"
+          placeholder="8+ chars (letters + numbers)"
           secureTextEntry
           autoCapitalize="none"
           accessibilityLabel="Password"

@@ -125,29 +125,23 @@ export function OutfitsModeTabs({
           ]}
           onPress={onOpenStyleCheck}
           accessibilityRole="button"
-          accessibilityLabel="Check a New Outfit Photo"
+          accessibilityLabel="Style Check"
         >
           <View style={styles.standaloneIconRing}>
             <AppIcon
               name="photo_camera"
-              size={18}
-              color={VybeColors.champagneBronze}
+              size={16}
+              color={VybeColors.accent}
             />
           </View>
-          <View style={styles.flexOne}>
-            <Text style={styles.standaloneCheckEyebrow}>VISUAL STYLE CHECK</Text>
-            <Text style={styles.standaloneCheckTitle}>
-              Check a New Outfit Photo
-            </Text>
-          </View>
-          <View style={styles.standaloneLaunchBadge}>
-            <AppIcon
-              name="eye"
-              size={14}
-              color={VybeColors.champagne}
-            />
-            <Text style={styles.standaloneLaunchText}>CRITIQUE</Text>
-          </View>
+          <Text style={styles.standaloneCheckTitle} numberOfLines={1}>
+            Style Check
+          </Text>
+          <AppIcon
+            name="chevron_right"
+            size={16}
+            color={VybeColors.mutedStone}
+          />
         </Pressable>
       ) : null}
     </View>
@@ -198,53 +192,32 @@ const styles = StyleSheet.create({
     color: VybeColors.white,
   },
   standaloneCheckBar: {
-    minHeight: VybeLayout.touchTargetMin + 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: VybeSpacing.sm,
-    backgroundColor: VybeColors.linen,
-    borderRadius: VybeRadii.lg,
-    borderWidth: 1,
-    borderColor: VybeColors.warmTaupe,
-    paddingHorizontal: VybeSpacing.md,
-    paddingVertical: VybeSpacing.sm,
-    marginBottom: VybeSpacing.md,
+    backgroundColor: VybeColors.white,
+    borderRadius: VybeRadii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: VybeColors.hairline,
+    paddingHorizontal: VybeSpacing.sm,
+    paddingVertical: VybeSpacing.xs,
+    marginBottom: VybeSpacing.sm,
   },
   standaloneIconRing: {
-    width: 38,
-    height: 38,
+    width: 32,
+    height: 32,
     borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.white,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
+    backgroundColor: VybeColors.accentTint,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  standaloneCheckEyebrow: {
-    ...VybeTypeScale.eyebrow,
-    fontSize: 12,
-    letterSpacing: 0.3,
-    color: VybeColors.champagneBronze,
-  },
   standaloneCheckTitle: {
+    flex: 1,
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 14,
-    lineHeight: 19,
-    color: VybeColors.ink,
-    marginTop: 1,
-  },
-  standaloneLaunchBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.xs,
-    paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: 8,
-  },
-  standaloneLaunchText: {
-    ...VybeTypeScale.telemetry,
-    fontSize: 12,
-    color: VybeColors.champagne,
+    fontSize: 13.5,
+    lineHeight: 18,
+    color: VybeColors.inkStrong,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
 });

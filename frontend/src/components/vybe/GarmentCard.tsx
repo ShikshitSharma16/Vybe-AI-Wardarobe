@@ -198,12 +198,12 @@ const styles = StyleSheet.create({
   captionBlock: {
     height: 30,
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   name: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 13,
-    lineHeight: 17,
+    fontSize: 12,
+    lineHeight: 16,
     color: VybeColors.ink,
   },
 });

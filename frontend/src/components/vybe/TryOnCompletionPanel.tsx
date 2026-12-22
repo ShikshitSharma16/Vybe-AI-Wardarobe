@@ -24,6 +24,7 @@ import type {
   TryOnEvaluateResponse,
   TryOnEvaluatedItem,
 } from '@/types/vybe';
+import { normalizeDisplayTypos } from '@/utils/assistantPresentation';
 import { getShoppingItemLookupKey } from '@/utils/shopping';
 import { resolveGarmentCatalogueDisplay } from '@/utils/cataloguePresentation';
 import { AppIcon } from './AppIcon';
@@ -132,7 +133,7 @@ export function TryOnCompletionPanel({
           </View>
 
           <Text style={styles.itemName} numberOfLines={1}>
-            {item.garment.name}
+            {normalizeDisplayTypos(item.garment.name)}
           </Text>
 
           <View style={styles.swatchRow}>
@@ -292,7 +293,7 @@ export function TryOnCompletionPanel({
                     </View>
                   </View>
                   <Text style={styles.availName} numberOfLines={1}>
-                    {item.garment.name}
+                    {normalizeDisplayTypos(item.garment.name)}
                   </Text>
                   <Text style={styles.availCat} numberOfLines={1}>
                     {item.garment.category}
@@ -606,7 +607,11 @@ const styles = StyleSheet.create({
   addActionText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
+    lineHeight: 16,
     color: VybeColors.white,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   removeActionBtn: {
     minHeight: VybeLayout.touchTargetMin,
@@ -621,7 +626,11 @@ const styles = StyleSheet.create({
   removeActionText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
+    lineHeight: 16,
     color: VybeColors.slateInk,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   altScrollRow: {
     gap: VybeSpacing.xs,
