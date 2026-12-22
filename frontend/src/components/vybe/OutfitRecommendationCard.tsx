@@ -240,10 +240,7 @@ export function OutfitRecommendationCard({
           </Text>
         </View>
 
-        <View style={styles.scoreBadge}>
-          <Text style={styles.scoreText} numberOfLines={1}>
-            {safeMatchScore}%
-          </Text>
+        <View style={styles.infoIconBtn}>
           <InfoPopover
             title={`${safeMatchScore}% Match`}
             badge={outfit.occasion || 'Casual'}
@@ -251,8 +248,8 @@ export function OutfitRecommendationCard({
               outfit.explanation ||
               'Scored on color harmony, occasion fit, season, and your saved preferences.'
             }
-            iconSize={13}
-            iconColor={VybeColors.white}
+            iconSize={18}
+            iconColor={VybeColors.mutedStone}
             accessibilityLabel="About this match score"
           />
         </View>
@@ -568,7 +565,7 @@ export function OutfitRecommendationCard({
         <View style={styles.missingBox}>
           <View style={styles.missingHeaderRow}>
             <Text style={styles.subLabel}>
-              SUGGESTED MISSING ITEMS &amp; SHOPPING
+              MISSING ITEMS
             </Text>
             <View style={styles.missingCountBadge}>
               <Text style={styles.missingCountText}>
@@ -917,25 +914,13 @@ const styles = StyleSheet.create({
     ...VybeTypeScale.lookTitle,
     color: VybeColors.ink,
   },
-  scoreBadge: {
-    flexDirection: 'row',
+  infoIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: VybeRadii.pill,
+    backgroundColor: VybeColors.canvas,
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: VybeColors.atelierOlive,
-    paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: VybeSpacing.xs,
-    borderRadius: VybeRadii.xs,
-  },
-  scoreLabel: {
-    fontFamily: VybeFonts.sansMedium,
-    fontSize: 12,
-    letterSpacing: 0.6,
-    color: VybeAlpha.whiteMuted86,
-  },
-  scoreText: {
-    ...VybeTypeScale.telemetry,
-    color: VybeColors.white,
-    marginTop: 1,
+    justifyContent: 'center',
   },
   subLabel: {
     ...VybeTypeScale.eyebrow,
