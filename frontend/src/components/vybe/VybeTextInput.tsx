@@ -139,9 +139,9 @@ export function VybeTextInput({
 const styles = StyleSheet.create({
   label: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.2,
+    letterSpacing: 0.3,
     color: VybeColors.slateInk,
-    marginBottom: VybeSpacing.xxs + 2,
+    marginBottom: VybeSpacing.xs,
   },
   helper: {
     ...VybeTypeScale.caption,
@@ -155,7 +155,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingHorizontal: VybeSpacing.md,
   },
   wrapperLight: {
     backgroundColor: VybeColors.canvas,

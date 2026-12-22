@@ -264,7 +264,7 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.85 },
   disabled: { opacity: 0.6 },
   controlsStrip: {
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
     paddingBottom: VybeSpacing.sm,
     marginBottom: VybeSpacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -314,7 +314,7 @@ const styles = StyleSheet.create({
   },
   generateIconText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.white,
   },
   seasonRow: {
@@ -334,7 +334,7 @@ const styles = StyleSheet.create({
   },
   seasonChipText: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   seasonChipTextActive: {
@@ -343,19 +343,19 @@ const styles = StyleSheet.create({
   },
   engineLabel: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   seasonFallbackNote: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   lookbookFeed: {
     gap: VybeSpacing.md,
   },
   sectionWrap: {
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -364,8 +364,8 @@ const styles = StyleSheet.create({
   },
   sectionEyebrow: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10,
-    letterSpacing: 1.4,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.mutedStone,
   },
   sectionAction: {

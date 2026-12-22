@@ -102,6 +102,7 @@ export function OutfitsAssistantComposer({
         <Pressable
           onPress={() => onSubmitPrompt()}
           disabled={composerLocked}
+          hitSlop={6}
           android_ripple={getMaterialRipple('dark', true)}
           style={({ pressed }) => [
             styles.sendCircle,
@@ -151,6 +152,7 @@ export function OutfitsAssistantComposer({
           (preset) => (
             <Pressable
               key={preset}
+              hitSlop={6}
               android_ripple={getMaterialRipple('light')}
               style={({ pressed }) => [
                 styles.presetPill,
@@ -181,7 +183,7 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.xl,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: VybeColors.hairline,
-    paddingLeft: VybeSpacing.sm + 4,
+    paddingLeft: VybeSpacing.md,
     paddingRight: 8,
     paddingVertical: 7,
     gap: VybeSpacing.xs,
@@ -228,11 +230,11 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.xs,
   },
   presetPill: {
-    minHeight: VybeLayout.touchTargetMin - 10,
+    minHeight: VybeLayout.touchTargetMin - 8,
     justifyContent: 'center',
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.pill,
-    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingHorizontal: VybeSpacing.md,
     paddingVertical: 6,
     overflow: 'hidden',
   },

@@ -28,7 +28,7 @@ const toNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 /**
- * Safe-area-aware editorial screen wrapper on Warm Alabaster / Studio Gallery canvas.
+ * Safe-area-aware editorial screen wrapper on the Studio Gallery canvas.
  * Merges caller contentContainerStyle safely so top/bottom system insets and
  * responsive horizontal gutters are never accidentally wiped out.
  */

@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
   outfitCard: {
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.lg,
-    padding: VybeSpacing.md + 2,
+    padding: VybeSpacing.md,
     borderWidth: 1,
     borderColor: VybeColors.hairline,
     marginBottom: VybeSpacing.lg,

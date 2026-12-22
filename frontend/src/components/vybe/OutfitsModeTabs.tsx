@@ -222,8 +222,8 @@ const styles = StyleSheet.create({
   },
   standaloneCheckEyebrow: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
-    letterSpacing: 1.3,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.champagneBronze,
   },
   standaloneCheckTitle: {
@@ -238,13 +238,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
     paddingHorizontal: VybeSpacing.sm,
     paddingVertical: 8,
   },
   standaloneLaunchText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.champagne,
   },
 });

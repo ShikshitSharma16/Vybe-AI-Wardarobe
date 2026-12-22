@@ -196,8 +196,8 @@ const styles = StyleSheet.create({
   },
   eyebrow: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
-    letterSpacing: 1.4,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.mutedStone,
   },
   pageTitle: {
@@ -226,7 +226,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   avatarText: {
-    fontFamily: VybeFonts.serifBold,
+    fontFamily: VybeFonts.sansSemiBold,
     fontSize: 19,
     color: VybeColors.white,
   },
@@ -235,7 +235,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   identityName: {
-    fontFamily: VybeFonts.serifBold,
+    fontFamily: VybeFonts.sansSemiBold,
     fontSize: 19,
     color: VybeColors.ink,
   },
@@ -246,7 +246,7 @@ const styles = StyleSheet.create({
   },
   identityCity: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
   },
   editBtn: {
@@ -259,7 +259,7 @@ const styles = StyleSheet.create({
   },
   editBtnText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.ink,
   },
   hubList: {

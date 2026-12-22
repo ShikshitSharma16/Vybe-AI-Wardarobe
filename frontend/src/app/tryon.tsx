@@ -1411,8 +1411,6 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.lg,
     padding: VybeSpacing.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     gap: VybeSpacing.sm,
     ...VybeElevation.subtleCard,
   },
@@ -1424,8 +1422,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     position: 'relative',
     padding: VybeSpacing.xs,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
   },
   previewImage: {
     width: '100%',
@@ -1448,15 +1444,13 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.pill,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderWidth: 1,
-    borderColor: VybeAlpha.champagneBorder30,
   },
   provenanceBadgeAi: {
     borderColor: VybeColors.softGold,
   },
   provenanceText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.white,
   },
   deleteIconBtn: {
@@ -1495,7 +1489,7 @@ const styles = StyleSheet.create({
   },
   outfitEyebrow: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   outfitTitle: {
@@ -1512,8 +1506,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     padding: VybeSpacing.xs,
     gap: 4,
   },
@@ -1541,7 +1533,7 @@ const styles = StyleSheet.create({
   },
   modelOptionLabel: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.ink,
   },
   modelOptionLabelActive: {
@@ -1550,8 +1542,6 @@ const styles = StyleSheet.create({
   personalConsentBox: {
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     padding: VybeSpacing.sm,
     gap: VybeSpacing.xs,
   },
@@ -1561,7 +1551,7 @@ const styles = StyleSheet.create({
   },
   guidelineText: {
     ...VybeTypeScale.caption,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.slateInk,
   },
   consentRow: {
@@ -1598,7 +1588,7 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: VybeColors.warningBg,
     borderRadius: VybeRadii.sm,
-    padding: VybeSpacing.xs + 2,
+    padding: VybeSpacing.sm,
   },
   unsupportedNoticeText: {
     flex: 1,
@@ -1626,14 +1616,12 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.sm,
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     paddingHorizontal: VybeSpacing.md,
     paddingVertical: VybeSpacing.sm,
   },
   outfitOptionOcc: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   outfitOptionName: {
@@ -1652,8 +1640,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: VybeRadii.pill,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     backgroundColor: VybeColors.canvas,
   },
   viewToggleBtnActive: {
@@ -1682,7 +1668,7 @@ const styles = StyleSheet.create({
   },
   experimentEyebrow: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.slateInk,
   },
   experimentAddLink: {
@@ -1692,12 +1678,10 @@ const styles = StyleSheet.create({
   },
   unownedRow: {
     flexDirection: 'row',
-    gap: VybeSpacing.xs + 2,
-    padding: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
+    padding: VybeSpacing.sm,
     borderRadius: VybeRadii.sm,
     backgroundColor: VybeColors.canvas,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
   },
   unownedThumb: {
     width: 48,
@@ -1716,7 +1700,7 @@ const styles = StyleSheet.create({
   },
   unownedBadgeLine: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   unownedActionsRow: {
@@ -1726,12 +1710,12 @@ const styles = StyleSheet.create({
   },
   unownedActionText: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
   },
   unownedRemoveText: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.error,
   },
   sheetTabRow: {
@@ -1745,8 +1729,6 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.pill,
     alignItems: 'center',
     backgroundColor: VybeColors.canvasWarm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
   },
   sheetTabBtnActive: {
     backgroundColor: VybeColors.ink,
@@ -1761,13 +1743,13 @@ const styles = StyleSheet.create({
     color: VybeColors.white,
   },
   unownedSheetBody: {
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
     marginTop: VybeSpacing.sm,
   },
   shopResultRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
     paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: VybeColors.hairline,

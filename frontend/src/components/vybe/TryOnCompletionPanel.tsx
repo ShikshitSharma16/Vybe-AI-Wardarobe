@@ -420,7 +420,7 @@ const styles = StyleSheet.create({
     gap: VybeSpacing.xs,
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.md,
-    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingHorizontal: VybeSpacing.md,
     paddingVertical: VybeSpacing.sm,
   },
   statusLeft: {
@@ -431,7 +431,7 @@ const styles = StyleSheet.create({
   },
   statusHeadline: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11,
+    fontSize: 12,
     letterSpacing: 0.2,
     color: VybeColors.atelierOlive,
     flex: 1,
@@ -441,13 +441,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     backgroundColor: VybeColors.canvas,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
   weatherPillText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10.5,
+    fontSize: 12,
     color: VybeColors.ink,
   },
   inlineSyncRow: {
@@ -479,17 +479,17 @@ const styles = StyleSheet.create({
   sectionEyebrow: {
     ...VybeTypeScale.eyebrow,
     color: VybeColors.atelierOlive,
-    letterSpacing: 1.2,
+    letterSpacing: 0.3,
   },
   sectionCount: {
     ...VybeTypeScale.telemetry,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   countBadge: {
     minWidth: 22,
     height: 20,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
     backgroundColor: VybeColors.linen,
     alignItems: 'center',
     justifyContent: 'center',
@@ -500,7 +500,7 @@ const styles = StyleSheet.create({
   },
   countBadgeText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 10.5,
+    fontSize: 12,
     color: VybeColors.slateInk,
   },
   countBadgeWarnText: {
@@ -549,7 +549,7 @@ const styles = StyleSheet.create({
   },
   itemCategory: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 8.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   ownedTag: {
@@ -560,7 +560,7 @@ const styles = StyleSheet.create({
   },
   ownedTagText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 8,
+    fontSize: 12,
     color: VybeColors.success,
   },
   unsupportedTag: {
@@ -571,7 +571,7 @@ const styles = StyleSheet.create({
   },
   unsupportedTagText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 8,
+    fontSize: 12,
     color: VybeColors.warning,
   },
   itemName: {
@@ -591,27 +591,27 @@ const styles = StyleSheet.create({
   },
   itemColor: {
     ...VybeTypeScale.caption,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.mutedStone,
     textTransform: 'capitalize',
   },
   addActionBtn: {
     minHeight: VybeLayout.touchTargetMin,
     paddingHorizontal: VybeSpacing.sm,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.sm,
     backgroundColor: VybeColors.obsidian,
     justifyContent: 'center',
     alignItems: 'center',
   },
   addActionText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.white,
   },
   removeActionBtn: {
     minHeight: VybeLayout.touchTargetMin,
     paddingHorizontal: VybeSpacing.sm,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.sm,
     backgroundColor: VybeColors.canvas,
     borderWidth: 1,
     borderColor: VybeColors.inputBorder,
@@ -620,7 +620,7 @@ const styles = StyleSheet.create({
   },
   removeActionText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.slateInk,
   },
   altScrollRow: {
@@ -654,13 +654,13 @@ const styles = StyleSheet.create({
   },
   availName: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.ink,
     marginTop: 4,
   },
   availCat: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 8.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   shoppingBox: {

@@ -189,8 +189,8 @@ const styles = StyleSheet.create({
   },
   eyebrow: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
-    letterSpacing: 1.4,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.mutedStone,
   },
   title: {

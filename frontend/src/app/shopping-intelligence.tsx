@@ -480,6 +480,7 @@ export default function ShoppingIntelligenceScreen() {
         <View style={styles.topNav}>
           <Pressable
             onPress={() => router.back()}
+            hitSlop={6}
             style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Go back"
@@ -489,6 +490,7 @@ export default function ShoppingIntelligenceScreen() {
           <VybeBrandMark tone="light" size="compact" showTagline={false} />
           <Pressable
             onPress={() => setLedgerSheetOpen(true)}
+            hitSlop={6}
             style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Open sources and purchase history"
@@ -710,7 +712,7 @@ export default function ShoppingIntelligenceScreen() {
         {overview?.roiSummary ? (
           <SectionCard
             variant="linen"
-            padding={VybeSpacing.sm + 2}
+            padding={VybeSpacing.md}
             style={styles.roiCard}
           >
             <View style={styles.roiHeaderRow}>
@@ -734,7 +736,7 @@ export default function ShoppingIntelligenceScreen() {
         {overview?.pendingImports && overview.pendingImports.length > 0 ? (
           <SectionCard
             variant="elevated"
-            padding={VybeSpacing.sm + 2}
+            padding={VybeSpacing.md}
             style={styles.roiCard}
           >
             <Text style={styles.roiEyebrow}>
@@ -1135,8 +1137,6 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: VybeRadii.xs,
     backgroundColor: VybeColors.white,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1157,8 +1157,8 @@ const styles = StyleSheet.create({
   },
   heroEyebrow: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
-    letterSpacing: 1.4,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.atelierOlive,
   },
   heroTitle: {
@@ -1193,8 +1193,6 @@ const styles = StyleSheet.create({
     height: 46,
     borderRadius: VybeRadii.sm,
     backgroundColor: VybeColors.white,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1204,8 +1202,8 @@ const styles = StyleSheet.create({
   },
   sectionEyebrow: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
-    letterSpacing: 1.3,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.mutedStone,
   },
   budgetHeaderRow: {
@@ -1232,7 +1230,7 @@ const styles = StyleSheet.create({
   },
   momBadgeText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
   },
   textActionBtn: {
@@ -1262,7 +1260,7 @@ const styles = StyleSheet.create({
   },
   budgetStatLabel: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   budgetStatValue: {
@@ -1277,7 +1275,7 @@ const styles = StyleSheet.create({
   },
   budgetHint: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
     marginTop: VybeSpacing.xs,
   },
@@ -1291,7 +1289,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginTop: VybeSpacing.sm,
-    paddingTop: VybeSpacing.xs + 2,
+    paddingTop: VybeSpacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: VybeColors.hairline,
   },
@@ -1301,7 +1299,7 @@ const styles = StyleSheet.create({
     color: VybeColors.atelierOlive,
   },
   sectionBlock: {
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
   },
   retailerRow: {
     flexDirection: 'row',
@@ -1335,12 +1333,12 @@ const styles = StyleSheet.create({
   },
   retailerBadgeText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10.5,
+    fontSize: 12,
     color: VybeColors.white,
   },
   retailerName: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.ink,
   },
   saleBanner: {
@@ -1358,12 +1356,12 @@ const styles = StyleSheet.create({
   },
   saleEyebrow: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9,
-    letterSpacing: 1.3,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.champagne,
   },
   saleHeadline: {
-    fontFamily: VybeFonts.serifBold,
+    fontFamily: VybeFonts.sansSemiBold,
     fontSize: 19,
     lineHeight: 23,
     color: VybeColors.white,
@@ -1383,7 +1381,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sectionTitle: {
-    fontFamily: VybeFonts.serifBold,
+    fontFamily: VybeFonts.sansSemiBold,
     fontSize: 20,
     color: VybeColors.ink,
   },
@@ -1393,12 +1391,12 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   catChip: {
+    minHeight: 36,
+    justifyContent: 'center',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.white,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
   },
   catChipActive: {
     backgroundColor: VybeColors.atelierOlive,
@@ -1427,7 +1425,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    rowGap: VybeSpacing.sm + 2,
+    rowGap: VybeSpacing.md,
   },
   productCard: {
     width: '48.6%',
@@ -1463,7 +1461,7 @@ const styles = StyleSheet.create({
   },
   bestDealText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 8.5,
+    fontSize: 12,
     color: VybeColors.white,
   },
   discountTag: {
@@ -1477,7 +1475,7 @@ const styles = StyleSheet.create({
   },
   discountTagText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 8.5,
+    fontSize: 12,
     color: VybeColors.white,
   },
   productBody: {
@@ -1486,7 +1484,7 @@ const styles = StyleSheet.create({
   },
   productRetailer: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   productTitle: {
@@ -1508,13 +1506,13 @@ const styles = StyleSheet.create({
   },
   productOldPrice: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.mutedStone,
     textDecorationLine: 'line-through',
   },
   pairHint: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 10.5,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
   },
   fallbackLinksBox: {
@@ -1528,8 +1526,8 @@ const styles = StyleSheet.create({
   },
   sheetLabel: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10,
-    letterSpacing: 1.2,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.mutedStone,
     marginTop: VybeSpacing.sm,
     marginBottom: VybeSpacing.xs,
@@ -1549,7 +1547,7 @@ const styles = StyleSheet.create({
   },
   sourceSub: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   rowGapSm: {
@@ -1563,7 +1561,7 @@ const styles = StyleSheet.create({
     marginTop: VybeSpacing.sm,
   },
   manualFormStack: {
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
     paddingVertical: VybeSpacing.xs,
   },
   historyItemRow: {
@@ -1576,12 +1574,12 @@ const styles = StyleSheet.create({
   },
   deleteLink: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.error,
   },
   roiCard: {
     marginHorizontal: VybeSpacing.md,
-    marginBottom: VybeSpacing.sm + 2,
+    marginBottom: VybeSpacing.md,
     gap: 4,
   },
   roiHeaderRow: {
@@ -1591,12 +1589,12 @@ const styles = StyleSheet.create({
   },
   roiEyebrow: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.1,
+    letterSpacing: 0.3,
     color: VybeColors.slateInk,
   },
   roiStatBadge: {
     fontFamily: VybeFonts.monoSemiBold,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
   },
   roiMetaText: {

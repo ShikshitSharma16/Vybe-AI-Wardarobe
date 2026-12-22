@@ -2322,7 +2322,7 @@ const styles = StyleSheet.create({
   },
   headerCountBadge: {
     paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: VybeSpacing.xxs + 2,
+    paddingVertical: VybeSpacing.xs,
     borderRadius: VybeRadii.pill,
     borderWidth: 1,
     borderColor: VybeColors.inputBorder,
@@ -2330,7 +2330,7 @@ const styles = StyleSheet.create({
   },
   headerCountText: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.2,
+    letterSpacing: 0.3,
     color: VybeColors.slateInk,
   },
   conciergeBanner: {
@@ -2344,7 +2344,7 @@ const styles = StyleSheet.create({
   },
   conciergeEyebrow: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.4,
+    letterSpacing: 0.3,
     color: VybeColors.atelierOlive,
   },
   conciergeTitle: {
@@ -2357,11 +2357,9 @@ const styles = StyleSheet.create({
   newChatBtn: {
     minHeight: 36,
     justifyContent: 'center',
-    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingHorizontal: VybeSpacing.md,
     borderRadius: VybeRadii.xs,
     backgroundColor: VybeColors.canvasWarm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
   },
   newChatBtnText: {
     fontFamily: VybeFonts.sansSemiBold,
@@ -2375,36 +2373,32 @@ const styles = StyleSheet.create({
     marginTop: VybeSpacing.sm,
   },
   contextBadge: {
-    paddingHorizontal: VybeSpacing.xs + 2,
+    paddingHorizontal: VybeSpacing.sm,
     paddingVertical: 4,
     borderRadius: VybeRadii.xs,
     backgroundColor: VybeColors.sageMist,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.sageBorder,
   },
   contextBadgeText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
+    fontSize: 12,
     letterSpacing: 0.8,
     color: VybeColors.atelierOlive,
   },
   contextBadgeWarn: {
-    paddingHorizontal: VybeSpacing.xs + 2,
+    paddingHorizontal: VybeSpacing.sm,
     paddingVertical: 4,
     borderRadius: VybeRadii.xs,
     backgroundColor: VybeColors.errorBg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.errorBorder,
   },
   contextBadgeWarnText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
+    fontSize: 12,
     letterSpacing: 0.8,
     color: VybeColors.error,
   },
   agentSummaryCard: {
     marginBottom: VybeSpacing.md,
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
   },
   agentBadgesRow: {
     flexDirection: 'row',
@@ -2412,26 +2406,22 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   agentModeBadge: {
-    paddingHorizontal: VybeSpacing.xs + 2,
+    paddingHorizontal: VybeSpacing.sm,
     paddingVertical: 4,
     borderRadius: VybeRadii.xs,
     backgroundColor: VybeColors.canvasWarm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.hairline,
   },
   agentModeBadgeText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
+    fontSize: 12,
     letterSpacing: 0.8,
     color: VybeColors.slateInk,
   },
   agentDegradedBox: {
-    paddingHorizontal: VybeSpacing.xs + 2,
+    paddingHorizontal: VybeSpacing.sm,
     paddingVertical: 6,
     borderRadius: VybeRadii.xs,
     backgroundColor: VybeColors.errorBg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: VybeColors.errorBorder,
   },
   agentDegradedText: {
     fontFamily: VybeFonts.sansRegular,
@@ -2446,7 +2436,7 @@ const styles = StyleSheet.create({
   },
   agentSectionLabel: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.1,
+    letterSpacing: 0.3,
     color: VybeColors.slateInk,
   },
   agentSectionText: {
@@ -2471,7 +2461,7 @@ const styles = StyleSheet.create({
   },
   agentDealMeta: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
   },
 });

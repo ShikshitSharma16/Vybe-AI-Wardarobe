@@ -69,8 +69,8 @@ export function StyleCheckModal({
   return (
     <BottomSheetModal
       visible={visible}
-      eyebrow="CONSTRUCTIVE STYLE CRITIQUE"
-      title="Outfit Style Check"
+      eyebrow="STYLE CHECK"
+      title="Check Your Look"
       onClose={onClose}
       maxHeightRatio={0.92}
     >
@@ -78,13 +78,13 @@ export function StyleCheckModal({
       <View style={styles.modeContextPill}>
         <Text style={styles.modeContextPillText}>
           {styleCheckOutfit
-            ? `Linked Outfit: ${styleCheckOutfit.title} (${styleCheckOutfit.items.length} wardrobe items)`
-            : 'Standalone Outfit Photo (No linked wardrobe garments)'}
+            ? `From your look: ${styleCheckOutfit.title} · ${styleCheckOutfit.items.length} pieces`
+            : 'Standalone photo'}
         </Text>
       </View>
 
       {/* Primary Action First: Studio Garment / Look Photo Picker */}
-      <Text style={styles.modalSectionLabel}>GARMENT OR LOOK PHOTOGRAPH</Text>
+      <Text style={styles.modalSectionLabel}>ADD PHOTO</Text>
       <View style={styles.photoPickerRow}>
         <VybeButton
           label={
@@ -460,7 +460,7 @@ const styles = StyleSheet.create({
   },
   modalSectionLabel: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.3,
+    letterSpacing: 0.3,
     color: VybeColors.atelierOlive,
     marginTop: VybeSpacing.md,
     marginBottom: VybeSpacing.xs,
@@ -479,7 +479,7 @@ const styles = StyleSheet.create({
   },
   photoSelectedPillText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 10.5,
+    fontSize: 12,
     letterSpacing: 0.3,
     color: VybeColors.champagneSoft,
   },
@@ -489,8 +489,6 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.md,
     overflow: 'hidden',
     backgroundColor: VybeColors.linen,
-    borderWidth: 1,
-    borderColor: VybeColors.inputBorder,
     padding: VybeSpacing.xs,
     marginTop: VybeSpacing.xs,
     position: 'relative',
@@ -504,12 +502,10 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
     padding: VybeSpacing.md,
-    borderWidth: 1,
-    borderColor: VybeColors.inputBorder,
   },
   consentEyebrow: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
     marginBottom: 2,
   },
@@ -522,7 +518,7 @@ const styles = StyleSheet.create({
     minHeight: VybeLayout.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
   },
   secondCheckboxRow: {
     marginTop: VybeSpacing.sm,
@@ -564,9 +560,7 @@ const styles = StyleSheet.create({
     marginTop: VybeSpacing.sm,
     backgroundColor: VybeColors.successBg,
     borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.sageBorder,
-    padding: VybeSpacing.sm + 2,
+    padding: VybeSpacing.md,
   },
   photoReadyBadgeText: {
     fontFamily: VybeFonts.sansSemiBold,
@@ -577,9 +571,7 @@ const styles = StyleSheet.create({
     marginTop: VybeSpacing.sm,
     backgroundColor: VybeColors.warningBg,
     borderRadius: VybeRadii.md,
-    borderWidth: 1,
-    borderColor: VybeColors.warningBorder,
-    padding: VybeSpacing.sm + 2,
+    padding: VybeSpacing.md,
   },
   photoFallbackBadgeText: {
     fontFamily: VybeFonts.sansSemiBold,
@@ -612,8 +604,6 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
     padding: VybeSpacing.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
   },
   evalHeaderRow: {
     flexDirection: 'row',
@@ -637,7 +627,7 @@ const styles = StyleSheet.create({
   },
   evalSourceBadgeText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11.5,
+    fontSize: 12,
   },
   evalSourceBadgeVisualText: {
     color: VybeColors.success,
@@ -650,7 +640,7 @@ const styles = StyleSheet.create({
   },
   provenanceMetaText: {
     fontFamily: VybeFonts.monoRegular,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 15,
     color: VybeColors.slateInk,
     marginBottom: VybeSpacing.xs,
@@ -697,12 +687,10 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.sm,
     padding: VybeSpacing.sm,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
   },
   evalListTitle: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
     marginBottom: 4,
   },
@@ -718,8 +706,6 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.sm,
     padding: VybeSpacing.sm,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
   },
   evalAreaTitle: {
     ...VybeTypeScale.cardTitle,
@@ -744,12 +730,10 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.linen,
     borderRadius: VybeRadii.sm,
     padding: VybeSpacing.sm,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
   },
   limitationsTitle: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.slateInk,
     marginBottom: 3,
   },

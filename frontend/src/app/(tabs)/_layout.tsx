@@ -38,7 +38,7 @@ export default function TabsLayout() {
         },
         tabBarLabelStyle: {
           fontFamily: VybeFonts.sansSemiBold,
-          fontSize: 10.5,
+          fontSize: 11,
           letterSpacing: 0.3,
           marginTop: 2,
         },
@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.pill,
   },
   m3ActivePill: {
-    backgroundColor: VybeColors.sageMist,
+    backgroundColor: VybeColors.accentTint,
   },
   activeDot: {
     width: 5,
@@ -163,14 +163,12 @@ const styles = StyleSheet.create({
     width: 44,
     height: 30,
     borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.obsidian,
-    borderWidth: 1,
-    borderColor: VybeColors.softGold,
+    backgroundColor: VybeColors.inkStrong,
     alignItems: 'center',
     justifyContent: 'center',
+    ...VybeElevation.subtleCard,
   },
   addCenterPillActive: {
-    backgroundColor: VybeColors.atelierOlive,
-    borderColor: VybeColors.champagne,
+    backgroundColor: VybeColors.accent,
   },
 });

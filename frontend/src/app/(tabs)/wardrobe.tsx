@@ -322,6 +322,7 @@ export default function WardrobeScreen() {
           return (
             <Pressable
               key={cat.label}
+              hitSlop={6}
               onPress={() => {
                 setSelectedCategory(cat.label);
                 listRef.current?.scrollToOffset({ offset: 0, animated: false });
@@ -543,7 +544,7 @@ const styles = StyleSheet.create({
     opacity: 0.86,
   },
   headerContainer: {
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
     paddingTop: VybeSpacing.xs,
     paddingBottom: VybeSpacing.sm,
   },
@@ -570,7 +571,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'space-between',
     paddingHorizontal: VybeSpacing.md,
-    paddingVertical: VybeSpacing.sm + 2,
+    paddingVertical: VybeSpacing.md,
   },
   coverTextCol: {
     flex: 1,
@@ -578,8 +579,8 @@ const styles = StyleSheet.create({
   },
   coverCount: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
-    letterSpacing: 1.4,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.champagneSoft,
   },
   coverCountDark: {
@@ -635,7 +636,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingHorizontal: VybeSpacing.md,
     borderRadius: VybeRadii.sm,
     backgroundColor: VybeColors.white,
     borderWidth: StyleSheet.hairlineWidth,
@@ -684,7 +685,7 @@ const styles = StyleSheet.create({
   },
   catChipCount: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   catChipCountActive: {
@@ -698,7 +699,7 @@ const styles = StyleSheet.create({
   },
   filterStatusText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.mutedStone,
     flex: 1,
   },
@@ -717,14 +718,14 @@ const styles = StyleSheet.create({
   },
   gridRow: {
     marginHorizontal: -5,
-    marginBottom: VybeSpacing.sm + 2,
+    marginBottom: VybeSpacing.md,
   },
   gridCell: {
     paddingHorizontal: 5,
   },
   sheetLabel: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.3,
+    letterSpacing: 0.3,
     color: VybeColors.slateInk,
     marginTop: VybeSpacing.md,
     marginBottom: VybeSpacing.xs,

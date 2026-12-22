@@ -455,7 +455,7 @@ const styles = StyleSheet.create({
   },
   threadCountMeta: {
     fontFamily: VybeFonts.monoRegular,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   threadContainer: {
@@ -472,8 +472,8 @@ const styles = StyleSheet.create({
   },
   userMsgTag: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9,
-    letterSpacing: 1.2,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.champagneSoft,
     marginBottom: 3,
   },
@@ -491,12 +491,12 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: VybeColors.hairline,
     paddingHorizontal: VybeSpacing.md,
-    paddingVertical: VybeSpacing.sm + 2,
+    paddingVertical: VybeSpacing.md,
   },
   assistantMsgTag: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
-    letterSpacing: 1.1,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.atelierOlive,
     marginBottom: 4,
   },
@@ -515,7 +515,7 @@ const styles = StyleSheet.create({
   },
   moreToggleText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   clarifyBox: {
@@ -527,7 +527,7 @@ const styles = StyleSheet.create({
   },
   clarifyEyebrow: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   inspectedWrap: {
@@ -558,7 +558,7 @@ const styles = StyleSheet.create({
   },
   alternativesEyebrow: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.3,
+    letterSpacing: 0.3,
     color: VybeColors.atelierOlive,
     marginBottom: VybeSpacing.sm,
   },
@@ -586,7 +586,7 @@ const styles = StyleSheet.create({
   },
   altOptionBadge: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   altOptionTitle: {
@@ -599,12 +599,12 @@ const styles = StyleSheet.create({
   altScorePill: {
     backgroundColor: VybeColors.obsidian,
     borderRadius: VybeRadii.pill,
-    paddingHorizontal: VybeSpacing.xs + 2,
+    paddingHorizontal: VybeSpacing.sm,
     paddingVertical: 4,
   },
   altScoreText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.champagneSoft,
   },
   altThumbsRow: {
@@ -637,7 +637,7 @@ const styles = StyleSheet.create({
   },
   altThumbName: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.ink,
     marginTop: 4,
   },

@@ -893,7 +893,7 @@ const styles = StyleSheet.create({
   },
   heroCard: {
     borderColor: VybeColors.warmTaupe,
-    padding: VybeSpacing.md + 2,
+    padding: VybeSpacing.md,
   },
   pressed: {
     opacity: 0.85,
@@ -915,7 +915,7 @@ const styles = StyleSheet.create({
   eyebrow: {
     ...VybeTypeScale.eyebrow,
     color: VybeColors.atelierOlive,
-    letterSpacing: 1.4,
+    letterSpacing: 0.3,
     marginBottom: 4,
   },
   title: {
@@ -925,13 +925,13 @@ const styles = StyleSheet.create({
   scoreBadge: {
     backgroundColor: VybeColors.atelierOlive,
     paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: VybeSpacing.xxs + 3,
+    paddingVertical: VybeSpacing.xs,
     borderRadius: VybeRadii.xs,
     alignItems: 'flex-end',
   },
   scoreLabel: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 9.5,
+    fontSize: 12,
     letterSpacing: 0.6,
     color: VybeAlpha.whiteMuted86,
   },
@@ -942,7 +942,7 @@ const styles = StyleSheet.create({
   },
   subLabel: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.3,
+    letterSpacing: 0.3,
     color: VybeColors.mutedStone,
   },
   collageRow: {
@@ -1001,13 +1001,13 @@ const styles = StyleSheet.create({
     left: 6,
     maxWidth: '86%',
     backgroundColor: VybeAlpha.obsidianOverlay82,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
     paddingHorizontal: 7,
     paddingVertical: 2.5,
   },
   slotChipText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 9.5,
+    fontSize: 12,
     letterSpacing: 0.4,
     color: VybeColors.white,
   },
@@ -1016,13 +1016,13 @@ const styles = StyleSheet.create({
     bottom: 6,
     right: 6,
     backgroundColor: VybeColors.obsidian,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
     paddingHorizontal: 7,
     paddingVertical: 2.5,
   },
   extraCountText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneSoft,
   },
   pieceLedgerRow: {
@@ -1055,8 +1055,6 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
     padding: VybeSpacing.md,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
   },
   emptyPiecesText: {
     ...VybeTypeScale.bodySmall,
@@ -1072,13 +1070,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     backgroundColor: VybeColors.warningBg,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
   fallbackBadgeText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
+    fontSize: 12,
     letterSpacing: 0.6,
     color: VybeColors.warning,
   },
@@ -1108,13 +1106,13 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     maxWidth: '45%',
     backgroundColor: VybeColors.white,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
   weatherTempText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
   },
   weatherLedgerRow: {
@@ -1127,20 +1125,20 @@ const styles = StyleSheet.create({
   },
   weatherSubLabel: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 10,
+    fontSize: 12,
     letterSpacing: 0.3,
     color: VybeColors.atelierOlive,
   },
   weatherLedgerValue: {
     flex: 1,
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.ink,
   },
   weatherEssentialValue: {
     flex: 1,
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.warning,
   },
   essentialDot: {
@@ -1161,7 +1159,7 @@ const styles = StyleSheet.create({
     marginTop: VybeSpacing.md,
     backgroundColor: VybeColors.linen,
     borderRadius: VybeRadii.md,
-    padding: VybeSpacing.sm + 2,
+    padding: VybeSpacing.md,
   },
   missingHeaderRow: {
     flexDirection: 'row',
@@ -1172,7 +1170,7 @@ const styles = StyleSheet.create({
   missingCountBadge: {
     minWidth: 22,
     height: 20,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
     backgroundColor: VybeColors.obsidian,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1180,16 +1178,16 @@ const styles = StyleSheet.create({
   },
   missingCountText: {
     fontFamily: VybeFonts.monoSemiBold,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.champagneSoft,
   },
   completeShoppingStrip: {
-    marginTop: VybeSpacing.sm + 2,
+    marginTop: VybeSpacing.md,
     minHeight: VybeLayout.touchTargetMin,
     justifyContent: 'center',
     backgroundColor: VybeColors.canvas,
     borderRadius: VybeRadii.md,
-    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingHorizontal: VybeSpacing.md,
     paddingVertical: VybeSpacing.xs,
   },
   completeStripRow: {
@@ -1200,7 +1198,7 @@ const styles = StyleSheet.create({
   completeShoppingTitle: {
     flex: 1,
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11,
+    fontSize: 12,
     letterSpacing: 0.2,
     color: VybeColors.atelierOlive,
   },
@@ -1227,7 +1225,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: VybeSpacing.xs + 2,
+    paddingHorizontal: VybeSpacing.sm,
     borderRadius: VybeRadii.sm,
   },
   utilityPillActive: {
@@ -1247,11 +1245,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingHorizontal: VybeSpacing.md,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.obsidian,
-    borderWidth: 1,
-    borderColor: VybeAlpha.goldBorder35,
   },
   tryOnPillText: {
     fontFamily: VybeFonts.sansSemiBold,
@@ -1263,7 +1259,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: VybeSpacing.xs + 2,
+    paddingHorizontal: VybeSpacing.sm,
     borderRadius: VybeRadii.sm,
   },
   styleCheckText: {
@@ -1279,8 +1275,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: VybeSpacing.sm,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.errorBg,
-    borderWidth: 1,
-    borderColor: VybeColors.errorBorder,
   },
   removePillText: {
     fontFamily: VybeFonts.sansSemiBold,
@@ -1301,7 +1295,7 @@ const styles = StyleSheet.create({
   },
   starLabel: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   starsRow: {
@@ -1314,8 +1308,6 @@ const styles = StyleSheet.create({
     height: VybeLayout.touchTargetMin,
     borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.canvas,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1361,11 +1353,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: VybeSpacing.xs,
     paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: VybeSpacing.xs + 2,
+    paddingVertical: VybeSpacing.sm,
     borderRadius: VybeRadii.md,
     backgroundColor: VybeColors.canvas,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
   },
   stylistToggleText: {
     flex: 1,
@@ -1376,8 +1366,6 @@ const styles = StyleSheet.create({
     padding: VybeSpacing.sm,
     borderRadius: VybeRadii.md,
     backgroundColor: VybeColors.canvas,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     gap: VybeSpacing.xs,
   },
   stylistDetailRow: {
@@ -1385,7 +1373,7 @@ const styles = StyleSheet.create({
   },
   stylistDetailLabel: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   stylistDetailText: {
@@ -1411,12 +1399,12 @@ const styles = StyleSheet.create({
   },
   fabricBadgeConfirmed: {
     ...VybeTypeScale.caption,
-    fontSize: 10.5,
+    fontSize: 12,
     color: VybeColors.success,
   },
   fabricBadgePending: {
     ...VybeTypeScale.caption,
-    fontSize: 10.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   stylistOwnedRow: {

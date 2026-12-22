@@ -213,9 +213,9 @@ const styles = StyleSheet.create({
   },
   eyebrow: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
-    letterSpacing: 1.1,
+    letterSpacing: 0.3,
   },
   title: {
     fontFamily: VybeFonts.sansSemiBold,
@@ -272,12 +272,12 @@ const styles = StyleSheet.create({
   },
   hourlyPeriod: {
     ...VybeTypeScale.caption,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.slateInk,
   },
   hourlyTemp: {
     ...VybeTypeScale.telemetry,
-    fontSize: 11,
+    fontSize: 12,
     color: VybeColors.ink,
   },
   statusNote: {
@@ -295,7 +295,7 @@ const styles = StyleSheet.create({
   attributionText: {
     flex: 1,
     fontFamily: VybeFonts.monoRegular,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   editCityBtn: {

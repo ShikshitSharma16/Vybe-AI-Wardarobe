@@ -172,7 +172,7 @@ const styles = StyleSheet.create({
   inlineRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
     flexShrink: 1,
   },
   inlineTextCol: {
@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
     marginVertical: VybeSpacing.sm,
   },
   tagline: {
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 14,
     letterSpacing: 0.35,
     marginTop: 1,

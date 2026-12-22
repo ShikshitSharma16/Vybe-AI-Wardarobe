@@ -143,7 +143,7 @@ const styles = StyleSheet.create({
   },
   eyebrow: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
     marginBottom: 2,
   },

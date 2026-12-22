@@ -328,8 +328,8 @@ const styles = StyleSheet.create({
   },
   eyebrow: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
-    letterSpacing: 1.4,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.mutedStone,
   },
   title: {
@@ -340,8 +340,8 @@ const styles = StyleSheet.create({
   card: { marginBottom: VybeSpacing.md },
   sectionLabel: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10,
-    letterSpacing: 1.3,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.atelierOlive,
     marginBottom: VybeSpacing.xs,
   },

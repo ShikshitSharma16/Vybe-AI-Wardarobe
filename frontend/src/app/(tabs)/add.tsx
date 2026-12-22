@@ -843,7 +843,7 @@ const styles = StyleSheet.create({
   },
   stepText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
+    fontSize: 12,
     letterSpacing: 0.9,
     color: VybeColors.mutedStone,
   },
@@ -865,7 +865,7 @@ const styles = StyleSheet.create({
   },
   sectionIndex: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.5,
+    letterSpacing: 0.3,
     color: VybeColors.atelierOlive,
     marginBottom: VybeSpacing.xxs,
   },
@@ -875,7 +875,7 @@ const styles = StyleSheet.create({
   },
   removeInlineText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.error,
   },
   emptyStudioFrame: {
@@ -967,23 +967,23 @@ const styles = StyleSheet.create({
   telemetryPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: VybeSpacing.xxs + 2,
+    gap: VybeSpacing.xs,
     backgroundColor: VybeAlpha.obsidianOverlay82,
     paddingHorizontal: VybeSpacing.sm,
-    paddingVertical: VybeSpacing.xxs + 2,
+    paddingVertical: VybeSpacing.xs,
     borderRadius: VybeRadii.pill,
   },
   telemetryDot: {
     width: 6,
     height: 6,
-    borderRadius: 3,
+    borderRadius: VybeRadii.pill,
     backgroundColor: VybeColors.champagneSoft,
   },
   telemetryPillText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 14,
-    letterSpacing: 1,
+    letterSpacing: 0.3,
     color: VybeColors.white,
   },
   pickerRow: {
@@ -1009,13 +1009,13 @@ const styles = StyleSheet.create({
   aiBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: VybeSpacing.xxs + 2,
+    gap: VybeSpacing.xs,
   },
   aiReadoutEyebrow: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 14,
-    letterSpacing: 1.4,
+    letterSpacing: 0.3,
     color: VybeColors.champagneSoft,
   },
   aiReadoutBody: {
@@ -1031,14 +1031,14 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.2,
+    letterSpacing: 0.3,
     color: VybeColors.slateInk,
     marginTop: VybeSpacing.md,
     marginBottom: VybeSpacing.xs,
   },
   fieldLabelNoMargin: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.2,
+    letterSpacing: 0.3,
     color: VybeColors.slateInk,
   },
   categoryHeaderRow: {
@@ -1065,7 +1065,7 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.md,
     borderWidth: 1,
     borderColor: VybeColors.inputBorder,
-    paddingHorizontal: VybeSpacing.sm + 2,
+    paddingHorizontal: VybeSpacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: VybeSpacing.xs,
@@ -1096,7 +1096,7 @@ const styles = StyleSheet.create({
   swatchDot: {
     width: 12,
     height: 12,
-    borderRadius: 6,
+    borderRadius: VybeRadii.xs,
     borderWidth: 1,
     borderColor: VybeColors.inputBorder,
   },

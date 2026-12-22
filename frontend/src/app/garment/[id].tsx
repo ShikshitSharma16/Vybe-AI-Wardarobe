@@ -733,7 +733,7 @@ const styles = StyleSheet.create({
   },
   navEyebrow: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
   },
   navTitle: {
@@ -769,8 +769,8 @@ const styles = StyleSheet.create({
   },
   heroCatBadgeText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
-    letterSpacing: 1.1,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.champagneSoft,
   },
   heroFallback: {
@@ -781,7 +781,7 @@ const styles = StyleSheet.create({
   },
   heroFallbackText: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   heroImage: {
@@ -827,8 +827,8 @@ const styles = StyleSheet.create({
   },
   metricLabel: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9,
-    letterSpacing: 1.1,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.champagneBronze,
     marginTop: 2,
   },
@@ -849,7 +849,7 @@ const styles = StyleSheet.create({
   },
   specLabel: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   colorValueRow: {
@@ -892,7 +892,7 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     ...VybeTypeScale.eyebrow,
-    letterSpacing: 1.2,
+    letterSpacing: 0.3,
     color: VybeColors.slateInk,
     marginTop: VybeSpacing.md,
     marginBottom: VybeSpacing.xs,
@@ -912,7 +912,7 @@ const styles = StyleSheet.create({
     marginTop: VybeSpacing.lg,
   },
   evalCard: {
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
   },
   evalHeaderRow: {
     flexDirection: 'row',
@@ -926,8 +926,8 @@ const styles = StyleSheet.create({
   },
   evalScoreMuted: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 10,
-    letterSpacing: 1,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.slateInk,
   },
   evalBreakdownRow: {
@@ -945,7 +945,7 @@ const styles = StyleSheet.create({
   },
   evalChipText: {
     fontFamily: VybeFonts.sansMedium,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.ink,
   },
   evalMetaText: {
@@ -955,7 +955,7 @@ const styles = StyleSheet.create({
   },
   evalMissingText: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.slateInk,
   },
 });

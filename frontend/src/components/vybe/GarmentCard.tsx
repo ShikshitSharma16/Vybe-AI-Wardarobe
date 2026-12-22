@@ -161,7 +161,7 @@ const styles = StyleSheet.create({
   },
   fallbackText: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9,
+    fontSize: 12,
     color: VybeColors.mutedStone,
     textAlign: 'center',
   },
@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
   },
   pendingPillText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 8.5,
+    fontSize: 12,
     color: VybeColors.white,
   },
   wearPill: {
@@ -192,7 +192,7 @@ const styles = StyleSheet.create({
   },
   wearPillText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.white,
   },
   captionBlock: {

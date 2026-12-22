@@ -539,12 +539,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: VybeRadii.pill,
-    borderWidth: 1,
-    borderColor: VybeColors.sageBorder,
   },
   budgetText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
   },
   requirementTagRow: {
@@ -567,7 +565,7 @@ const styles = StyleSheet.create({
   },
   requirementTagText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 8.5,
+    fontSize: 12,
     letterSpacing: 0.6,
   },
   requirementTagEssentialText: {
@@ -595,12 +593,12 @@ const styles = StyleSheet.create({
   },
   subSectionTag: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.atelierOlive,
   },
   aboveBudgetHeading: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.warning,
   },
   aboveBudgetSubnote: {
@@ -612,8 +610,6 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.white,
     borderRadius: VybeRadii.md,
     padding: VybeSpacing.sm,
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
     gap: VybeSpacing.xs,
   },
   productTopRow: {
@@ -627,8 +623,6 @@ const styles = StyleSheet.create({
     backgroundColor: VybeColors.white,
     padding: 4,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: VybeColors.hairline,
   },
   productThumbImage: {
     width: '100%',
@@ -652,7 +646,7 @@ const styles = StyleSheet.create({
   },
   productRetailer: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.champagneBronze,
     flex: 1,
   },
@@ -670,7 +664,7 @@ const styles = StyleSheet.create({
   },
   productBudgetTagText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.success,
   },
   productAboveBudgetTagText: {
@@ -693,7 +687,7 @@ const styles = StyleSheet.create({
   },
   linkTypeText: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 9,
+    fontSize: 12,
     letterSpacing: 0.4,
   },
   linkTypeDirectText: {
@@ -761,7 +755,7 @@ const styles = StyleSheet.create({
   },
   priceDisclaimer: {
     ...VybeTypeScale.caption,
-    fontSize: 10.5,
+    fontSize: 12,
     lineHeight: 15,
     color: VybeColors.mutedStone,
     marginTop: VybeSpacing.xs,
@@ -772,7 +766,7 @@ const styles = StyleSheet.create({
   },
   searchLinksLabel: {
     ...VybeTypeScale.eyebrow,
-    fontSize: 9.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
   searchLinksWrap: {

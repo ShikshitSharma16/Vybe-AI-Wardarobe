@@ -336,9 +336,9 @@ const styles = StyleSheet.create({
   },
   statusEyebrow: {
     fontFamily: VybeFonts.monoMedium,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 14,
-    letterSpacing: 1.1,
+    letterSpacing: 0.3,
     color: VybeColors.champagne,
   },
   waveRow: {
@@ -416,12 +416,12 @@ const styles = StyleSheet.create({
   },
   vadStatusText: {
     fontFamily: VybeFonts.monoRegular,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.champagne,
   },
   idleHint: {
     fontFamily: VybeFonts.monoRegular,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.mutedSage,
   },
   errorBanner: {
@@ -442,7 +442,7 @@ const styles = StyleSheet.create({
   },
   dismissText: {
     fontFamily: VybeFonts.sansSemiBold,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.softGold,
   },
 });

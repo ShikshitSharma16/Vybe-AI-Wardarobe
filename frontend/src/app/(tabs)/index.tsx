@@ -312,7 +312,7 @@ export default function HomeScreen() {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={() => loadDashboard(true)}
-          tintColor={VybeColors.atelierOlive}
+          tintColor={VybeColors.accent}
         />
       }
     >
@@ -324,6 +324,7 @@ export default function HomeScreen() {
           {weather || cityShort ? (
             <Pressable
               android_ripple={getMaterialRipple()}
+              hitSlop={6}
               style={({ pressed }) => [
                 styles.tempPill,
                 pressed && styles.pressed,
@@ -335,7 +336,7 @@ export default function HomeScreen() {
               <AppIcon
                 name="cloud"
                 size={13}
-                color={VybeColors.atelierOlive}
+                color={VybeColors.accent}
               />
               <Text style={styles.tempPillText} numberOfLines={1}>
                 {weather
@@ -347,6 +348,7 @@ export default function HomeScreen() {
 
           <Pressable
             android_ripple={getMaterialRipple()}
+            hitSlop={6}
             style={({ pressed }) => [
               styles.iconCircle,
               pressed && styles.pressed,
@@ -360,6 +362,7 @@ export default function HomeScreen() {
 
           <Pressable
             android_ripple={getMaterialRipple('dark')}
+            hitSlop={6}
             style={({ pressed }) => [
               styles.avatarCircle,
               pressed && styles.pressed,
@@ -391,6 +394,7 @@ export default function HomeScreen() {
             return (
               <Pressable
                 key={season}
+                hitSlop={8}
                 onPress={() => void handleSeasonSelect(season)}
                 style={styles.seasonTab}
                 accessibilityRole="button"
@@ -496,6 +500,7 @@ export default function HomeScreen() {
                 {hasMultipleOutfits ? (
                   <Pressable
                     android_ripple={getMaterialRipple()}
+                    hitSlop={4}
                     style={({ pressed }) => [
                       styles.nextLookBtn,
                       pressed && styles.pressed,
@@ -592,7 +597,7 @@ export default function HomeScreen() {
                 <AppIcon
                   name="chat"
                   size={12}
-                  color={VybeColors.champagne}
+                  color={VybeColors.accent}
                   active
                 />
                 <Text style={styles.discoveryTitle} numberOfLines={1}>
@@ -628,7 +633,7 @@ export default function HomeScreen() {
                 <AppIcon
                   name="camera"
                   size={12}
-                  color={VybeColors.champagne}
+                  color={VybeColors.accent}
                 />
                 <Text style={styles.discoveryTitle} numberOfLines={1}>
                   Inspiration
@@ -655,6 +660,7 @@ export default function HomeScreen() {
           </View>
           <Pressable
             android_ripple={getMaterialRipple()}
+            hitSlop={8}
             style={({ pressed }) => [
               styles.addPiecePill,
               pressed && styles.pressed,
@@ -727,7 +733,7 @@ export default function HomeScreen() {
                 <AppIcon
                   name="cloud"
                   size={15}
-                  color={VybeColors.atelierOlive}
+                  color={VybeColors.accent}
                 />
               </View>
               <AppIcon
@@ -760,7 +766,7 @@ export default function HomeScreen() {
           >
             <View style={styles.contextTileTop}>
               <View style={styles.contextIconBadge}>
-                <AppIcon name="bag" size={15} color={VybeColors.atelierOlive} />
+                <AppIcon name="bag" size={15} color={VybeColors.accent} />
               </View>
               <AppIcon
                 name="chevron_right"
@@ -836,7 +842,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   avatarInitial: {
-    fontFamily: VybeFonts.serifBold,
+    fontFamily: VybeFonts.sansSemiBold,
     fontSize: 16,
     color: VybeColors.white,
   },
@@ -903,7 +909,7 @@ const styles = StyleSheet.create({
   },
   heroSidePane: {
     flex: 1,
-    padding: VybeSpacing.xs + 2,
+    padding: VybeSpacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -934,28 +940,28 @@ const styles = StyleSheet.create({
     backgroundColor: VybeAlpha.ivoryOverlay92,
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
   },
   heroMinimalPillText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 9.5,
-    letterSpacing: 1.1,
+    fontSize: 12,
+    letterSpacing: 0.3,
     color: VybeColors.ink,
   },
   heroCounterPill: {
     backgroundColor: VybeAlpha.obsidianOverlay48,
     paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: VybeRadii.pill,
+    borderRadius: VybeRadii.xs,
   },
   heroCounterText: {
     ...VybeTypeScale.telemetry,
-    fontSize: 10,
+    fontSize: 12,
     color: VybeColors.white,
   },
   heroFooter: {
     paddingHorizontal: VybeSpacing.md,
-    paddingTop: VybeSpacing.sm + 2,
+    paddingTop: VybeSpacing.md,
     paddingBottom: VybeSpacing.md,
     gap: VybeSpacing.sm,
     backgroundColor: VybeColors.white,
@@ -1028,19 +1034,19 @@ const styles = StyleSheet.create({
   addPiecePill: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.sageMist,
+    borderRadius: VybeRadii.sm,
+    backgroundColor: VybeColors.accentTint,
   },
   addPiecePillText: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
-    color: VybeColors.atelierOlive,
+    color: VybeColors.accent,
   },
 
   // C. Style Discovery Portrait Tiles
   discoveryRow: {
     flexDirection: 'row',
-    gap: VybeSpacing.xs + 2,
+    gap: VybeSpacing.sm,
   },
   discoveryTile: {
     flex: 1,
@@ -1084,10 +1090,9 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    paddingHorizontal: 9,
-    paddingTop: 10,
-    paddingBottom: 9,
-    backgroundColor: VybeAlpha.obsidianOverlay82,
+    paddingHorizontal: VybeSpacing.xs,
+    paddingVertical: VybeSpacing.xs,
+    backgroundColor: VybeAlpha.ivoryOverlay92,
     gap: 1,
   },
   discoveryLabelRow: {
@@ -1098,13 +1103,13 @@ const styles = StyleSheet.create({
   discoveryTitle: {
     fontFamily: VybeFonts.sansSemiBold,
     fontSize: 12,
-    color: VybeColors.white,
+    color: VybeColors.ink,
     flexShrink: 1,
   },
   discoverySub: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 10.5,
-    color: VybeAlpha.whiteMuted78,
+    fontSize: 12,
+    color: VybeColors.mutedStone,
   },
 
   // D. From Your Wardrobe Gallery
@@ -1145,7 +1150,7 @@ const styles = StyleSheet.create({
     borderRadius: VybeRadii.md,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: VybeColors.hairline,
-    padding: VybeSpacing.sm + 2,
+    padding: VybeSpacing.md,
     gap: 4,
   },
   contextTileTop: {
@@ -1158,7 +1163,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: VybeRadii.pill,
-    backgroundColor: VybeColors.sageMist,
+    backgroundColor: VybeColors.accentTint,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1169,7 +1174,7 @@ const styles = StyleSheet.create({
   },
   contextCaption: {
     fontFamily: VybeFonts.sansRegular,
-    fontSize: 11.5,
+    fontSize: 12,
     color: VybeColors.mutedStone,
   },
 });
