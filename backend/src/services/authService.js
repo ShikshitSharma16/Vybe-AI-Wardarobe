@@ -5,6 +5,7 @@ export const DEFAULT_JWT_ISSUER = 'vybe-api';
 export const DEFAULT_JWT_AUDIENCE = 'vybe-clients';
 export const DEFAULT_ACCESS_TTL_SECONDS = 15 * 60; // 15 minutes
 export const DEFAULT_REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+export const PASSWORD_RESET_TTL_SECONDS = 15 * 60; // 15 minutes
 export const MIN_PASSWORD_LENGTH = 8;
 
 export const AUTH_RATE_LIMIT = {
@@ -12,10 +13,39 @@ export const AUTH_RATE_LIMIT = {
   windowMs: 60_000,
 };
 
+export const FORGOT_PASSWORD_IP_LIMIT = {
+  maxRequests: 10,
+  windowMs: 15 * 60_000,
+};
+
+export const FORGOT_PASSWORD_EMAIL_LIMIT = {
+  maxRequests: 5,
+  windowMs: 15 * 60_000,
+};
+
+export const RESET_PASSWORD_IP_LIMIT = {
+  maxRequests: 15,
+  windowMs: 15 * 60_000,
+};
+
 const authRateLimiter = createUserWindowRateLimiter(AUTH_RATE_LIMIT);
+const forgotPasswordIpLimiter = createUserWindowRateLimiter(FORGOT_PASSWORD_IP_LIMIT);
+const forgotPasswordEmailLimiter = createUserWindowRateLimiter(FORGOT_PASSWORD_EMAIL_LIMIT);
+const resetPasswordIpLimiter = createUserWindowRateLimiter(RESET_PASSWORD_IP_LIMIT);
 
 export const checkAuthRateLimit = (key) => authRateLimiter.check(key);
-export const resetAuthRateLimitsForTests = () => authRateLimiter.reset();
+export const checkForgotPasswordIpRateLimit = (key) =>
+  forgotPasswordIpLimiter.check(key);
+export const checkForgotPasswordEmailRateLimit = (key) =>
+  forgotPasswordEmailLimiter.check(key);
+export const checkResetPasswordRateLimit = (key) =>
+  resetPasswordIpLimiter.check(key);
+export const resetAuthRateLimitsForTests = () => {
+  authRateLimiter.reset();
+  forgotPasswordIpLimiter.reset();
+  forgotPasswordEmailLimiter.reset();
+  resetPasswordIpLimiter.reset();
+};
 
 export const normalizeEmail = (email) =>
   typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -221,4 +251,10 @@ export const generateRefreshTokenValue = () =>
   crypto.randomBytes(48).toString('base64url');
 
 export const hashRefreshToken = (rawToken) =>
+  crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
+
+export const generatePasswordResetToken = () =>
+  crypto.randomBytes(32).toString('base64url');
+
+export const hashPasswordResetToken = (rawToken) =>
   crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');

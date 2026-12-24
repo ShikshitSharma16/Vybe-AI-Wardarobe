@@ -257,6 +257,30 @@ export const vybeApi = {
         body: JSON.stringify({ refreshToken: activeRefreshToken }),
         skipAuth: true,
       }),
+    forgotPassword: (email: string) =>
+      requestJson<{ success: boolean; message: string }>(
+        '/api/auth/forgot-password',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email }),
+          skipAuth: true,
+        }
+      ),
+    resetPassword: (payload: {
+      token: string;
+      password: string;
+      confirmPassword: string;
+    }) =>
+      requestJson<{ success: boolean; message: string }>(
+        '/api/auth/reset-password',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          skipAuth: true,
+        }
+      ),
     me: () =>
       requestJson<{
         success: boolean;

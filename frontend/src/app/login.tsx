@@ -91,6 +91,16 @@ export default function LoginScreen() {
           containerStyle={styles.fieldGap}
         />
 
+        <Pressable
+          onPress={() => router.push('/forgot-password' as never)}
+          hitSlop={8}
+          style={styles.forgotLink}
+          accessibilityRole="button"
+          accessibilityLabel="Forgot password"
+        >
+          <Text style={styles.forgotText}>Forgot Password?</Text>
+        </Pressable>
+
         <VybeButton
           label={submitting ? 'Signing In…' : 'Sign In'}
           variant="primary"
@@ -138,6 +148,15 @@ const styles = StyleSheet.create({
   },
   fieldGap: {
     marginTop: VybeSpacing.sm,
+  },
+  forgotLink: {
+    alignSelf: 'flex-end',
+    paddingVertical: VybeSpacing.xxs,
+  },
+  forgotText: {
+    ...VybeTypeScale.bodySmall,
+    fontFamily: VybeFonts.sansSemiBold,
+    color: VybeColors.ink,
   },
   submitBtn: {
     marginTop: VybeSpacing.md,

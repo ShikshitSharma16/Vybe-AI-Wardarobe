@@ -1,11 +1,18 @@
 import crypto from 'node:crypto';
 import User from '../models/User.js';
 import RefreshToken from '../models/RefreshToken.js';
+import PasswordResetToken from '../models/PasswordResetToken.js';
 import {
+  PASSWORD_RESET_TTL_SECONDS,
   checkAuthRateLimit,
+  checkForgotPasswordEmailRateLimit,
+  checkForgotPasswordIpRateLimit,
+  checkResetPasswordRateLimit,
+  generatePasswordResetToken,
   generateRefreshTokenValue,
   getJwtConfig,
   hashPassword,
+  hashPasswordResetToken,
   hashRefreshToken,
   isValidEmail,
   normalizeEmail,
@@ -13,6 +20,10 @@ import {
   validatePasswordStrength,
   verifyPassword,
 } from '../services/authService.js';
+import {
+  getEmailConfig,
+  sendPasswordResetEmail,
+} from '../services/emailService.js';
 
 const toSafeUserDto = (user) => ({
   id: String(user._id),
@@ -322,6 +333,250 @@ export const getCurrentUser = async (req, res) => {
       success: false,
       code: 'AUTH_ME_FAILED',
       message: 'Unable to load account details.',
+    });
+  }
+};
+
+const GENERIC_FORGOT_PASSWORD_MESSAGE =
+  "If an account exists for that email, we've sent a password reset link.";
+
+export const forgotPassword = async (req, res) => {
+  try {
+    const ipKey = `fp-ip:${req.ip || 'local'}`;
+    const ipRate = checkForgotPasswordIpRateLimit(ipKey);
+    if (!ipRate.allowed) {
+      return res.status(429).json({
+        success: false,
+        code: 'AUTH_RATE_LIMITED',
+        message: `Too many password reset requests. Please wait ${ipRate.retryAfterSeconds}s.`,
+      });
+    }
+
+    const email = normalizeEmail(req.body?.email);
+    if (!isValidEmail(email)) {
+      return res.status(400).json({
+        success: false,
+        code: 'AUTH_INVALID_EMAIL',
+        message: 'Please provide a valid email address.',
+      });
+    }
+
+    const emailRate = checkForgotPasswordEmailRateLimit(`fp-email:${email}`);
+    if (!emailRate.allowed) {
+      return res.status(429).json({
+        success: false,
+        code: 'AUTH_RATE_LIMITED',
+        message: `Too many reset requests for this email. Please wait ${emailRate.retryAfterSeconds}s.`,
+      });
+    }
+
+    // Check email delivery config before user lookup to prevent account enumeration
+    if (!getEmailConfig().configured) {
+      return res.status(503).json({
+        success: false,
+        code: 'AUTH_EMAIL_NOT_CONFIGURED',
+        message:
+          'Password reset email service is not configured on the server yet.',
+      });
+    }
+
+    const user = await User.findOne({ email }).lean();
+    if (!user) {
+      // Uniform success response — never reveal whether an email is registered
+      return res.status(200).json({
+        success: true,
+        message: GENERIC_FORGOT_PASSWORD_MESSAGE,
+      });
+    }
+
+    const now = new Date();
+    // Invalidate all prior active reset tokens for this user
+    await PasswordResetToken.updateMany(
+      { userId: String(user._id), usedAt: null, invalidatedAt: null },
+      { $set: { invalidatedAt: now } }
+    );
+
+    const rawToken = generatePasswordResetToken();
+    const tokenHash = hashPasswordResetToken(rawToken);
+    const expiresAt = new Date(
+      now.getTime() + PASSWORD_RESET_TTL_SECONDS * 1000
+    );
+
+    const created = await PasswordResetToken.create({
+      userId: String(user._id),
+      tokenHash,
+      expiresAt,
+      requestedIp: String(req.ip || '').slice(0, 64),
+    });
+
+    try {
+      await sendPasswordResetEmail({
+        to: user.email,
+        name: user.name || '',
+        rawToken,
+        expiresMinutes: Math.round(PASSWORD_RESET_TTL_SECONDS / 60),
+      });
+    } catch (emailError) {
+      // Invalidate token immediately if delivery failed so no orphaned token remains
+      await PasswordResetToken.updateOne(
+        { _id: created._id },
+        { $set: { invalidatedAt: new Date() } }
+      );
+      console.error(
+        'Forgot password email delivery failed:',
+        emailError?.code || emailError?.name || 'SMTP_ERROR'
+      );
+      return res.status(502).json({
+        success: false,
+        code: 'AUTH_EMAIL_SEND_FAILED',
+        message:
+          'Unable to send the reset email right now. Please try again shortly.',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: GENERIC_FORGOT_PASSWORD_MESSAGE,
+    });
+  } catch (error) {
+    console.error('Auth forgot-password error:', error?.code || error?.name || 'ERROR');
+    return res.status(500).json({
+      success: false,
+      code: 'AUTH_FORGOT_PASSWORD_FAILED',
+      message: 'Unable to process password reset request right now.',
+    });
+  }
+};
+
+export const resetPassword = async (req, res) => {
+  try {
+    const rate = checkResetPasswordRateLimit(`rp-ip:${req.ip || 'local'}`);
+    if (!rate.allowed) {
+      return res.status(429).json({
+        success: false,
+        code: 'AUTH_RATE_LIMITED',
+        message: `Too many reset attempts. Please wait ${rate.retryAfterSeconds}s.`,
+      });
+    }
+
+    const rawToken =
+      typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+    const hasConfirm = typeof req.body?.confirmPassword === 'string';
+    const confirmPassword = hasConfirm ? req.body.confirmPassword : password;
+
+    if (!rawToken || rawToken.length < 16) {
+      return res.status(400).json({
+        success: false,
+        code: 'AUTH_INVALID_RESET_TOKEN',
+        message: 'This reset link is invalid or has expired. Please request a new one.',
+      });
+    }
+
+    if (hasConfirm && password !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        code: 'AUTH_PASSWORD_MISMATCH',
+        message: 'Passwords do not match.',
+      });
+    }
+
+    const pwCheck = validatePasswordStrength(password);
+    if (!pwCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        code: 'AUTH_WEAK_PASSWORD',
+        message: pwCheck.message,
+      });
+    }
+
+    const tokenHash = hashPasswordResetToken(rawToken);
+    const now = new Date();
+
+    // Atomic single-use token consumption prevents concurrent replay races
+    const tokenDoc = await PasswordResetToken.findOneAndUpdate(
+      {
+        tokenHash,
+        usedAt: null,
+        invalidatedAt: null,
+        expiresAt: { $gt: now },
+      },
+      { $set: { usedAt: now } },
+      { new: true }
+    );
+
+    if (!tokenDoc) {
+      return res.status(400).json({
+        success: false,
+        code: 'AUTH_INVALID_RESET_TOKEN',
+        message: 'This reset link is invalid or has expired. Please request a new one.',
+      });
+    }
+
+    const user = await User.findById(tokenDoc.userId).lean();
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        code: 'AUTH_INVALID_RESET_TOKEN',
+        message: 'This reset link is invalid or has expired. Please request a new one.',
+      });
+    }
+
+    const passwordHash = await hashPassword(password);
+    // Update ONLY passwordHash so user ID, wardrobe, outfits, history, and feedback stay untouched
+    await User.updateOne({ _id: user._id }, { $set: { passwordHash } });
+
+    // Invalidate any other remaining reset tokens for this user
+    await PasswordResetToken.updateMany(
+      {
+        userId: String(user._id),
+        usedAt: null,
+        invalidatedAt: null,
+      },
+      { $set: { invalidatedAt: now } }
+    );
+
+    // Revoke obsolete refresh tokens; optionally preserve the caller's own active dev session
+    const keepRawRefresh =
+      typeof req.body?.keepCurrentRefreshToken === 'string'
+        ? req.body.keepCurrentRefreshToken.trim()
+        : '';
+    if (keepRawRefresh) {
+      const keepHash = hashRefreshToken(keepRawRefresh);
+      const keepDoc = await RefreshToken.findOne({ tokenHash: keepHash }).lean();
+      if (keepDoc && keepDoc.userId === String(user._id) && !keepDoc.revokedAt) {
+        await RefreshToken.updateMany(
+          {
+            userId: String(user._id),
+            revokedAt: null,
+            familyId: { $ne: keepDoc.familyId },
+          },
+          { $set: { revokedAt: now } }
+        );
+      } else {
+        await RefreshToken.updateMany(
+          { userId: String(user._id), revokedAt: null },
+          { $set: { revokedAt: now } }
+        );
+      }
+    } else {
+      await RefreshToken.updateMany(
+        { userId: String(user._id), revokedAt: null },
+        { $set: { revokedAt: now } }
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Your password has been reset. You can now sign in with your new password.',
+    });
+  } catch (error) {
+    console.error('Auth reset-password error:', error?.code || error?.name || 'ERROR');
+    return res.status(500).json({
+      success: false,
+      code: 'AUTH_RESET_PASSWORD_FAILED',
+      message: 'Unable to reset password right now.',
     });
   }
 };

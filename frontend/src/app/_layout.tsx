@@ -119,10 +119,15 @@ function RootNavigator({
   useEffect(() => {
     if (loading) return;
     const first = segments[0] as string;
-    const onAuthRoute = first === 'login' || first === 'register';
-    if (!user && !onAuthRoute) {
+    const onEntryAuthRoute = first === 'login' || first === 'register';
+    const onRecoveryRoute =
+      first === 'forgot-password' ||
+      first === 'check-email' ||
+      first === 'reset-password' ||
+      first === 'password-reset-success';
+    if (!user && !onEntryAuthRoute && !onRecoveryRoute) {
       router.replace('/login' as never);
-    } else if (user && onAuthRoute) {
+    } else if (user && onEntryAuthRoute) {
       router.replace('/(tabs)');
     }
   }, [user, loading, segments]);
@@ -151,6 +156,10 @@ function RootNavigator({
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="register" options={{ headerShown: false }} />
+        <Stack.Screen name="forgot-password" options={{ headerShown: false }} />
+        <Stack.Screen name="check-email" options={{ headerShown: false }} />
+        <Stack.Screen name="reset-password" options={{ headerShown: false }} />
+        <Stack.Screen name="password-reset-success" options={{ headerShown: false }} />
         <Stack.Screen
           name="garment/[id]"
           options={{ headerShown: false }}
